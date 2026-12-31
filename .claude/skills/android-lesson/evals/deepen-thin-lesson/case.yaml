@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: deepen-thin-lesson
+expected_outcome: |
+  course/p1/07-lazy-list.html is rewritten with deeper explanation of how lazy lists compose/recycle items, more real common errors, structure intact, code still synced.
