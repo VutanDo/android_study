@@ -1,0 +1,54 @@
+name: Android CI
+
+on:
+  push:
+    branches: [master, main]
+  pull_request:
+
+# CI chỉ cần đọc mã nguồn.
+permissions:
+  contents: read
+
+# Đẩy commit mới lên cùng nhánh/PR thì hủy lượt chạy cũ.
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Lấy mã nguồn
+        uses: actions/checkout@v7
+
+      - name: Cài JDK 17
+        uses: actions/setup-java@v6
+        with:
+          distribution: zulu
+          java-version: "17"
+
+      - name: Cài Gradle cache
+        uses: gradle/actions/setup-gradle@v6
+        with:
+          # "basic" là phần mã nguồn mở, dựa trên actions/cache.
+          cache-provider: basic
+
+      - name: Build, unit test, lint
+        run: ./gradlew assembleDebug test lint --stacktrace
+
+      - name: Lưu APK debug
+        uses: actions/upload-artifact@v7
+        with:
+          name: app-debug
+          path: app/build/outputs/apk/debug/*.apk
+          retention-days: 7
+
+      - name: Lưu báo cáo test và lint
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: reports
+          path: |
+            app/build/reports/
+          retention-days: 7
