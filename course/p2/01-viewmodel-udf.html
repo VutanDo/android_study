@@ -1,0 +1,660 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bài 2.1 · ViewModel &amp; UDF — Khóa học Android</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body data-root="../" data-lesson="0201">
+<nav class="sidebar" id="sidebar"></nav>
+<main>
+<div class="breadcrumb">Phần 2 · Trung cấp › Bài 1</div>
+<h1>ViewModel &amp; UDF</h1>
+<p class="lead">Đưa state và logic của màn hình ra khỏi composable, để chúng sống lâu hơn Activity, test được trên máy tính, và chỉ thay đổi theo một chiều.</p>
+<div class="meta"><span class="tag">Trung cấp</span><span class="tag">⏱ 120 phút</span></div>
+
+<div class="goals"><h3>🎯 Sau bài này bạn sẽ</h3><ul>
+<li>Giải thích được ViewModel sống qua chuyện gì, không sống qua chuyện gì, và cơ chế đằng sau.</li>
+<li>Thiết kế màn hình theo UDF: một <code>UiState</code> bất biến đi xuống, sự kiện đi lên.</li>
+<li>Phơi <code>StateFlow</code> từ ViewModel và đọc nó bằng <code>collectAsStateWithLifecycle</code>.</li>
+<li>Dùng <code>viewModelScope</code> cho việc bất đồng bộ và <code>SavedStateHandle</code> cho dữ liệu phải sống qua process death.</li>
+<li>Viết unit test cho ViewModel với <code>MainDispatcherRule</code>.</li>
+</ul></div>
+
+<h2>1. Khái niệm</h2>
+
+<h3>Vấn đề: composable đang ôm quá nhiều việc</h3>
+<p>Ở <a href="../p1/05-state.html">bài 1.5</a>, state nằm trong composable nhờ <code>remember</code>, và bạn đã đưa nó lên cha bằng state hoisting. Ở <a href="../p1/10-du-an-notes-2.html">dự án Notes</a>, state của cả app nằm ở composable trên cùng. Cách đó ổn khi logic còn nhỏ. Hãy hình dung màn hình bắt đầu phải lưu dữ liệu lên server, việc này mất vài giây. Ba vấn đề xuất hiện cùng lúc.</p>
+<p><b>Một:</b> người dùng xoay máy khi đang lưu. Android hủy Activity, composition mất theo (bài 1.3), coroutine gắn với composition bị hủy giữa chừng. Người dùng không biết dữ liệu đã lưu hay chưa. <code>rememberSaveable</code> không cứu được: nó giữ được <i>giá trị</i> nhỏ, không giữ được <i>công việc đang chạy</i>, cũng không giữ được một danh sách lớn.</p>
+<p><b>Hai:</b> luật nghiệp vụ (không cho bấm đúp, lưu lỗi thì giữ nguyên chữ) nằm lẫn trong code vẽ giao diện. Muốn kiểm tra luật, bạn phải dựng cả màn hình trên emulator.</p>
+<p><b>Ba:</b> nhiều chỗ cùng được sửa state. Khi màn hình hiện sai, bạn không biết bắt đầu tìm từ đâu.</p>
+<p><b>ViewModel</b> là lớp của thư viện Jetpack Lifecycle sinh ra để giải quyết ba chuyện đó: nó giữ state của một màn hình và chạy logic cho màn hình đó, ở bên ngoài composition. Hãy hình dung quán cà phê: composable là bảng thực đơn điện tử, có thể tắt đi bật lại bất cứ lúc nào; ViewModel là người pha chế đứng sau quầy, vẫn nhớ đang pha dở ly nào khi bảng khởi động lại. Ví dụ này dừng ở một điểm: khi “quán đóng cửa” (process bị giết), người pha chế cũng quên hết.</p>
+
+<h3>ViewModel sống ở đâu: ViewModelStore và owner</h3>
+<p>ViewModel không có phép màu nào. Nó là một object Kotlin bình thường, nằm trong một cái kho tên là <code>ViewModelStore</code>, về bản chất là một <code>Map</code> từ khóa sang ViewModel. Cái kho thuộc về một <b>ViewModelStoreOwner</b> (chủ kho). <code>ComponentActivity</code> là một owner, Fragment là một owner, và mỗi đích trong <code>NavHost</code> (<code>NavBackStackEntry</code>) cũng là một owner.</p>
+<p>Khi bạn gọi <code>viewModel()</code> trong composable, chuyện xảy ra theo thứ tự: tìm owner gần nhất (<code>LocalViewModelStoreOwner</code>), hỏi kho của nó xem đã có ViewModel với khóa này chưa, có thì trả lại object cũ, chưa có thì nhờ <b>factory</b> (đối tượng biết cách tạo ViewModel) tạo mới rồi cất vào. Vì vậy gọi <code>viewModel()</code> mỗi lần recomposition là an toàn: bạn luôn nhận cùng một object.</p>
+<p>Điều khiến ViewModel sống qua <b>configuration change</b> (đổi cấu hình: xoay máy, đổi ngôn ngữ, đổi chế độ tối) là Activity không vứt kho đi. Trước khi Activity cũ bị hủy, hệ thống cho phép nó gửi một object sang Activity mới ngay trong bộ nhớ, không qua tuần tự hóa. <code>ComponentActivity</code> gửi chính <code>ViewModelStore</code> qua đường đó.</p>
+<figure class="diagram"><svg viewBox="0 0 720 270" width="720" role="img" aria-label="Khi xoay máy, Activity cũ bị hủy và Activity mới được tạo, còn ViewModelStore cùng ViewModel bên trong được giữ nguyên"><defs><marker id="f1-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8a93a6"/></marker></defs><g font-family="sans-serif">
+<text x="20" y="25" text-anchor="start" font-size="13" fill="#8a93a6">Thời gian →</text>
+<rect x="20" y="40" width="290" height="60" rx="9" fill="#f6d5d0" stroke="#c0392b" stroke-width="2"/>
+<text x="165.0" y="65.0" text-anchor="middle" font-size="14" fill="#1d2330" font-weight="700">Activity #1</text>
+<text x="165.0" y="85.0" text-anchor="middle" font-size="12" fill="#1d2330">onDestroy: composition mất</text>
+<rect x="410" y="40" width="290" height="60" rx="9" fill="#cfe9dc" stroke="#2e7d5b" stroke-width="2"/>
+<text x="555.0" y="65.0" text-anchor="middle" font-size="14" fill="#1d2330" font-weight="700">Activity #2</text>
+<text x="555.0" y="85.0" text-anchor="middle" font-size="12" fill="#1d2330">onCreate: composition mới</text>
+<line x1="312" y1="70" x2="408" y2="70" stroke="#8a93a6" stroke-width="2" marker-end="url(#f1-a)"/>
+<text x="360" y="58" text-anchor="middle" font-size="12" fill="currentColor">xoay máy</text>
+<rect x="140" y="160" width="440" height="90" rx="9" fill="#d6e4fb" stroke="#2f6fd6" stroke-width="2"/>
+<text x="360.0" y="190.0" text-anchor="middle" font-size="14" fill="#1d2330" font-weight="700">ViewModelStore</text>
+<text x="360.0" y="210.0" text-anchor="middle" font-size="12" fill="#1d2330">CounterViewModel: count = 7</text>
+<text x="360.0" y="230.0" text-anchor="middle" font-size="12" fill="#1d2330">không bị hủy khi đổi cấu hình</text>
+<line x1="165" y1="100" x2="230" y2="158" stroke="#8a93a6" stroke-width="2" marker-end="url(#f1-a)"/>
+<line x1="555" y1="100" x2="490" y2="158" stroke="#8a93a6" stroke-width="2" marker-end="url(#f1-a)"/>
+<text x="120" y="135" text-anchor="middle" font-size="12" fill="currentColor">cất vào</text>
+<text x="600" y="135" text-anchor="middle" font-size="12" fill="currentColor">lấy lại</text>
+</g></svg><figcaption><b>Hình 1.</b> Activity đổi, ViewModelStore được hệ thống chuyển sang Activity mới. Lần gọi <code>viewModel()</code> sau xoay máy tìm thấy đúng object cũ.</figcaption></figure>
+<p>Ngược lại, khi owner bị hủy <i>hẳn</i> (Activity gọi <code>finish()</code>, đích navigation bị pop), kho được xóa và từng ViewModel nhận <code>onCleared()</code>. Đó là chỗ dọn những tài nguyên ViewModel tự mở. Lưu ý: từ Android 12, bấm Back trên Activity mở app từ màn hình chính (Activity launcher nằm ở đáy task) mặc định không còn kết thúc nó mà chỉ đưa task về nền, nên đừng chờ <code>onCleared()</code> trong trường hợp đó.</p>
+<p>Đoạn ViewModel nhỏ nhất, kèm log để bạn tự thấy nó được tạo và bị xóa lúc nào:</p>
+<div class="code" data-src="course/p2/viewmodel/CounterDemo.kt#counter-vm"><div class="file">CounterDemo.kt</div><pre><code>
+class CounterViewModel : ViewModel() {
+    // Bản ghi được (private) và bản chỉ đọc (public): chỉ ViewModel được đổi state.
+    private val _count = MutableStateFlow(START)
+    val count: StateFlow&lt;Int&gt; = _count.asStateFlow()
+
+    init {
+        Log.d("Lesson0201", "CounterViewModel tạo mới @${hashCode().toString(16)}")
+    }
+
+    fun onIncrease() {
+        _count.update { it + 1 }
+    }
+
+    override fun onCleared() {
+        Log.d("Lesson0201", "CounterViewModel onCleared @${hashCode().toString(16)}")
+    }
+}
+</code></pre></div>
+<p>Ba cách giữ cùng một con số, đặt cạnh nhau:</p>
+<div class="code" data-src="course/p2/viewmodel/CounterDemo.kt#counter-screen"><div class="file">CounterDemo.kt</div><pre><code>
+var inRemember by remember { mutableIntStateOf(START) }
+var inSaveable by rememberSaveable { mutableIntStateOf(START) }
+val viewModel: CounterViewModel = viewModel()
+val inViewModel by viewModel.count.collectAsStateWithLifecycle()
+</code></pre></div>
+
+<h3>Process death: chỗ ViewModel đầu hàng</h3>
+<p>Khi app ở nền và máy cần RAM, hệ thống có thể giết cả <b>process</b> (tiến trình) của app. Mọi object trong bộ nhớ biến mất, kể cả ViewModelStore. Người dùng không biết chuyện đó: họ mở lại app từ danh sách gần đây và mong thấy đúng chỗ đang dở. Android tạo process mới, tạo lại Activity, và đưa lại đúng một thứ: <code>Bundle</code> mà app đã gửi cho hệ thống trước đó.</p>
+<p><code>SavedStateHandle</code> là cửa để ViewModel đọc và ghi vào Bundle ấy. Nó trông như một map: <code>handle["draft"] = text</code> để ghi, <code>handle["draft"]</code> để đọc. ViewModel mới sau process death nhận một handle đã có sẵn các giá trị cũ. Bên trong nó chỉ nên chứa thứ nhỏ và không tái tạo được từ nơi khác: chữ đang gõ, id đang chọn, bộ lọc. Danh sách nghìn phần tử thì lưu id hoặc câu truy vấn rồi tải lại; Bundle đi qua một bộ đệm giao dịch chỉ khoảng 1 MB dùng chung cho cả process, nhét quá tay sẽ gặp <code>TransactionTooLargeException</code>.</p>
+<figure class="diagram"><svg viewBox="0 0 720 300" width="720" role="img" aria-label="Bảng so sánh remember, rememberSaveable, ViewModel, SavedStateHandle và ổ đĩa sống qua được những gì"><defs><marker id="f4-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8a93a6"/></marker></defs><g font-family="sans-serif">
+<text x="300" y="25" text-anchor="middle" font-size="12" fill="currentColor" font-weight="700">recompose</text>
+<text x="420" y="25" text-anchor="middle" font-size="12" fill="currentColor" font-weight="700">xoay máy</text>
+<text x="540" y="25" text-anchor="middle" font-size="12" fill="currentColor" font-weight="700">process death</text>
+<text x="660" y="25" text-anchor="middle" font-size="12" fill="currentColor" font-weight="700">thoát hẳn app</text>
+<rect x="10" y="40" width="230" height="40" rx="9" fill="#f8e6c4" stroke="#b7791f" stroke-width="2"/>
+<text x="125.0" y="65.0" text-anchor="middle" font-size="14" fill="#1d2330" font-weight="700">remember</text>
+<text x="300" y="66" text-anchor="middle" font-size="16" fill="currentColor">✓</text>
+<text x="420" y="66" text-anchor="middle" font-size="16" fill="currentColor">✗</text>
+<text x="540" y="66" text-anchor="middle" font-size="16" fill="currentColor">✗</text>
+<text x="660" y="66" text-anchor="middle" font-size="16" fill="currentColor">✗</text>
+<rect x="10" y="90" width="230" height="40" rx="9" fill="#f8e6c4" stroke="#b7791f" stroke-width="2"/>
+<text x="125.0" y="115.0" text-anchor="middle" font-size="14" fill="#1d2330" font-weight="700">rememberSaveable</text>
+<text x="300" y="116" text-anchor="middle" font-size="16" fill="currentColor">✓</text>
+<text x="420" y="116" text-anchor="middle" font-size="16" fill="currentColor">✓</text>
+<text x="540" y="116" text-anchor="middle" font-size="16" fill="currentColor">✓</text>
+<text x="660" y="116" text-anchor="middle" font-size="16" fill="currentColor">✗</text>
+<rect x="10" y="140" width="230" height="40" rx="9" fill="#d6e4fb" stroke="#2f6fd6" stroke-width="2"/>
+<text x="125.0" y="165.0" text-anchor="middle" font-size="14" fill="#1d2330" font-weight="700">ViewModel</text>
+<text x="300" y="166" text-anchor="middle" font-size="16" fill="currentColor">✓</text>
+<text x="420" y="166" text-anchor="middle" font-size="16" fill="currentColor">✓</text>
+<text x="540" y="166" text-anchor="middle" font-size="16" fill="currentColor">✗</text>
+<text x="660" y="166" text-anchor="middle" font-size="16" fill="currentColor">✗</text>
+<rect x="10" y="190" width="230" height="40" rx="9" fill="#cfe9dc" stroke="#2e7d5b" stroke-width="2"/>
+<text x="125.0" y="215.0" text-anchor="middle" font-size="14" fill="#1d2330" font-weight="700">VM + SavedStateHandle</text>
+<text x="300" y="216" text-anchor="middle" font-size="16" fill="currentColor">✓</text>
+<text x="420" y="216" text-anchor="middle" font-size="16" fill="currentColor">✓</text>
+<text x="540" y="216" text-anchor="middle" font-size="16" fill="currentColor">✓</text>
+<text x="660" y="216" text-anchor="middle" font-size="16" fill="currentColor">✗</text>
+<rect x="10" y="240" width="230" height="40" rx="9" fill="#eef0f4" stroke="#8a93a6" stroke-width="2"/>
+<text x="125.0" y="265.0" text-anchor="middle" font-size="14" fill="#1d2330" font-weight="700">Room / DataStore (đĩa)</text>
+<text x="300" y="266" text-anchor="middle" font-size="16" fill="currentColor">✓</text>
+<text x="420" y="266" text-anchor="middle" font-size="16" fill="currentColor">✓</text>
+<text x="540" y="266" text-anchor="middle" font-size="16" fill="currentColor">✓</text>
+<text x="660" y="266" text-anchor="middle" font-size="16" fill="currentColor">✓</text>
+</g></svg><figcaption><b>Hình 2.</b> Không có nơi nào tốt nhất. Chọn theo câu hỏi: dữ liệu này cần sống qua chuyện gì, và nó lớn cỡ nào?</figcaption></figure>
+<div class="callout warn"><span class="title">⚠️ Chú ý</span>“Thoát hẳn” (vuốt app khỏi danh sách gần đây, buộc dừng) thì SavedStateHandle cũng mất. Dữ liệu người dùng đã <i>tạo ra</i> và không được phép mất phải nằm trên đĩa: Room (bài 2.4) hoặc DataStore (bài 2.5). Bài 4.3 đào sâu cơ chế lưu và khôi phục.</div>
+
+<h3>UDF: một chiều đi xuống, một chiều đi lên</h3>
+<p><b>UDF</b> (unidirectional data flow, luồng dữ liệu một chiều) là state hoisting của bài 1.5 áp dụng cho cả màn hình. Quy tắc có ba câu: state đi từ ViewModel xuống giao diện; giao diện báo <b>sự kiện</b> (người dùng vừa làm gì) lên ViewModel; chỉ ViewModel được thay đổi state. Giao diện không bao giờ tự sửa danh sách rồi “báo lại cho đồng bộ”.</p>
+<figure class="diagram"><svg viewBox="0 0 720 250" width="720" role="img" aria-label="Luồng một chiều: ViewModel gửi UiState xuống màn hình, màn hình gửi sự kiện lên ViewModel"><defs><marker id="f2-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8a93a6"/></marker></defs><g font-family="sans-serif">
+<rect x="200" y="20" width="320" height="70" rx="9" fill="#d6e4fb" stroke="#2f6fd6" stroke-width="2"/>
+<text x="360.0" y="50.0" text-anchor="middle" font-size="14" fill="#1d2330" font-weight="700">ViewModel</text>
+<text x="360.0" y="70.0" text-anchor="middle" font-size="12" fill="#1d2330">giữ state, chạy logic, gọi tầng dữ liệu</text>
+<rect x="200" y="160" width="320" height="70" rx="9" fill="#cfe9dc" stroke="#2e7d5b" stroke-width="2"/>
+<text x="360.0" y="190.0" text-anchor="middle" font-size="14" fill="#1d2330" font-weight="700">TodoScreen (composable)</text>
+<text x="360.0" y="210.0" text-anchor="middle" font-size="12" fill="#1d2330">chỉ vẽ những gì được đưa</text>
+<line x1="200" y1="60" x2="110" y2="60" stroke="#8a93a6" stroke-width="2"/>
+<line x1="110" y1="60" x2="110" y2="195" stroke="#8a93a6" stroke-width="2"/>
+<line x1="110" y1="195" x2="198" y2="195" stroke="#8a93a6" stroke-width="2" marker-end="url(#f2-a)"/>
+<line x1="520" y1="195" x2="610" y2="195" stroke="#8a93a6" stroke-width="2"/>
+<line x1="610" y1="195" x2="610" y2="60" stroke="#8a93a6" stroke-width="2"/>
+<line x1="610" y1="60" x2="522" y2="60" stroke="#8a93a6" stroke-width="2" marker-end="url(#f2-a)"/>
+<text x="105" y="125" text-anchor="end" font-size="13" fill="currentColor" font-weight="700">UiState ↓</text>
+<text x="615" y="125" text-anchor="start" font-size="13" fill="currentColor" font-weight="700">sự kiện ↑</text>
+<text x="360" y="130" text-anchor="middle" font-size="12" fill="#8a93a6">onAddClick(), onToggle(id), onFilterChange(f)</text>
+</g></svg><figcaption><b>Hình 3.</b> Unidirectional data flow: state chỉ đi xuống, sự kiện chỉ đi lên, và chỉ ViewModel được sửa state.</figcaption></figure>
+<p>Lợi ích thực tế: khi màn hình hiện sai, chỉ có một nơi sửa state để đặt breakpoint. Và vì sự kiện là các hàm Kotlin bình thường, bạn gọi chúng từ test mà không cần giao diện.</p>
+<p>Tên sự kiện nên mô tả <i>chuyện đã xảy ra</i> (<code>onAddClick</code>, <code>onToggle</code>) hơn là ra lệnh (<code>saveToServerAndClearField</code>). Giao diện chỉ biết người dùng vừa bấm; bấm thì phải làm gì là việc của ViewModel, và có thể đổi mà không đụng đến composable.</p>
+
+<h3>UiState: một ảnh chụp bất biến</h3>
+<p>Thay vì rải năm biến <code>items</code>, <code>filter</code>, <code>isLoading</code>, <code>error</code>… khắp ViewModel, ta gom mọi thứ màn hình cần vào một <code>data class</code>, thường đặt tên <code>XxxUiState</code>. Mọi thuộc tính là <code>val</code>, muốn đổi thì tạo bản mới bằng <code>copy()</code> (bài 1.2).</p>
+<div class="code" data-src="course/p2/viewmodel/TodoViewModel.kt#ui-state"><div class="file">TodoViewModel.kt</div><pre><code>
+data class TodoItem(val id: Int, val title: String, val done: Boolean = false)
+
+enum class TodoFilter(val label: String) { ALL("Tất cả"), ACTIVE("Chưa xong"), DONE("Đã xong") }
+
+/** Ảnh chụp trọn vẹn của màn hình tại một thời điểm. Chỉ có val: muốn đổi thì copy(). */
+data class TodoUiState(
+    val items: List&lt;TodoItem&gt; = emptyList(),
+    val filter: TodoFilter = TodoFilter.ALL,
+    val isSaving: Boolean = false,
+    val message: String? = null,
+) {
+    // Dữ liệu suy ra được thì tính, đừng lưu thêm một bản (bài 1.5).
+    val visibleItems: List&lt;TodoItem&gt;
+        get() = when (filter) {
+            TodoFilter.ALL -&gt; items
+            TodoFilter.ACTIVE -&gt; items.filterNot { it.done }
+            TodoFilter.DONE -&gt; items.filter { it.done }
+        }
+}
+</code></pre></div>
+<p>Vì sao phải bất biến? Vì <code>StateFlow</code> (ngay dưới) quyết định có báo cho giao diện hay không bằng cách so <code>equals</code> giá trị mới với giá trị cũ. Nếu bạn lấy <code>MutableList</code> đang nằm trong state rồi <code>add</code> vào đó, giá trị cũ và “mới” là cùng một object, so ra bằng nhau, và màn hình đứng yên. Bất biến cũng nghĩa là giao diện không bao giờ thấy một state đang sửa dở: nó thấy bản trước hoặc bản sau, không có bản ở giữa.</p>
+<p>Gom một khối giúp loại các tổ hợp vô nghĩa: mỗi lần cập nhật là một phép biến đổi từ state hợp lệ này sang state hợp lệ khác. Ranh giới: nếu hai nhóm dữ liệu hoàn toàn không liên quan và một nhóm đổi liên tục (ví dụ vị trí phát nhạc), tách thành hai luồng để không phải tạo lại cả khối mỗi lần.</p>
+
+<h3>StateFlow và collectAsStateWithLifecycle</h3>
+<p><code>StateFlow&lt;T&gt;</code> là một “ô chứa giá trị hiện tại, ai quan tâm thì được báo khi nó đổi”. Bài 2.3 giải thích đầy đủ; bài này chỉ cần ba điều. Nó <b>luôn có</b> một giá trị (đọc qua <code>.value</code>). Người theo dõi nhận giá trị hiện tại ngay, rồi nhận các giá trị tiếp theo. Gán một giá trị bằng giá trị cũ thì không ai được báo.</p>
+<p>Mẫu chuẩn gồm hai thuộc tính: <code>private val _uiState = MutableStateFlow(…)</code> ghi được, và <code>val uiState: StateFlow = _uiState.asStateFlow()</code> chỉ đọc. Dấu gạch dưới là quy ước đặt tên của Kotlin cho “bản sau hậu trường”. Để sửa, dùng <code>_uiState.update { it.copy(…) }</code>: <code>update</code> đọc giá trị, tính giá trị mới và ghi một cách nguyên tử. Nếu viết <code>_uiState.value = _uiState.value.copy(…)</code> và hai thread cùng làm, một thay đổi có thể đè mất thay đổi kia.</p>
+<p>Compose không đọc <code>StateFlow</code> trực tiếp được theo cách tự vẽ lại; phải đổi nó thành Compose <code>State</code>. Hàm nên dùng trên Android là <code>collectAsStateWithLifecycle()</code>. Nó chỉ thu thập khi lifecycle ít nhất ở trạng thái <code>STARTED</code>: app xuống nền thì ngừng nghe, quay lại thì nghe tiếp và nhận ngay giá trị mới nhất. Hàm <code>collectAsState()</code> của Compose thì tiếp tục thu thập chừng nào composition còn, kể cả khi không ai nhìn thấy màn hình, tốn pin và có thể giữ cảm biến hay kết nối mở vô ích.</p>
+
+<h3>viewModelScope: coroutine sống theo ViewModel</h3>
+<p>Việc chậm (mạng, đĩa) không được chạy trên main thread, và cách Kotlin xử lý là <b>coroutine</b> (hàm có thể tạm dừng rồi chạy tiếp, bài 2.2 dạy kỹ). Trong bài này bạn chỉ cần: <code>viewModelScope.launch { … }</code> khởi động một coroutine; hàm <code>suspend</code> bên trong có thể chờ lâu mà không làm đơ giao diện.</p>
+<p><code>viewModelScope</code> là một phạm vi coroutine gắn sẵn với ViewModel. Nó chạy trên main thread (<code>Dispatchers.Main.immediate</code>), dùng <code>SupervisorJob</code> nên một coroutine hỏng không kéo các coroutine khác, và <b>bị hủy ngay trước <code>onCleared()</code></b>. Đó là câu trả lời cho vấn đề xoay máy ở đầu bài: coroutine gắn với ViewModel chứ không gắn với composition, nên xoay máy không chạm tới nó; chỉ khi màn hình bị bỏ hẳn nó mới bị hủy.</p>
+
+<h3>Thông báo một lần: cũng là state</h3>
+<p>“Lưu xong thì hiện Snackbar” có vẻ là một mệnh lệnh ViewModel gửi cho giao diện. Nhưng nếu gửi như một tín hiệu bắn đi rồi quên, và đúng lúc đó app đang xoay máy hoặc ở nền, không ai nhận. Hướng dẫn kiến trúc của Android khuyên biến nó thành state: <code>message: String?</code> trong UiState. Giao diện thấy khác <code>null</code> thì hiện, hiện xong gọi <code>onMessageShown()</code> để ViewModel đặt lại <code>null</code>. Thông báo không bị mất, và cũng không hiện lại sau khi đã báo là xong.</p>
+
+<figure class="diagram"><svg viewBox="0 0 720 330" width="720" role="img" aria-label="Mốc thời gian khi bấm Thêm: cờ isSaving bật ngay, coroutine lưu 800 mili giây, rồi state mới có thêm việc và thông báo"><defs><marker id="f3-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8a93a6"/></marker></defs><g font-family="sans-serif">
+<text x="90" y="22" text-anchor="middle" font-size="13" fill="currentColor" font-weight="700">Người dùng</text>
+<text x="330" y="22" text-anchor="middle" font-size="13" fill="currentColor" font-weight="700">ViewModel</text>
+<text x="590" y="22" text-anchor="middle" font-size="13" fill="currentColor" font-weight="700">UiState màn hình thấy</text>
+<line x1="90" y1="32" x2="90" y2="318" stroke="#8a93a6" stroke-width="2" stroke-dasharray="6 4"/>
+<line x1="330" y1="32" x2="330" y2="318" stroke="#8a93a6" stroke-width="2" stroke-dasharray="6 4"/>
+<line x1="590" y1="32" x2="590" y2="318" stroke="#8a93a6" stroke-width="2" stroke-dasharray="6 4"/>
+<rect x="20" y="48" width="140" height="36" rx="9" fill="#eef0f4" stroke="#8a93a6" stroke-width="2"/>
+<text x="90.0" y="71.0" text-anchor="middle" font-size="14" fill="#1d2330" font-weight="700">bấm Thêm</text>
+<line x1="160" y1="66" x2="252" y2="66" stroke="#8a93a6" stroke-width="2" marker-end="url(#f3-a)"/>
+<rect x="255" y="48" width="150" height="36" rx="9" fill="#d6e4fb" stroke="#2f6fd6" stroke-width="2"/>
+<text x="330.0" y="71.0" text-anchor="middle" font-size="14" fill="#1d2330" font-weight="700">onAddClick()</text>
+<line x1="405" y1="66" x2="497" y2="66" stroke="#8a93a6" stroke-width="2" marker-end="url(#f3-a)"/>
+<rect x="500" y="48" width="180" height="36" rx="9" fill="#f8e6c4" stroke="#b7791f" stroke-width="2"/>
+<text x="590.0" y="71.0" text-anchor="middle" font-size="14" fill="#1d2330" font-weight="700">isSaving = true</text>
+<rect x="255" y="120" width="150" height="70" rx="9" fill="#eef0f4" stroke="#8a93a6" stroke-width="2"/>
+<text x="330.0" y="150.0" text-anchor="middle" font-size="14" fill="#1d2330" font-weight="700">coroutine</text>
+<text x="330.0" y="170.0" text-anchor="middle" font-size="12" fill="#1d2330">save() chờ 800 ms</text>
+<rect x="255" y="220" width="150" height="36" rx="9" fill="#d6e4fb" stroke="#2f6fd6" stroke-width="2"/>
+<text x="330.0" y="243.0" text-anchor="middle" font-size="14" fill="#1d2330" font-weight="700">lưu xong</text>
+<line x1="405" y1="238" x2="497" y2="238" stroke="#8a93a6" stroke-width="2" marker-end="url(#f3-a)"/>
+<rect x="500" y="214" width="180" height="50" rx="9" fill="#cfe9dc" stroke="#2e7d5b" stroke-width="2"/>
+<text x="590.0" y="234.0" text-anchor="middle" font-size="14" fill="#1d2330" font-weight="700">items + 1</text>
+<text x="590.0" y="254.0" text-anchor="middle" font-size="12" fill="#1d2330">message = “Đã thêm…”</text>
+<rect x="20" y="276" width="140" height="36" rx="9" fill="#eef0f4" stroke="#8a93a6" stroke-width="2"/>
+<text x="90.0" y="299.0" text-anchor="middle" font-size="14" fill="#1d2330" font-weight="700">Snackbar ẩn</text>
+<line x1="160" y1="294" x2="252" y2="294" stroke="#8a93a6" stroke-width="2" marker-end="url(#f3-a)"/>
+<rect x="255" y="276" width="150" height="36" rx="9" fill="#d6e4fb" stroke="#2f6fd6" stroke-width="2"/>
+<text x="330.0" y="299.0" text-anchor="middle" font-size="14" fill="#1d2330" font-weight="700">onMessageShown()</text>
+<line x1="405" y1="294" x2="497" y2="294" stroke="#8a93a6" stroke-width="2" marker-end="url(#f3-a)"/>
+<rect x="500" y="276" width="180" height="36" rx="9" fill="#eef0f4" stroke="#8a93a6" stroke-width="2"/>
+<text x="590.0" y="299.0" text-anchor="middle" font-size="14" fill="#1d2330" font-weight="700">message = null</text>
+</g></svg><figcaption><b>Hình 4.</b> Một sự kiện có thể sinh nhiều state nối tiếp nhau. Màn hình không điều khiển trình tự, nó chỉ vẽ state hiện có.</figcaption></figure>
+<p>Hình trên ghép mọi mảnh lại cho một lần bấm “Thêm”. Để ý ViewModel không hề “gọi” giao diện: nó chỉ lần lượt đổi state.</p>
+
+<h3>Chữ đang gõ: ngoại lệ đáng biết</h3>
+<p>Ô <code>TextField</code> cần nhận giá trị mới ngay trong cùng nhịp với phím vừa bấm. Đi vòng qua <code>StateFlow</code> rồi <code>collectAsStateWithLifecycle</code> làm giá trị về trễ, khi gõ nhanh con trỏ có thể nhảy hoặc mất chữ. Tài liệu Compose khuyên giữ chữ đang gõ bằng Compose state (<code>mutableStateOf</code> hoặc <code>TextFieldState</code>), kể cả khi nó nằm trong ViewModel. Demo dùng <code>var draft by mutableStateOf("")</code> với <code>private set</code>: vẫn đúng UDF vì chỉ ViewModel ghi được. Nếu buộc phải dùng <code>StateFlow</code>, hãy collect trên <code>Dispatchers.Main.immediate</code> như demo tìm kiếm ở bài 2.3.</p>
+
+<h3>Không giữ Activity, View hay Context của Activity trong ViewModel</h3>
+<p>ViewModel sống lâu hơn Activity. Nếu nó giữ tham chiếu đến Activity (trực tiếp, hoặc qua một View, một <code>Context</code>, một lambda bắt Activity), Activity cũ sau khi xoay máy không thể bị dọn khỏi bộ nhớ. Đó là <b>memory leak</b> (rò rỉ bộ nhớ), và mỗi lần xoay là thêm một bản. Vì cùng lý do, đừng truyền <code>SnackbarHostState</code> hay <code>NavController</code> vào ViewModel. ViewModel chỉ nói “có thông báo này”, “việc đã lưu xong”; giao diện quyết định vẽ Snackbar hay chuyển màn.</p>
+<p>Khi cần Context để đọc file hay mở database, hãy để một lớp ở tầng dữ liệu (repository) nhận <b>application context</b>, rồi đưa lớp đó vào ViewModel. Demo mô phỏng điều này bằng <code>TodoSaver</code>: ViewModel chỉ biết “có thứ lưu được”, không biết lưu bằng gì.</p>
+
+<h3>viewModel() và hiltViewModel()</h3>
+<p><code>viewModel()</code> tự tạo được ViewModel có constructor không tham số. Khi ViewModel cần tham số, bạn đưa cách tạo trong một lambda:</p>
+<div class="code"><div class="file">Kotlin</div><pre><code>
+val vm: TodoViewModel = viewModel {
+    TodoViewModel(createSavedStateHandle())   // bạn tự nối dây
+}
+</code></pre></div>
+<p>Khi app dùng Hilt (bài 2.7), bạn đánh dấu ViewModel bằng <code>@HiltViewModel</code> và gọi <code>hiltViewModel()</code>: Hilt tự cung cấp tham số, kể cả <code>SavedStateHandle</code>. Cả hai hàm đều cất ViewModel vào kho của owner; khác nhau ở <i>ai tạo ra nó</i>.</p>
+<div class="code"><div class="file">Kotlin</div><pre><code>
+@HiltViewModel
+class TodoViewModel @Inject constructor(
+    private val savedStateHandle: SavedStateHandle,
+    private val saver: TodoSaver,
+) : ViewModel()
+
+@Composable
+fun TodoRoute(viewModel: TodoViewModel = hiltViewModel()) { … }
+</code></pre></div>
+<p>Import hiện hành là <code>androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel</code>; bản cũ trong <code>androidx.hilt.navigation.compose</code> đã bị đánh dấu deprecated, bạn sẽ còn thấy nó trong nhiều bài viết trên mạng.</p>
+<figure class="diagram"><svg viewBox="0 0 720 250" width="720" role="img" aria-label="Mỗi ViewModelStoreOwner có kho riêng: Activity giữ một kho, mỗi đích trong NavHost giữ một kho"><defs><marker id="f5-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8a93a6"/></marker></defs><g font-family="sans-serif">
+<rect x="20" y="20" width="280" height="60" rx="9" fill="#d6e4fb" stroke="#2f6fd6" stroke-width="2"/>
+<text x="160.0" y="45.0" text-anchor="middle" font-size="14" fill="#1d2330" font-weight="700">Activity (owner)</text>
+<text x="160.0" y="65.0" text-anchor="middle" font-size="12" fill="#1d2330">kho của Activity: sống đến khi finish</text>
+<rect x="360" y="20" width="340" height="40" rx="9" fill="#eef0f4" stroke="#8a93a6" stroke-width="2"/>
+<text x="530.0" y="45.0" text-anchor="middle" font-size="14" fill="#1d2330" font-weight="700">NavHost</text>
+<rect x="360" y="90" width="160" height="70" rx="9" fill="#cfe9dc" stroke="#2e7d5b" stroke-width="2"/>
+<text x="440.0" y="120.0" text-anchor="middle" font-size="14" fill="#1d2330" font-weight="700">đích “list”</text>
+<text x="440.0" y="140.0" text-anchor="middle" font-size="12" fill="#1d2330">ListViewModel</text>
+<rect x="540" y="90" width="160" height="70" rx="9" fill="#cfe9dc" stroke="#2e7d5b" stroke-width="2"/>
+<text x="620.0" y="120.0" text-anchor="middle" font-size="14" fill="#1d2330" font-weight="700">đích “detail/7”</text>
+<text x="620.0" y="140.0" text-anchor="middle" font-size="12" fill="#1d2330">DetailViewModel</text>
+<line x1="440" y1="60" x2="440" y2="88" stroke="#8a93a6" stroke-width="2" marker-end="url(#f5-a)"/>
+<line x1="620" y1="60" x2="620" y2="88" stroke="#8a93a6" stroke-width="2" marker-end="url(#f5-a)"/>
+<line x1="620" y1="162" x2="620" y2="196" stroke="#8a93a6" stroke-width="2" marker-end="url(#f5-a)"/>
+<rect x="540" y="198" width="160" height="40" rx="9" fill="#f6d5d0" stroke="#c0392b" stroke-width="2"/>
+<text x="620.0" y="223.0" text-anchor="middle" font-size="14" fill="#1d2330" font-weight="700">Back: onCleared</text>
+<rect x="20" y="110" width="280" height="50" rx="9" fill="#f8e6c4" stroke="#b7791f" stroke-width="2"/>
+<text x="160.0" y="130.0" text-anchor="middle" font-size="14" fill="#1d2330" font-weight="700">Demo trong bài này</text>
+<text x="160.0" y="150.0" text-anchor="middle" font-size="12" fill="#1d2330">không có NavHost: dùng kho Activity</text>
+<line x1="160" y1="82" x2="160" y2="108" stroke="#8a93a6" stroke-width="2" stroke-dasharray="6 4"/>
+</g></svg><figcaption><b>Hình 5.</b> Phạm vi của ViewModel do owner quyết định. Pop một đích khỏi back stack thì kho của đích đó bị xóa, kho của Activity vẫn còn.</figcaption></figure>
+<p>Hệ quả của “kho theo owner”: trong app một Activity không có <code>NavHost</code>, hai composable cùng gọi <code>viewModel&lt;TodoViewModel&gt;()</code> nhận cùng một object, và nó sống tới khi Activity kết thúc. Trong các demo của khóa học, bấm Back về danh sách demo rồi mở lại, bạn sẽ thấy dữ liệu còn nguyên vì lý do đó.</p>
+
+<h2>2. Thực hành từng bước</h2>
+<p>Ta dựng màn hình “Việc cần làm” có ô nhập, bộ lọc và thao tác lưu giả lập chậm 800 ms. Trong app của bạn, thêm hai dependency <code>lifecycle-viewmodel-compose</code> và <code>lifecycle-runtime-compose</code> vào version catalog (bài 0.2) nếu chưa có; project khóa học đã có sẵn.</p>
+<ol class="steps">
+<li><b>UiState.</b> Tạo <code>TodoViewModel.kt</code> với đoạn <code>TodoItem</code>, <code>TodoFilter</code>, <code>TodoUiState</code> ở phần Khái niệm. Để ý <code>visibleItems</code> là thuộc tính tính ra từ <code>items</code> và <code>filter</code>, không phải một danh sách lưu riêng: hai nguồn sự thật thì sớm muộn cũng lệch.</li>
+<li><b>Tầng “lưu”.</b> Một <code>fun interface</code> để test thay được bằng bản giả, và một bản giả lập cho app.
+<div class="code" data-src="course/p2/viewmodel/TodoViewModel.kt#saver"><div class="file">TodoViewModel.kt</div><pre><code>
+fun interface TodoSaver {
+    suspend fun save(title: String)
+}
+
+/** Giả lập việc ghi chậm (server, ổ đĩa). Tiêu đề chứa chữ "lỗi" sẽ thất bại để bạn thử nhánh lỗi. */
+class FakeTodoSaver : TodoSaver {
+    override suspend fun save(title: String) {
+        delay(800)
+        if ("lỗi" in title.lowercase()) throw IOException("Máy chủ từ chối")
+    }
+}
+</code></pre></div></li>
+<li><b>ViewModel.</b> Constructor nhận <code>SavedStateHandle</code> và <code>TodoSaver</code>. Danh sách khởi đầu có ba việc; bộ lọc và chữ đang gõ được đọc lại từ handle.
+<div class="code" data-src="course/p2/viewmodel/TodoViewModel.kt#todo-vm"><div class="file">TodoViewModel.kt</div><pre><code>
+class TodoViewModel(
+    private val savedStateHandle: SavedStateHandle,
+    private val saver: TodoSaver = FakeTodoSaver(),
+) : ViewModel() {
+
+    private val _uiState = MutableStateFlow(
+        TodoUiState(
+            items = listOf(
+                TodoItem(1, "Đọc bài 2.1", done = true),
+                TodoItem(2, "Viết ViewModel đầu tiên"),
+                TodoItem(3, "Xoay máy để kiểm tra"),
+            ),
+            filter = savedStateHandle[KEY_FILTER] ?: TodoFilter.ALL,
+        ),
+    )
+    val uiState: StateFlow&lt;TodoUiState&gt; = _uiState.asStateFlow()
+
+    // Chữ trong ô nhập dùng Compose state để ô nhận giá trị mới ngay trong cùng frame.
+    var draft: String by mutableStateOf(savedStateHandle[KEY_DRAFT] ?: "")
+        private set
+</code></pre></div></li>
+<li><b>Sự kiện.</b> Mỗi hàm public là một chuyện người dùng làm. <code>onToggle</code> không sửa <code>TodoItem</code> cũ mà tạo danh sách mới bằng <code>map</code> và <code>copy</code>.
+<div class="code" data-src="course/p2/viewmodel/TodoViewModel.kt#todo-events"><div class="file">TodoViewModel.kt</div><pre><code>
+fun onDraftChange(text: String) {
+    draft = text
+    savedStateHandle[KEY_DRAFT] = text
+}
+
+fun onFilterChange(filter: TodoFilter) {
+    savedStateHandle[KEY_FILTER] = filter
+    _uiState.update { it.copy(filter = filter) }
+}
+
+fun onToggle(id: Int) {
+    _uiState.update { state -&gt;
+        state.copy(items = state.items.map { if (it.id == id) it.copy(done = !it.done) else it })
+    }
+}
+
+fun onMessageShown() {
+    _uiState.update { it.copy(message = null) }
+}
+</code></pre></div></li>
+<li><b>Việc bất đồng bộ.</b> Đọc kỹ trình tự: chặn đầu vào, bật cờ <i>trước khi</i> launch, lưu, rồi cập nhật state theo kết quả. Chỉ bắt <code>IOException</code>, không bắt <code>Exception</code> chung (bài 2.2 giải thích vì sao).
+<div class="code" data-src="course/p2/viewmodel/TodoViewModel.kt#todo-add"><div class="file">TodoViewModel.kt</div><pre><code>
+fun onAddClick() {
+    val title = draft.trim()
+    // Luật nằm ở đây chứ không chỉ ở nút: bấm đúp cũng không tạo hai việc.
+    if (title.isEmpty() || _uiState.value.isSaving) return
+
+    _uiState.update { it.copy(isSaving = true) }
+    viewModelScope.launch {
+        try {
+            saver.save(title)
+            _uiState.update { state -&gt;
+                val newId = (state.items.maxOfOrNull { it.id } ?: 0) + 1
+                state.copy(
+                    items = state.items + TodoItem(newId, title),
+                    isSaving = false,
+                    message = "Đã thêm “$title”",
+                )
+            }
+            onDraftChange("")
+        } catch (e: IOException) {
+            // Giữ nguyên draft để người dùng không phải gõ lại.
+            _uiState.update { it.copy(isSaving = false, message = "Không lưu được: ${e.message}") }
+        }
+    }
+}
+</code></pre></div></li>
+<li><b>Tầng Route.</b> Composable duy nhất biết đến ViewModel. Nó gom state và nối sự kiện bằng tham chiếu hàm <code>viewModel::onToggle</code>.
+<div class="code" data-src="course/p2/viewmodel/TodoScreen.kt#route"><div class="file">TodoScreen.kt</div><pre><code>
+/** Tầng "biết ViewModel": lấy ViewModel, gom state, nối sự kiện. Không vẽ gì. */
+@Composable
+fun TodoRoute(
+    viewModel: TodoViewModel = viewModel { TodoViewModel(createSavedStateHandle()) },
+) {
+    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    TodoScreen(
+        uiState = uiState,
+        draft = viewModel.draft,
+        onDraftChange = viewModel::onDraftChange,
+        onAddClick = viewModel::onAddClick,
+        onToggle = viewModel::onToggle,
+        onFilterChange = viewModel::onFilterChange,
+        onMessageShown = viewModel::onMessageShown,
+    )
+}
+</code></pre></div></li>
+<li><b>Tầng Screen.</b> Stateless đối với dữ liệu nghiệp vụ, nên preview và test giao diện được với bất kỳ <code>TodoUiState</code> nào. <code>SnackbarHostState</code> ở đây vì nó thuần là chuyện hiển thị.
+<div class="code" data-src="course/p2/viewmodel/TodoScreen.kt#screen"><div class="file">TodoScreen.kt</div><pre><code>
+/** Tầng "chỉ vẽ": nhận dữ liệu và lambda, không biết ViewModel nào tồn tại. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun TodoScreen(
+    uiState: TodoUiState,
+    draft: String,
+    onDraftChange: (String) -&gt; Unit,
+    onAddClick: () -&gt; Unit,
+    onToggle: (Int) -&gt; Unit,
+    onFilterChange: (TodoFilter) -&gt; Unit,
+    onMessageShown: () -&gt; Unit,
+) {
+    val snackbarHostState = remember { SnackbarHostState() }
+    // Hiện thông báo xong thì báo lại cho ViewModel, để xoay máy không hiện lại.
+    uiState.message?.let { message -&gt;
+        LaunchedEffect(message) {
+            snackbarHostState.showSnackbar(message)
+            onMessageShown()
+        }
+    }
+    Scaffold(
+        modifier = Modifier.fillMaxSize(),
+        topBar = { TopAppBar(title = { Text("Việc cần làm") }) },
+        snackbarHost = { SnackbarHost(snackbarHostState) },
+    ) { innerPadding -&gt;
+        Column(Modifier.padding(innerPadding).imePadding().padding(horizontal = 16.dp)) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                OutlinedTextField(
+                    value = draft,
+                    onValueChange = onDraftChange,
+                    label = { Text("Việc mới") },
+                    singleLine = true,
+                    modifier = Modifier.weight(1f),
+                )
+                Button(onClick = onAddClick, enabled = draft.isNotBlank() &amp;&amp; !uiState.isSaving) {
+                    if (uiState.isSaving) {
+                        CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                    } else {
+                        Text("Thêm")
+                    }
+                }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                TodoFilter.entries.forEach { filter -&gt;
+                    FilterChip(
+                        selected = filter == uiState.filter,
+                        onClick = { onFilterChange(filter) },
+                        label = { Text(filter.label) },
+                    )
+                }
+            }
+            LazyColumn(Modifier.fillMaxWidth()) {
+                items(uiState.visibleItems, key = { it.id }) { item -&gt;
+                    ListItem(
+                        headlineContent = { Text(item.title) },
+                        leadingContent = { Checkbox(checked = item.done, onCheckedChange = null) },
+                        modifier = Modifier.toggleable(
+                            value = item.done,
+                            role = Role.Checkbox,
+                            onValueChange = { onToggle(item.id) },
+                        ),
+                    )
+                }
+            }
+        }
+    }
+}
+</code></pre></div></li>
+<li><b>Gọi từ Activity.</b> Trong <code>setContent</code> (bài 1.3), gọi <code>TodoRoute()</code> bên trong theme. Chạy, thêm vài việc, xoay máy.</li>
+<li><b>Viết test.</b> ViewModel là Kotlin thường nên test chạy trên máy tính (bài 1.11). Vướng một chỗ: <code>viewModelScope</code> chạy trên <code>Dispatchers.Main</code>, mà JVM không có main thread của Android. Cần một <b>rule</b> (đoạn JUnit chạy trước và sau mỗi test) thay Main bằng dispatcher của test.
+<div class="code" data-src="/app/src/test/java/com/example/myapplication/course/p2/viewmodel/MainDispatcherRule.kt#rule"><div class="file">MainDispatcherRule.kt</div><pre><code>
+/** Máy tính không có main thread của Android, nên thay Dispatchers.Main bằng dispatcher của test. */
+@OptIn(ExperimentalCoroutinesApi::class)
+class MainDispatcherRule(
+    val dispatcher: TestDispatcher = StandardTestDispatcher(),
+) : TestWatcher() {
+    override fun starting(description: Description) = Dispatchers.setMain(dispatcher)
+
+    override fun finished(description: Description) = Dispatchers.resetMain()
+}
+</code></pre></div>
+<code>StandardTestDispatcher</code> không chạy coroutine ngay mà xếp hàng, chờ bạn ra lệnh: <code>runCurrent()</code> chạy những gì đến hạn lúc này, <code>advanceUntilIdle()</code> tua đồng hồ ảo tới khi hết việc. Nhờ vậy bạn kiểm tra được cả trạng thái “đang lưu” ở giữa chừng.
+<div class="code" data-src="/app/src/test/java/com/example/myapplication/course/p2/viewmodel/TodoViewModelTest.kt#setup"><div class="file">TodoViewModelTest.kt</div><pre><code>
+@get:Rule
+val mainRule = MainDispatcherRule()
+
+private val saver = mockk&lt;TodoSaver&gt;(relaxed = true)
+
+private fun viewModel(handle: SavedStateHandle = SavedStateHandle()) = TodoViewModel(handle, saver)
+</code></pre></div>
+<div class="code" data-src="/app/src/test/java/com/example/myapplication/course/p2/viewmodel/TodoViewModelTest.kt#add-test"><div class="file">TodoViewModelTest.kt</div><pre><code>
+@Test
+fun `them viec - hien dang luu roi them vao danh sach`() = runTest {
+    val vm = viewModel()
+    vm.onDraftChange("  Mua sữa  ")
+
+    vm.onAddClick()
+    assertTrue(vm.uiState.value.isSaving) // coroutine chưa chạy, cờ đã bật
+
+    advanceUntilIdle()
+
+    val state = vm.uiState.value
+    assertFalse(state.isSaving)
+    assertEquals("Mua sữa", state.items.last().title)
+    assertEquals("", vm.draft)
+    coVerify(exactly = 1) { saver.save("Mua sữa") }
+}
+</code></pre></div>
+<div class="code" data-src="/app/src/test/java/com/example/myapplication/course/p2/viewmodel/TodoViewModelTest.kt#error-test"><div class="file">TodoViewModelTest.kt</div><pre><code>
+@Test
+fun `luu that bai - giu nguyen draft va bao loi`() = runTest {
+    coEvery { saver.save(any()) } throws IOException("hết pin")
+    val vm = viewModel()
+    vm.onDraftChange("Mua sữa")
+
+    vm.onAddClick()
+    advanceUntilIdle()
+
+    assertEquals("Mua sữa", vm.draft)
+    assertEquals(3, vm.uiState.value.items.size)
+    assertEquals("Không lưu được: hết pin", vm.uiState.value.message)
+
+    vm.onMessageShown()
+    assertNull(vm.uiState.value.message)
+}
+</code></pre></div>
+<code>mockk&lt;TodoSaver&gt;(relaxed = true)</code> tạo bản giả trả về ngay; <code>coEvery</code> và <code>coVerify</code> là bản dành cho hàm <code>suspend</code> của <code>every</code> và <code>verify</code>.</li>
+<li><b>Test process death mà không cần máy.</b> <code>SavedStateHandle</code> nhận một map làm dữ liệu ban đầu, đúng như những gì hệ thống đưa lại.
+<div class="code" data-src="/app/src/test/java/com/example/myapplication/course/p2/viewmodel/TodoViewModelTest.kt#restore-test"><div class="file">TodoViewModelTest.kt</div><pre><code>
+@Test
+fun `khoi phuc draft va bo loc tu SavedStateHandle`() {
+    // Đây đúng là thứ hệ thống đưa lại sau process death.
+    val handle = SavedStateHandle(mapOf("draft" to "Đang gõ dở", "filter" to TodoFilter.DONE))
+
+    val vm = viewModel(handle)
+
+    assertEquals("Đang gõ dở", vm.draft)
+    assertEquals(listOf(1), vm.uiState.value.visibleItems.map { it.id })
+}
+</code></pre></div></li>
+</ol>
+<div class="code terminal"><div class="file">Terminal</div><pre><code>
+./gradlew :app:testDebugUnitTest --tests "com.example.myapplication.course.p2.viewmodel.*"
+</code></pre></div>
+
+<h2>3. Chạy thử</h2>
+<div class="phones"><figure class="phone-wrap"><div class="phone"><img src="../assets/img/0201-counter-vm.png" alt="Ba thẻ bộ đếm remember, rememberSaveable và ViewModel, đều bằng 3"></div><figcaption><b>Hình 6.</b> Lúc mới mở, cả ba cùng bằng 3. Khác biệt chỉ lộ ra sau khi xoay máy.<br><code>0201-counter-vm</code></figcaption></figure><figure class="phone-wrap"><div class="phone"><img src="../assets/img/0201-todo-udf.png" alt="Màn hình việc cần làm với ô nhập, ba chip lọc và ba việc, việc đầu đã đánh dấu"></div><figcaption><b>Hình 7.</b> Toàn bộ màn hình được vẽ từ một <code>TodoUiState</code> và chuỗi <code>draft</code>.<br><code>0201-todo-udf</code></figcaption></figure><figure class="phone-wrap"><div class="phone"><img src="../assets/img/0201-saved-state.png" alt="Màn hình process death hiện process id và hai ô nhập Bản nháp A, Bản nháp B"></div><figcaption><b>Hình 8.</b> Process id cho bạn biết app có thật sự được tạo lại hay không.<br><code>0201-saved-state</code></figcaption></figure></div>
+<div class="phones"><figure class="phone-wrap"><div class="phone"><video src="../assets/video/0201-todo-udf.mp4" controls muted loop playsinline></video></div><figcaption><b>Hình 9.</b> Thêm một việc: nút chuyển thành vòng quay, rồi danh sách và Snackbar cùng cập nhật.<br><code>0201-todo-udf</code></figcaption></figure></div>
+<h3>Thí nghiệm 1: xoay máy</h3>
+<p>Mở <code>0201-counter-vm</code>, bấm “+1” ở mỗi thẻ hai lần để cả ba thành 5, rồi xoay máy. Thẻ <code>remember</code> quay về 3, hai thẻ còn lại giữ 5, và mã <code>ViewModel @…</code> ở cuối màn hình không đổi: cùng một object. Mở Logcat lọc theo tag <code>Lesson0201</code>, bạn sẽ thấy dòng “tạo mới” chỉ xuất hiện một lần cho dù xoay bao nhiêu lần.</p>
+<p>Muốn thấy <code>onCleared()</code>: bật <i>Don't keep activities</i> trong Developer options (tên và vị trí menu có thể khác tùy phiên bản), rồi bấm Home. Hệ thống hủy hẳn Activity, kho bị xóa, log “onCleared” hiện ra. Mở lại app, ViewModel mới được tạo và đếm lại từ 3, trong khi thẻ <code>rememberSaveable</code> vẫn giữ số cũ. Nhớ tắt tùy chọn sau khi thử.</p>
+<h3>Thí nghiệm 2: xoay máy khi đang lưu</h3>
+<p>Mở <code>0201-todo-udf</code>, gõ một việc, bấm “Thêm” rồi xoay ngay trong lúc vòng tròn đang quay. Việc vẫn được thêm và Snackbar vẫn hiện ở màn hình mới: coroutine thuộc <code>viewModelScope</code> nên không hề biết Activity đã đổi. Sau đó gõ một tiêu đề có chữ “lỗi” (hoặc bất kỳ chuỗi nào chứa nó) để xem nhánh thất bại: ô nhập giữ nguyên chữ.</p>
+<h3>Thí nghiệm 3: giết process</h3>
+<p>Mở <code>0201-saved-state</code>, ghi nhớ process id, sửa cả hai ô, bấm Home, rồi giết process từ máy tính. <code>am kill</code> chỉ giết process đang ở nền, giống cách hệ thống làm khi thiếu RAM.</p>
+<div class="code terminal"><div class="file">Terminal</div><pre><code>
+adb shell am kill com.example.myapplication
+# mở lại đúng task cũ, như bấm icon app
+adb shell monkey -p com.example.myapplication -c android.intent.category.LAUNCHER 1
+</code></pre></div>
+<p>Process id đã khác, ô “ViewModel + SavedStateHandle” giữ chữ bạn sửa, ô “Chỉ trong ViewModel” quay về “Bản nháp A”. Đừng dùng nút Stop hay <code>am force-stop</code> để thử: đó là “thoát hẳn”, Bundle bị bỏ và cả hai ô đều về ban đầu.</p>
+
+<h2>4. Lỗi thường gặp</h2>
+<details class="error"><summary><code>RuntimeException: Cannot create an instance of class …TodoViewModel</code></summary>
+<p>Bạn gọi <code>viewModel()</code> không có lambda cho một ViewModel có tham số. Factory mặc định chỉ biết vài dạng constructor (không tham số, hoặc đúng <code>(SavedStateHandle)</code>); giá trị mặc định của Kotlin không tạo ra các constructor đó, nên nó không tìm thấy (nguyên nhân đi kèm là <code>NoSuchMethodException</code>). Sửa: <code>viewModel { TodoViewModel(createSavedStateHandle()) }</code>, hoặc dùng <code>@HiltViewModel</code> + <code>hiltViewModel()</code>.</p></details>
+<details class="error"><summary>Sửa danh sách rồi mà màn hình không đổi</summary>
+<p>Thường là sửa tại chỗ:</p>
+<div class="code"><div class="file">Kotlin</div><pre><code>
+_uiState.update { state -&gt;
+    (state.items as MutableList).add(item)   // SAI: vẫn là object cũ
+    state                                    // bằng giá trị cũ, không ai được báo
+}
+</code></pre></div>
+<p>Sửa: <code>state.copy(items = state.items + item)</code>. Toán tử <code>+</code> tạo list mới.</p></details>
+<details class="error"><summary>Test đỏ kỳ lạ: <code>expected:&lt;4&gt; but was:&lt;3&gt;</code> dù đã gọi <code>advanceUntilIdle()</code></summary>
+<p>Bạn quên <code>MainDispatcherRule</code>. Với lifecycle 2.11, khi không có <code>Dispatchers.Main</code>, <code>viewModelScope</code> không báo lỗi mà chạy coroutine ngoài dispatcher của test (trên thread nền thật). <code>advanceUntilIdle()</code> không biết gì về nó và trả về ngay, assert chạy trước khi việc xong. Đây là output thật khi chạy không có rule một test dùng <code>FakeTodoSaver</code> (chờ 800 ms) rồi đếm số việc. Trường hợp code gọi thẳng <code>Dispatchers.Main</code> thì lỗi rõ hơn: <code>IllegalStateException: Module with the Main dispatcher had failed to initialize. For tests Dispatchers.setMain from kotlinx-coroutines-test module can be used</code>.</p></details>
+<details class="error"><summary>Snackbar hiện lại mỗi lần xoay máy</summary>
+<p>UiState có <code>message</code> nhưng không ai đặt nó về <code>null</code>. Sau xoay máy, composition mới thấy vẫn còn thông báo nên hiện lại. Sửa: gọi <code>onMessageShown()</code> sau <code>showSnackbar</code>.</p></details>
+<details class="error"><summary>Gõ nhanh trong TextField thì con trỏ nhảy, chữ bị đảo</summary>
+<p>Giá trị của ô đi vòng qua luồng bất đồng bộ nên về trễ so với bàn phím. Sửa: giữ chữ bằng <code>mutableStateOf</code> / <code>TextFieldState</code> trong ViewModel, hoặc collect trên <code>Dispatchers.Main.immediate</code>. Đừng <code>debounce</code> chính giá trị đang hiển thị trong ô.</p></details>
+<details class="error"><summary>Màn hình chi tiết hiện dữ liệu của món mở lần trước</summary>
+<p>ViewModel được lấy từ kho của Activity nên mở món khác vẫn nhận object cũ, <code>init</code> không chạy lại. Sửa: đặt ViewModel trong phạm vi một đích navigation (bài 1.8), hoặc truyền khóa riêng: <code>viewModel(key = "detail-$id") { DetailViewModel(id) }</code>.</p></details>
+<details class="error"><summary>Bộ nhớ tăng dần sau mỗi lần xoay máy</summary>
+<p>ViewModel đang giữ Activity, View hoặc callback bắt chúng. Tìm mọi thuộc tính kiểu <code>Context</code>, <code>View</code>, lambda do giao diện truyền vào và lưu lại. Bài 4.4 hướng dẫn dùng công cụ tìm leak.</p></details>
+
+<h2>5. Bài tập</h2>
+<div class="exercise"><div class="lv">Dễ</div><p>Thêm sự kiện “Xóa việc đã xong” cho màn Todo: một hàm <code>onClearDone()</code> trong ViewModel và một <code>TextButton</code>. Kiểm tra bằng unit test: sau khi gọi, danh sách còn đúng hai việc có id 2 và 3.</p>
+<details><summary>Gợi ý</summary><p><code>filterNot</code> và <code>copy</code>. Nút chỉ cần nhận lambda <code>onClearDone: () -&gt; Unit</code> qua <code>TodoScreen</code>.</p></details>
+<details><summary>Lời giải</summary><div class="code"><div class="file">Kotlin</div><pre><code>
+// TodoViewModel
+fun onClearDone() {
+    _uiState.update { it.copy(items = it.items.filterNot { item -&gt; item.done }) }
+}
+
+// TodoScreen: thêm tham số onClearDone, đặt dưới hàng chip
+TextButton(onClick = onClearDone, enabled = uiState.items.any { it.done }) {
+    Text("Xóa việc đã xong")
+}
+
+// Test
+@Test
+fun `xoa viec da xong`() {
+    val vm = viewModel()
+    vm.onClearDone()
+    assertEquals(listOf(2, 3), vm.uiState.value.items.map { it.id })
+}
+</code></pre></div></details></div>
+<div class="exercise"><div class="lv">Trung bình</div><p>Chuyển form đăng ký của bài 1.5 sang ViewModel: tên và email sống qua process death, mật khẩu thì không được ghi vào <code>SavedStateHandle</code>. Lỗi vẫn là dữ liệu suy ra. Kiểm tra: test dựng ViewModel thứ hai từ cùng một handle và xác nhận tên, email còn, mật khẩu trống.</p>
+<details><summary>Gợi ý</summary><p>Mỗi ô là một <code>var … by mutableStateOf(…); private set</code>. Hàm validate cũ gọi từ composable hoặc từ một <code>val errors get()</code> trong ViewModel. Dùng cùng một object <code>SavedStateHandle</code> cho hai ViewModel để mô phỏng khôi phục.</p></details>
+<details><summary>Lời giải</summary><div class="code"><div class="file">Kotlin</div><pre><code>
+class RegisterViewModel(private val handle: SavedStateHandle) : ViewModel() {
+    var name by mutableStateOf(handle["name"] ?: ""); private set
+    var email by mutableStateOf(handle["email"] ?: ""); private set
+    var password by mutableStateOf(""); private set   // cố ý không lưu
+
+    fun onNameChange(v: String) { name = v; handle["name"] = v }
+    fun onEmailChange(v: String) { email = v; handle["email"] = v }
+    fun onPasswordChange(v: String) { password = v }
+}
+
+@Test
+fun `khoi phuc khong gom mat khau`() {
+    val handle = SavedStateHandle()
+    RegisterViewModel(handle).apply {
+        onNameChange("An"); onEmailChange("an@vd.com"); onPasswordChange("bimat123")
+    }
+    val restored = RegisterViewModel(handle)
+    assertEquals("An", restored.name)
+    assertEquals("an@vd.com", restored.email)
+    assertEquals("", restored.password)
+}
+</code></pre></div><p>Mật khẩu không nên nằm trong Bundle của hệ thống; người dùng gõ lại là cái giá chấp nhận được.</p></details></div>
+<div class="exercise"><div class="lv">Khó</div><p>Thêm nút “Đồng bộ” chạy 2 giây (dùng <code>delay</code>). Bấm lại khi đang chạy thì <b>hủy lượt cũ và chạy lượt mới</b>. Hai lượt không được làm cờ <code>isSyncing</code> sai. Viết test bằng đồng hồ ảo chứng minh sau 1 giây bấm lại, phải thêm đủ 2 giây nữa mới xong.</p>
+<details><summary>Gợi ý</summary><p>Giữ <code>Job</code> trả về từ <code>launch</code>, gọi <code>cancel()</code> trước khi tạo job mới. Đừng đặt <code>isSyncing = false</code> trong <code>finally</code> mà không nghĩ: lượt bị hủy cũng chạy <code>finally</code>.</p></details>
+<details><summary>Lời giải</summary><div class="code"><div class="file">Kotlin</div><pre><code>
+private var syncJob: Job? = null
+var isSyncing by mutableStateOf(false); private set
+
+fun onSync() {
+    syncJob?.cancel()
+    isSyncing = true
+    syncJob = viewModelScope.launch {
+        delay(2_000)
+        isSyncing = false      // lượt bị hủy không bao giờ tới dòng này
+    }
+}
+
+@Test
+fun `bam lai thi tinh gio lai`() = runTest {
+    val vm = viewModel()
+    vm.onSync()
+    advanceTimeBy(1_000)
+    vm.onSync()
+    advanceTimeBy(1_999)
+    assertTrue(vm.isSyncing)
+    advanceTimeBy(2)
+    assertFalse(vm.isSyncing)
+}
+</code></pre></div><p><code>advanceTimeBy(n)</code> chạy các việc có hạn <i>trước</i> mốc mới, không gồm việc đúng tại mốc; vì vậy test bước 1999 rồi 2.</p></details></div>
+
+<h2>6. Tự kiểm tra</h2>
+<ul class="checklist">
+<li><label><input type="checkbox"> Tôi giải thích được vì sao ViewModel sống qua xoay máy mà không sống qua process death.</label></li>
+<li><label><input type="checkbox"> Tôi nói được owner của một ViewModel là gì và khi nào <code>onCleared()</code> chạy.</label></li>
+<li><label><input type="checkbox"> Tôi viết được cặp <code>_uiState</code> / <code>uiState</code> và cập nhật bằng <code>update</code> + <code>copy</code>.</label></li>
+<li><label><input type="checkbox"> Tôi biết vì sao dùng <code>collectAsStateWithLifecycle</code>.</label></li>
+<li><label><input type="checkbox"> Tôi chọn đúng thứ gì đưa vào <code>SavedStateHandle</code>, thứ gì phải ghi đĩa.</label></li>
+<li><label><input type="checkbox"> Tôi viết được test ViewModel có coroutine với <code>MainDispatcherRule</code> và đồng hồ ảo.</label></li>
+</ul>
+
+<div class="pager" id="pager"></div>
+</main>
+<script src="../assets/course.js"></script>
+</body>
+</html>

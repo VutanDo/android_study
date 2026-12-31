@@ -1,0 +1,923 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bài 4.1 · Compose internals — Khóa học Android</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body data-root="../" data-lesson="0401">
+<nav class="sidebar" id="sidebar"></nav>
+<main>
+<div class="breadcrumb">Phần 4 · Chuyên sâu › Bài 1</div>
+<h1>Compose internals</h1>
+<p class="lead">Mở nắp máy: compiler làm gì với <code>@Composable</code>, Compose nhớ dữ liệu ở đâu, và vì sao gán một biến lại làm màn hình đổi.</p>
+<div class="meta"><span class="tag level-4">Chuyên sâu</span><span class="tag">⏱ 180 phút</span></div>
+
+<div class="goals"><h3>🎯 Sau bài này bạn sẽ</h3><ul>
+<li>Đọc được bytecode của một composable và giải thích <code>$composer</code>, <code>$changed</code>, <code>$default</code>, ba loại nhóm restart / replace / movable.</li>
+<li>Mô tả được slot table, positional memoization, và đoán đúng khi nào <code>remember</code> bị mất.</li>
+<li>Dùng Snapshot API để tạo, sửa, apply và xử lý xung đột; giải thích được global snapshot.</li>
+<li>Kể được đường đi từ <code>state.value = x</code> đến pixel mới trên màn hình.</li>
+<li>Dự đoán composable nào bị skip dưới strong skipping, đọc compiler report và dùng stability config.</li>
+</ul></div>
+
+<h2>1. Khái niệm</h2>
+
+<p>Ở Phần 1 bạn đã biết “state đổi thì Compose vẽ lại”, ở bài 3.2 bạn đã đếm số lần effect chạy. Bài này trả lời phần còn thiếu: <i>bằng cách nào</i>. Không có phép màu nào cả, chỉ có ba mảnh ghép: một trình biên dịch sửa hàm của bạn, một cấu trúc dữ liệu nhớ những gì đã vẽ, và một hệ thống phiên bản hóa dữ liệu biết ai đã đọc cái gì.</p>
+
+<div class="callout warn"><span class="title">⚠️ Về tính ổn định của thông tin</span>Mọi bytecode, output và con số trong bài được lấy từ chính dự án này: Kotlin 2.5.0, Compose runtime 1.13.0. Đây là chi tiết cài đặt, không phải API cam kết. Nâng phiên bản thì tên hàm, cách mã hóa bit và khóa nhóm có thể khác. Hãy học <i>cách kiểm tra</i>, đừng thuộc lòng con số.</div>
+
+<h3>Compose compiler: hàm của bạn bị đổi chữ ký</h3>
+<p><code>@Composable</code> không phải annotation để thư viện quét lúc chạy. Compose compiler là một <b>plugin của trình biên dịch Kotlin</b> (đó là dòng <code>alias(libs.plugins.kotlin.compose)</code> trong <code>app/build.gradle.kts</code>). Nó sửa cây biểu diễn trung gian (IR) của hàm trước khi sinh bytecode. Kết quả: mỗi composable nhận thêm tham số ẩn, và thân hàm được bọc trong mã quản lý.</p>
+<figure class="diagram">
+<svg viewBox="0 0 760 150" width="760" role="img" aria-label="Trình biên dịch Kotlin với Compose plugin biến mã nguồn composable thành bytecode có thêm tham số Composer và changed">
+<defs><marker id="f1-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8a93a6"/></marker></defs>
+<g font-family="sans-serif"><rect x="10" y="35" width="190" height="70" rx="8" fill="#d6e4fb" stroke="#2f6fd6" stroke-width="2"/><text x="105.0" y="65" text-anchor="middle" font-size="13" fill="#1d2330">Mã bạn viết</text><text x="105.0" y="85" text-anchor="middle" font-size="13" fill="#1d2330">Greeting(name)</text><line x1="200" y1="70" x2="278" y2="70" stroke="#8a93a6" stroke-width="2" marker-end="url(#f1-a)"/><rect x="280" y="35" width="200" height="70" rx="8" fill="#f8e6c4" stroke="#b7791f" stroke-width="2"/><text x="380.0" y="65" text-anchor="middle" font-size="13" fill="#1d2330">Compose compiler plugin</text><text x="380.0" y="85" text-anchor="middle" font-size="13" fill="#1d2330">sửa IR</text><line x1="480" y1="70" x2="558" y2="70" stroke="#8a93a6" stroke-width="2" marker-end="url(#f1-a)"/><rect x="560" y="35" width="190" height="70" rx="8" fill="#cfe9dc" stroke="#2e7d5b" stroke-width="2"/><text x="655.0" y="55" text-anchor="middle" font-size="12" fill="#1d2330">Bytecode</text><text x="655.0" y="75" text-anchor="middle" font-size="12" fill="#1d2330">Greeting(name,</text><text x="655.0" y="95" text-anchor="middle" font-size="12" fill="#1d2330">Composer, changed)</text><text x="380" y="135" text-anchor="middle" font-size="12" fill="currentColor">Plugin chạy trong lúc biên dịch: không reflection, không annotation processor</text></g>
+</svg>
+<figcaption><b>Hình 1.</b> Composable không phải hàm bình thường được “gắn nhãn”: chữ ký của nó bị đổi ngay lúc biên dịch.</figcaption>
+</figure>
+<p>Đây cũng là lý do bạn không gọi được composable từ hàm thường: hàm thường không có <code>Composer</code> để truyền xuống. Thông báo lỗi “@Composable invocations can only happen from the context of a @Composable function”, thực chất là “thiếu tham số”.</p>
+<p>Ta xem ba hàm nhỏ này, nằm trong dự án:</p>
+<div class="code" data-src="course/p4/compose/Bytecode.kt#bytecode-source"><div class="file">Bytecode.kt</div><pre><code>
+@Composable
+fun Greeting(name: String, suffix: String = "!") {
+    Text("Chào $name$suffix")
+}
+
+@Composable
+fun Branch(show: Boolean) {
+    if (show) Greeting("bật") else Text("tắt")
+}
+
+@Composable
+fun Tags(ids: List&lt;Int&gt;) {
+    for (id in ids) {
+        key(id) { Text("#$id") }
+    }
+}
+</code></pre></div>
+<p>Sau khi build, chạy <code>javap</code> trên file class. Lưu ý: dự án dùng AGP 9 với Kotlin tích hợp sẵn, nên class nằm trong <code>intermediates/built_in_kotlinc</code>, không phải <code>tmp/kotlin-classes</code> như nhiều bài viết cũ.</p>
+<div class="code terminal"><div class="file">Terminal</div><pre><code>
+export JAVA_HOME=$(/usr/libexec/java_home -v 17)
+./gradlew :app:compileDebugKotlin
+$JAVA_HOME/bin/javap -c -p \
+  -cp app/build/intermediates/built_in_kotlinc/debug/compileDebugKotlin/classes \
+  com.example.myapplication.course.p4.compose.BytecodeKt
+</code></pre></div>
+<p>Chữ ký thật của <code>Greeting(name, suffix = "!")</code>:</p>
+<div class="code"><div class="file">javap (trích)</div><pre><code>
+public static final void Greeting(java.lang.String, java.lang.String,
+    androidx.compose.runtime.Composer, int, int);
+</code></pre></div>
+<p>Hai tham số của bạn, rồi ba tham số mới: <code>$composer</code> (người ghi chép), <code>$changed</code> (thông tin về tham số có đổi không) và <code>$default</code> (tham số nào người gọi bỏ trống). Thân hàm, đã lược phần <code>sourceInformation</code> và tracing:</p>
+<div class="code"><div class="file">javap -c (rút gọn, giữ đúng thứ tự)</div><pre><code>
+ 9: invokeinterface Composer.startRestartGroup:(I)          // key 155217550
+24: iload_3
+25: bipush 6
+27: iand                        // $changed đã nói gì về name chưa?
+28: ifne 51
+35: invokeinterface Composer.changed:(Object)Z              // chưa thì tự so sánh
+43: iconst_4  ...  47: iconst_2                             // khác -&gt; 4, giống -&gt; 2
+51: iload 4
+53: iconst_2
+54: iand                        // $default: suffix bị bỏ trống?
+55: ifeq 68
+60: bipush 48  62: ior          // bỏ trống -&gt; đánh dấu "static"
+...
+100: bipush 19  102: iand
+103: bipush 18  105: if_icmpeq  // cả hai "không đổi" và không bị ép?
+117: invokeinterface Composer.shouldExecute:(ZI)Z
+122: ifeq 195                   // false -&gt; nhảy tới skipToGroupEnd
+129: ifeq 135
+132: ldc "!"                    // giá trị mặc định được gán TRONG thân hàm
+153: invokedynamic makeConcatWithConstants
+180: invokestatic TextKt."Text-Nvy7gAk"
+196: invokeinterface Composer.skipToGroupEnd:()V
+202: invokeinterface Composer.endRestartGroup:()ScopeUpdateScope
+216: invokedynamic invoke:(String;String;II)Function2       // lambda gọi lại chính nó
+221: invokeinterface ScopeUpdateScope.updateScope
+</code></pre></div>
+<p>Đọc từ trên xuống, bạn thấy gần như toàn bộ cơ chế recomposition:</p>
+<ol>
+<li><b>Mở nhóm</b> với một khóa là số nguyên do compiler sinh từ vị trí trong mã nguồn.</li>
+<li><b>Quyết định có cần chạy không.</b> Với từng tham số, nếu người gọi chưa khẳng định gì thì hàm tự so với giá trị đã nhớ lần trước (<code>changed</code> vừa so sánh vừa lưu giá trị mới).</li>
+<li><b>Chạy hoặc bỏ qua.</b> Bỏ qua nghĩa là <code>skipToGroupEnd</code>: con trỏ nhảy qua toàn bộ dữ liệu của nhóm, con cháu giữ nguyên.</li>
+<li><b>Đóng nhóm và để lại lời nhắn.</b> <code>endRestartGroup</code> trả về một đối tượng (hoặc null nếu trong thân hàm không đọc state nào), và hàm đăng ký vào đó một lambda gọi lại chính nó với đúng tham số cũ, <code>$changed or 1</code>. Đó là lý do Compose có thể chạy lại <i>một mình</i> <code>Greeting</code> mà không chạy cha.</li>
+</ol>
+
+<h3>$changed: những bit tiết kiệm việc so sánh</h3>
+<p><code>$changed</code> là một túi bit. Bit 0 là cờ “ép chạy” (bật khi được gọi lại từ lambda restart). Sau đó mỗi tham số có một cụm bit. Nhìn vào các hằng số trong bytecode trên: <code>6</code> (bit 1–2) là cụm giá trị của tham số thứ nhất, <code>48</code> (bit 4–5) của tham số thứ hai. So sánh ra khác thì ghi <code>4</code>, ra giống thì ghi <code>2</code>. Điều kiện skip <code>(dirty and 19) != 18</code> đọc là: bit ép chạy tắt, và bit “giống” của cả hai tham số cùng bật.</p>
+<figure class="diagram">
+<svg viewBox="0 0 660 160" width="660" role="img" aria-label="Sơ đồ các bit của tham số changed: bit 0 ép chạy, mỗi tham số có cụm bit riêng">
+<defs><marker id="f2-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8a93a6"/></marker></defs>
+<g font-family="sans-serif"><rect x="20" y="40" width="180" height="56" rx="8" fill="#d6e4fb" stroke="#2f6fd6" stroke-width="2"/><text x="110.0" y="63" text-anchor="middle" font-size="13" fill="#1d2330">bit 4–6</text><text x="110.0" y="83" text-anchor="middle" font-size="13" fill="#1d2330">tham số thứ 2</text><rect x="200" y="40" width="150" height="56" rx="8" fill="#f8e6c4" stroke="#b7791f" stroke-width="2"/><text x="275.0" y="63" text-anchor="middle" font-size="13" fill="#1d2330">bit 3</text><text x="275.0" y="83" text-anchor="middle" font-size="13" fill="#1d2330">ổn định? (tsố 1)</text><rect x="350" y="40" width="180" height="56" rx="8" fill="#d6e4fb" stroke="#2f6fd6" stroke-width="2"/><text x="440.0" y="63" text-anchor="middle" font-size="13" fill="#1d2330">bit 1–2</text><text x="440.0" y="83" text-anchor="middle" font-size="13" fill="#1d2330">giá trị tsố 1</text><rect x="530" y="40" width="110" height="56" rx="8" fill="#f6d5d0" stroke="#c0392b" stroke-width="2"/><text x="585.0" y="63" text-anchor="middle" font-size="13" fill="#1d2330">bit 0</text><text x="585.0" y="83" text-anchor="middle" font-size="13" fill="#1d2330">ép chạy</text><text x="120" y="25" text-anchor="start" font-size="12" fill="currentColor">$changed (Int), đọc từ cao xuống thấp</text><text x="20" y="122" text-anchor="start" font-size="12" fill="#8a93a6">Tham số 1: ghi 2 (Same) hoặc 6 (Static) → bit 1 bật</text><text x="20" y="142" text-anchor="start" font-size="12" fill="#8a93a6">Ghi 4 (Different): giá trị đã đổi → bit 1 tắt</text></g>
+</svg>
+<figcaption><b>Hình 2.</b> Một số nguyên chở theo điều người gọi đã biết về từng tham số, để hàm con khỏi so sánh lại.</figcaption>
+</figure>
+<p>Người gọi tận dụng điều này: khi truyền hằng số như <code>Greeting("bật")</code>, nó đặt sẵn “static” trong <code>$changed</code>, hàm con không cần gọi <code>changed()</code> và cũng không tốn ô nhớ nào để giữ giá trị cũ. Bạn thấy ở <code>Branch</code>: trước <code>invokestatic Greeting</code> có <code>bipush 6</code>.</p>
+
+<h3>Ba loại nhóm: restart, replace, movable</h3>
+<p>Compose cần biết “đoạn dữ liệu này thuộc về đoạn mã nào”. Compiler trả lời bằng cách chèn <b>group</b> (nhóm), có ba loại bạn gặp thường xuyên.</p>
+<p><b>Restart group</b> bọc thân một composable trả về <code>Unit</code>. Nó vừa đánh dấu vị trí, vừa là đơn vị có thể chạy lại độc lập. <b>Replace group</b> bọc các nhánh của luồng điều khiển. Đây là <code>Branch</code>:</p>
+<div class="code"><div class="file">javap -c (rút gọn)</div><pre><code>
+81: iload_0
+82: ifeq 118
+87: bipush -1806371710   88: Composer.startReplaceGroup:(I)
+106: invokestatic Greeting
+110: Composer.endReplaceGroup:()
+...
+119: bipush -1806371042  121: Composer.startReplaceGroup:(I)
+157: invokestatic TextKt."Text-Nvy7gAk"
+161: Composer.endReplaceGroup:()
+</code></pre></div>
+<p>Hai nhánh mang <b>hai khóa khác nhau</b>. Khi <code>show</code> đảo, Composer mong khóa A nhưng gặp khóa B, nên vứt dữ liệu cũ của nhánh và dựng mới. Đó chính là lý do <code>remember</code> trong một nhánh <code>if</code> mất khi điều kiện đổi.</p>
+<p><b>Movable group</b> sinh ra từ <code>key(...)</code>. Trong <code>Tags</code>:</p>
+<div class="code"><div class="file">javap -c (rút gọn)</div><pre><code>
+138: ldc 1949907002                    // khóa theo vị trí trong mã
+142: invokestatic Integer.valueOf      // khóa dữ liệu: id
+145: Composer.startMovableGroup:(ILjava/lang/Object;)
+185: invokestatic TextKt."Text-Nvy7gAk"
+189: Composer.endMovableGroup:()
+</code></pre></div>
+<p>Khóa bây giờ là cặp (vị trí mã, giá trị của bạn). Nếu thứ tự danh sách đổi, Composer tìm trong các nhóm anh em nhóm có đúng cặp đó và <i>di chuyển</i> nó, dữ liệu đi theo.</p>
+<p>Không phải composable nào cũng có restart group. Hàm <b>trả về giá trị</b> (như <code>rememberScrollState</code>) và hàm <b>inline</b> (<code>Column</code>, <code>Row</code>, <code>Box</code>) không tự chạy lại được. Hệ quả thực tế: state đọc bên trong nội dung của <code>Column</code> làm cả hàm <i>bao ngoài</i> <code>Column</code> chạy lại. Muốn thu hẹp phạm vi, tách ra một composable riêng.</p>
+
+<h3>Slot table: trí nhớ của composition</h3>
+<p><code>$composer</code> ghi mọi thứ vào <b>slot table</b>: cây các nhóm, mỗi nhóm kèm một số “ô” dữ liệu (giá trị <code>remember</code>, tham số đã so sánh, phạm vi restart…). Cây được trải phẳng thành mảng để duyệt nhanh. Lần compose đầu, Composer <i>ghi</i>; những lần sau, nó <i>đọc tuần tự</i> theo đúng thứ tự mã chạy.</p>
+<p>Cài đặt mặc định (<code>GapComposer</code>) dùng <b>gap buffer</b>, cấu trúc mà các trình soạn thảo văn bản dùng: một mảng có một khoảng trống di chuyển được. Muốn chèn ở đâu thì dời khoảng trống tới đó.</p>
+<figure class="diagram">
+<svg viewBox="0 0 660 270" width="660" role="img" aria-label="Gap buffer: dời khoảng trống đến vị trí chèn rồi ghi vào đó">
+<defs><marker id="f3-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8a93a6"/></marker></defs>
+<g font-family="sans-serif"><text x="20" y="22" text-anchor="start" font-size="12" fill="currentColor">Mảng trước khi chèn (khoảng trống nằm ở cuối)</text><rect x="20" y="34" width="100" height="44" rx="8" fill="#cfe9dc" stroke="#2e7d5b" stroke-width="2"/><text x="70.0" y="61" text-anchor="middle" font-size="13" fill="#1d2330">Cột</text><rect x="125" y="34" width="100" height="44" rx="8" fill="#cfe9dc" stroke="#2e7d5b" stroke-width="2"/><text x="175.0" y="61" text-anchor="middle" font-size="13" fill="#1d2330">Text A</text><rect x="230" y="34" width="100" height="44" rx="8" fill="#cfe9dc" stroke="#2e7d5b" stroke-width="2"/><text x="280.0" y="61" text-anchor="middle" font-size="13" fill="#1d2330">Text B</text><rect x="335" y="34" width="100" height="44" rx="8" fill="#eef0f4" stroke="#8a93a6" stroke-width="2"/><text x="385.0" y="61" text-anchor="middle" font-size="13" fill="#1d2330">· · ·</text><rect x="440" y="34" width="100" height="44" rx="8" fill="#eef0f4" stroke="#8a93a6" stroke-width="2"/><text x="490.0" y="61" text-anchor="middle" font-size="13" fill="#1d2330">· · ·</text><rect x="545" y="34" width="100" height="44" rx="8" fill="#eef0f4" stroke="#8a93a6" stroke-width="2"/><text x="595.0" y="61" text-anchor="middle" font-size="13" fill="#1d2330">· · ·</text><text x="20" y="110" text-anchor="start" font-size="12" fill="currentColor">Dời khoảng trống tới chỗ cần chèn (copy một đoạn mảng)</text><rect x="20" y="122" width="100" height="44" rx="8" fill="#cfe9dc" stroke="#2e7d5b" stroke-width="2"/><text x="70.0" y="149" text-anchor="middle" font-size="13" fill="#1d2330">Cột</text><rect x="125" y="122" width="100" height="44" rx="8" fill="#eef0f4" stroke="#8a93a6" stroke-width="2"/><text x="175.0" y="149" text-anchor="middle" font-size="13" fill="#1d2330">· · ·</text><rect x="230" y="122" width="100" height="44" rx="8" fill="#eef0f4" stroke="#8a93a6" stroke-width="2"/><text x="280.0" y="149" text-anchor="middle" font-size="13" fill="#1d2330">· · ·</text><rect x="335" y="122" width="100" height="44" rx="8" fill="#eef0f4" stroke="#8a93a6" stroke-width="2"/><text x="385.0" y="149" text-anchor="middle" font-size="13" fill="#1d2330">· · ·</text><rect x="440" y="122" width="100" height="44" rx="8" fill="#cfe9dc" stroke="#2e7d5b" stroke-width="2"/><text x="490.0" y="149" text-anchor="middle" font-size="13" fill="#1d2330">Text A</text><rect x="545" y="122" width="100" height="44" rx="8" fill="#cfe9dc" stroke="#2e7d5b" stroke-width="2"/><text x="595.0" y="149" text-anchor="middle" font-size="13" fill="#1d2330">Text B</text><text x="20" y="198" text-anchor="start" font-size="12" fill="currentColor">Chèn tại đó: chỉ ghi vào ô trống, không phải đẩy gì thêm</text><rect x="20" y="210" width="100" height="44" rx="8" fill="#cfe9dc" stroke="#2e7d5b" stroke-width="2"/><text x="70.0" y="237" text-anchor="middle" font-size="13" fill="#1d2330">Cột</text><rect x="125" y="210" width="100" height="44" rx="8" fill="#f8e6c4" stroke="#b7791f" stroke-width="2"/><text x="175.0" y="237" text-anchor="middle" font-size="13" fill="#1d2330">Nút mới</text><rect x="230" y="210" width="100" height="44" rx="8" fill="#eef0f4" stroke="#8a93a6" stroke-width="2"/><text x="280.0" y="237" text-anchor="middle" font-size="13" fill="#1d2330">· · ·</text><rect x="335" y="210" width="100" height="44" rx="8" fill="#eef0f4" stroke="#8a93a6" stroke-width="2"/><text x="385.0" y="237" text-anchor="middle" font-size="13" fill="#1d2330">· · ·</text><rect x="440" y="210" width="100" height="44" rx="8" fill="#cfe9dc" stroke="#2e7d5b" stroke-width="2"/><text x="490.0" y="237" text-anchor="middle" font-size="13" fill="#1d2330">Text A</text><rect x="545" y="210" width="100" height="44" rx="8" fill="#cfe9dc" stroke="#2e7d5b" stroke-width="2"/><text x="595.0" y="237" text-anchor="middle" font-size="13" fill="#1d2330">Text B</text></g>
+</svg>
+<figcaption><b>Hình 3.</b> Chèn liên tiếp ở cùng một chỗ rất rẻ; nhảy đi chỗ khác thì phải dời khoảng trống.</figcaption>
+</figure>
+<p>Đánh đổi rõ ràng: cập nhật tại chỗ và chèn liên tiếp một vùng thì rẻ; đảo thứ tự nhiều phần tử lớn thì phải copy mảng. Runtime 1.13.0 đã mang theo một cài đặt thứ hai dựa trên danh sách liên kết (<code>LinkComposer</code>, gói <code>composer/linkbuffer</code>) để xử lý tốt hơn việc xóa và di chuyển. Trong <code>ComposeRuntimeFlags</code>, cờ <code>isLinkBufferComposerEnabled</code> <b>mặc định tắt</b> và đang là <code>@ExperimentalComposeApi</code>. Đừng bật trong app thật chỉ vì đọc bài này.</p>
+<p>Bạn không cần tin vào sơ đồ: runtime cho đọc slot table qua <code>currentComposer.compositionData</code> (chính là thứ Layout Inspector dùng). Test sau dựng một composable có hai <code>remember</code>, một nằm trong <code>if</code>, rồi in cây:</p>
+<div class="code" data-src="/app/src/test/java/com/example/myapplication/course/p4/CompositionInternalsTest.kt#dump-test"><div class="file">CompositionInternalsTest.kt</div><pre><code>
+private fun dump(group: CompositionGroup, depth: Int, out: MutableList&lt;String&gt;) {
+    val data = group.data.map { it?.javaClass?.simpleName ?: "null" }
+    out += "  ".repeat(depth) + "group key=${group.key} data=$data"
+    group.compositionGroups.forEach { dump(it, depth + 1, out) }
+}
+
+@Composable
+private fun Small(show: Boolean) {
+    val label = remember { StringBuilder("xin chào") }
+    if (show) remember { 42 }
+    label.length
+}
+
+@Test
+fun `in slot table`() = composition { composition -&gt;
+    var show by mutableStateOf(true)
+    lateinit var data: CompositionData
+    composition.setContent {
+        data = currentComposer.compositionData
+        Small(show)
+    }
+    fun print(title: String) {
+        val out = mutableListOf&lt;String&gt;()
+        data.compositionGroups.forEach { dump(it, 0, out) }
+        println("--- $title")
+        out.forEach(::println)
+    }
+    print("show = true")
+    show = false
+    composition.settle()
+    print("show = false")
+}
+</code></pre></div>
+<div class="code terminal"><div class="file">Output thật (JVM)</div><pre><code>
+--- show = true
+group key=100 data=[PersistentCompositionLocalHashMap, ComposableLambdaImpl]
+  group key=OpaqueKey(key=provider) data=[OpaqueKey]
+    group key=113584544 data=[RecomposeScopeImpl, ComposableLambdaImpl]
+      group key=607462109 data=[RecomposeScopeImpl, Boolean, StringBuilder]
+        group key=-344462164 data=[Integer]
+--- show = false
+group key=100 data=[PersistentCompositionLocalHashMap, ComposableLambdaImpl]
+  group key=OpaqueKey(key=provider) data=[OpaqueKey]
+    group key=113584544 data=[RecomposeScopeImpl, ComposableLambdaImpl]
+      group key=607462109 data=[RecomposeScopeImpl, Boolean, StringBuilder]
+        group key=-2088378075 data=[]
+</code></pre></div>
+<p>Nhóm <code>607462109</code> là <code>Small</code>: ba ô là phạm vi restart, giá trị <code>show</code> đã so sánh, và <code>StringBuilder</code> được nhớ. Bên trong là nhóm của <code>if</code>: khi đúng nó giữ số <code>42</code>; khi sai nó được thay bằng một nhóm khác khóa, rỗng. Compiler sinh cả nhánh <code>else</code> mà bạn không viết.</p>
+
+<h3>Positional memoization: danh tính đến từ vị trí</h3>
+<p><code>remember</code> không có tên. Nó là “ô tiếp theo trong nhóm hiện tại”. Vì thế Compose gọi cơ chế này là <b>positional memoization</b> (ghi nhớ theo vị trí): cùng vị trí trong cây thì cùng dữ liệu. Trong vòng lặp, mọi lượt có cùng vị trí mã, nên chỉ còn thứ tự để phân biệt. Ở bài 1.7 bạn đã đặt <code>key</code> cho <code>LazyColumn</code>; đây là gốc rễ của lời khuyên đó.</p>
+<p>Thí nghiệm: ba tên, mỗi dòng nhớ một số thứ tự cấp một lần, rồi xóa tên đầu. Có ba cách viết vòng lặp:</p>
+<div class="code" data-src="/app/src/test/java/com/example/myapplication/course/p4/CompositionInternalsTest.kt#position-test"><div class="file">CompositionInternalsTest.kt</div><pre><code>
+private class Id(var next: Int = 0)
+
+@Composable
+private fun NoKey(names: List&lt;String&gt;, ids: Id, out: MutableMap&lt;String, Int&gt;) {
+    for (name in names) out[name] = remember { ++ids.next }
+}
+
+@Composable
+private fun Keyed(names: List&lt;String&gt;, ids: Id, out: MutableMap&lt;String, Int&gt;) {
+    for (name in names) key(name) { out[name] = remember { ++ids.next } }
+}
+
+// key nằm TRONG if: mỗi vòng lặp có thêm một nhóm của if bọc bên ngoài
+@Composable
+private fun KeyInsideIf(names: List&lt;String&gt;, ids: Id, out: MutableMap&lt;String, Int&gt;) {
+    for (name in names) {
+        if (name.isNotEmpty()) key(name) { out[name] = remember { ++ids.next } }
+    }
+}
+
+private fun removeFirst(
+    items: @Composable (List&lt;String&gt;, Id, MutableMap&lt;String, Int&gt;) -&gt; Unit,
+): Map&lt;String, Int&gt; {
+    var result = emptyMap&lt;String, Int&gt;()
+    composition { composition -&gt;
+        var names by mutableStateOf(listOf("An", "Bình", "Chi"))
+        val ids = Id()
+        val out = linkedMapOf&lt;String, Int&gt;()
+        composition.setContent { items(names, ids, out) }
+        names = names.drop(1)
+        out.clear()
+        composition.settle()
+        result = out.toMap()
+    }
+    return result
+}
+
+@Test
+fun `du lieu nho di theo vi tri tru khi co key dung cho`() {
+    val positional = removeFirst { n, i, o -&gt; NoKey(n, i, o) }
+    val keyed = removeFirst { n, i, o -&gt; Keyed(n, i, o) }
+    val wrongPlace = removeFirst { n, i, o -&gt; KeyInsideIf(n, i, o) }
+    println("ban đầu An=1, Bình=2, Chi=3; xóa An:")
+    println("không key:     $positional")
+    println("có key:        $keyed")
+    println("key trong if:  $wrongPlace")
+    assertEquals(mapOf("Bình" to 1, "Chi" to 2), positional)
+    assertEquals(mapOf("Bình" to 2, "Chi" to 3), keyed)
+    assertEquals(mapOf("Bình" to 4, "Chi" to 5), wrongPlace)
+}
+</code></pre></div>
+<div class="code terminal"><div class="file">Output thật (JVM)</div><pre><code>
+ban đầu An=1, Bình=2, Chi=3; xóa An:
+không key:     {Bình=1, Chi=2}
+có key:        {Bình=2, Chi=3}
+key trong if:  {Bình=4, Chi=5}
+</code></pre></div>
+<p>Không có <code>key</code>: Bình thừa hưởng dữ liệu của An. Có <code>key</code>: đúng người đúng dữ liệu. Dòng thứ ba là cái bẫy ít người biết: <code>key</code> đặt <i>bên trong</i> <code>if</code> thì mỗi lượt lặp còn một nhóm của <code>if</code> bọc ngoài, khớp theo thứ tự; bên trong nhóm đầu tiên Composer chỉ thấy khóa “An” trong khi cần “Bình”, nên tạo mới toàn bộ. <code>key</code> chỉ tìm trong <b>anh em trực tiếp</b>, vậy hãy đặt nó ngoài cùng trong thân vòng lặp.</p>
+
+<h3>Snapshot system: cơ sở dữ liệu nhỏ trong bộ nhớ</h3>
+<p><code>mutableStateOf</code> không phải một biến có kèm listener. Nó là đối tượng giữ <b>một danh sách các bản ghi</b> (<code>StateRecord</code>), mỗi bản ghi gắn id của snapshot đã viết. Một <b>snapshot</b> là một góc nhìn nhất quán vào mọi state tại một thời điểm. Kỹ thuật này tên là <b>MVCC</b> (multiversion concurrency control, điều khiển đồng thời đa phiên bản), cũng là cách nhiều cơ sở dữ liệu cho bạn đọc mà không chặn người ghi.</p>
+<p>Luật đọc nằm trong hàm <code>readable</code> của <code>Snapshot.kt</code>: trong các bản ghi có id không lớn hơn id của tôi và không thuộc snapshot nào còn đang mở dở (tập <code>invalid</code>), lấy bản có id lớn nhất. Luật ghi trong <code>writableRecord</code>: nếu bản đang đọc được do chính tôi tạo thì sửa tại chỗ, không thì sao chép ra bản mới mang id của tôi.</p>
+<figure class="diagram">
+<svg viewBox="0 0 660 225" width="660" role="img" aria-label="MVCC: mỗi snapshot đọc bản ghi mới nhất mà nó được phép thấy">
+<defs><marker id="f4-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8a93a6"/></marker></defs>
+<g font-family="sans-serif"><text x="20" y="22" text-anchor="start" font-size="12" fill="currentColor">Một state object = danh sách bản ghi, mỗi bản ghi mang id của snapshot đã viết nó</text><rect x="20" y="50" width="130" height="50" rx="8" fill="#d6e4fb" stroke="#2f6fd6" stroke-width="2"/><text x="85.0" y="80" text-anchor="middle" font-size="13" fill="#1d2330">MutableState</text><line x1="150" y1="75" x2="188" y2="75" stroke="#8a93a6" stroke-width="2" marker-end="url(#f4-a)"/><rect x="190" y="50" width="140" height="50" rx="8" fill="#f8e6c4" stroke="#b7791f" stroke-width="2"/><text x="260.0" y="80" text-anchor="middle" font-size="13" fill="#1d2330">id 12 · "Bình"</text><line x1="330" y1="75" x2="368" y2="75" stroke="#8a93a6" stroke-width="2" marker-end="url(#f4-a)"/><rect x="370" y="50" width="140" height="50" rx="8" fill="#cfe9dc" stroke="#2e7d5b" stroke-width="2"/><text x="440.0" y="80" text-anchor="middle" font-size="13" fill="#1d2330">id 7 · "An"</text><rect x="40" y="150" width="270" height="56" rx="8" fill="#eef0f4" stroke="#8a93a6" stroke-width="2"/><text x="175.0" y="173" text-anchor="middle" font-size="13" fill="#1d2330">Snapshot 9 (chụp trước id 12)</text><text x="175.0" y="193" text-anchor="middle" font-size="13" fill="#1d2330">→ đọc "An"</text><rect x="360" y="150" width="270" height="56" rx="8" fill="#cfe9dc" stroke="#2e7d5b" stroke-width="2"/><text x="495.0" y="173" text-anchor="middle" font-size="13" fill="#1d2330">Snapshot 13 (sau khi id 12 apply)</text><text x="495.0" y="193" text-anchor="middle" font-size="13" fill="#1d2330">→ đọc "Bình"</text><line x1="200" y1="150" x2="420" y2="104" stroke="#8a93a6" stroke-width="2" stroke-dasharray="5 4" marker-end="url(#f4-a)"/><line x1="480" y1="150" x2="280" y2="104" stroke="#8a93a6" stroke-width="2" stroke-dasharray="5 4" marker-end="url(#f4-a)"/></g>
+</svg>
+<figcaption><b>Hình 4.</b> Ghi không xóa giá trị cũ mà thêm bản ghi mới; mỗi người đọc thấy phiên bản đúng với thời điểm của mình.</figcaption>
+</figure>
+<p>Ba thao tác cơ bản: <code>takeMutableSnapshot()</code> mở một “nhánh” riêng; <code>enter { }</code> chạy mã trong nhánh đó; <code>apply()</code> trộn nhánh về. Giống git: commit cục bộ chưa ai thấy cho đến khi merge.</p>
+<div class="code" data-src="course/p4/compose/SnapshotLab.kt#isolation"><div class="file">SnapshotLab.kt</div><pre><code>
+/** Sửa state bên trong một snapshot: bên ngoài chưa thấy gì cho đến khi apply. */
+fun isolationExperiment(): List&lt;String&gt; {
+    val log = mutableListOf&lt;String&gt;()
+    val name = mutableStateOf("An")
+
+    val snapshot = Snapshot.takeMutableSnapshot()
+    try {
+        snapshot.enter {
+            name.value = "Bình"
+            log += "trong snapshot: ${name.value}"
+        }
+        log += "bên ngoài, chưa apply: ${name.value}"
+        snapshot.apply().check() // ném exception nếu xung đột
+        log += "bên ngoài, đã apply: ${name.value}"
+    } finally {
+        snapshot.dispose() // không dispose là giữ lại bản ghi cũ mãi
+    }
+    return log
+}
+
+/** Snapshot chỉ đọc là ảnh chụp tại một thời điểm: ghi sau đó không lọt vào. */
+fun timeTravelExperiment(): List&lt;String&gt; {
+    val count = mutableIntStateOf(1)
+    val photo = Snapshot.takeSnapshot()
+    try {
+        count.intValue = 2
+        val inPhoto = photo.enter { count.intValue }
+        return listOf("giá trị hiện tại: ${count.intValue}", "trong ảnh chụp: $inPhoto")
+    } finally {
+        photo.dispose()
+    }
+}
+</code></pre></div>
+<div class="code terminal"><div class="file">Output thật (JVM)</div><pre><code>
+trong snapshot: Bình
+bên ngoài, chưa apply: An
+bên ngoài, đã apply: Bình
+
+giá trị hiện tại: 2
+trong ảnh chụp: 1
+</code></pre></div>
+
+<h3>Apply và xung đột</h3>
+<p>Khi apply, với mỗi state đã sửa runtime so ba bản: <i>previous</i> (lúc tôi tách nhánh), <i>current</i> (bản chính bây giờ) và <i>applied</i> (của tôi). Nếu current vẫn là previous thì không ai chen vào, apply ngay. Nếu khác, nó hỏi <code>mergeRecords</code>, và hàm này hỏi <code>SnapshotMutationPolicy</code> của state:</p>
+<div class="code" data-src="course/p4/compose/SnapshotLab.kt#conflict"><div class="file">SnapshotLab.kt</div><pre><code>
+/** Cộng dồn: hai bên cùng tăng từ [previous] thì cộng cả hai phần tăng. */
+object SumPolicy : SnapshotMutationPolicy&lt;Int&gt; {
+    override fun equivalent(a: Int, b: Int) = a == b
+    override fun merge(previous: Int, current: Int, applied: Int) = current + (applied - previous)
+}
+
+private fun SnapshotApplyResult.label() =
+    if (this is SnapshotApplyResult.Success) "Success" else "Failure"
+
+/** Hai snapshot cùng xuất phát từ 10, cùng sửa một state, lần lượt apply. */
+fun conflictExperiment(
+    policy: SnapshotMutationPolicy&lt;Int&gt;? = null,
+    firstAdds: Int = 1,
+    secondAdds: Int = 5,
+): List&lt;String&gt; {
+    val stock = if (policy == null) mutableStateOf(10) else mutableStateOf(10, policy)
+    val first = Snapshot.takeMutableSnapshot()
+    val second = Snapshot.takeMutableSnapshot()
+    try {
+        first.enter { stock.value += firstAdds }
+        second.enter { stock.value += secondAdds }
+        val a = first.apply().label()
+        val b = second.apply().label()
+        return listOf("apply #1: $a", "apply #2: $b", "giá trị cuối: ${stock.value}")
+    } finally {
+        first.dispose()
+        second.dispose()
+    }
+}
+</code></pre></div>
+<div class="code terminal"><div class="file">Output thật (JVM)</div><pre><code>
+--- cộng 1 và cộng 5, không có merge
+apply #1: Success
+apply #2: Failure
+giá trị cuối: 11
+--- cộng 1 và cộng 5, SumPolicy
+apply #1: Success
+apply #2: Success
+giá trị cuối: 16
+--- cộng 1 và cộng 1, không có merge
+apply #1: Success
+apply #2: Success
+giá trị cuối: 11
+</code></pre></div>
+<p>Ca thứ ba đáng dừng lại. Hai bên đều tăng 1, kết quả cuối là 11 chứ không phải 12, và <b>không ai được báo xung đột</b>. Lý do: trong <code>mergeRecords</code>, nếu <code>policy.equivalent(current, applied)</code> đúng (hai bên ghi cùng một giá trị) thì coi như không có gì phải giải quyết. <code>mutableIntStateOf</code> cũng làm y vậy. Phát hiện xung đột của snapshot so <i>kết quả</i>, không so <i>ý định</i>. Một bộ đếm xây trên nó sẽ mất lượt đếm.</p>
+<p><code>apply()</code> trả về <code>SnapshotApplyResult</code>. Gọi <code>.check()</code> nếu muốn thất bại thành <code>SnapshotApplyConflictException</code>. <code>Snapshot.withMutableSnapshot { }</code> gói cả tạo, chạy, apply, check và dispose, là dạng bạn nên dùng khi muốn đổi nhiều state mà người đọc chỉ thấy “trước” hoặc “sau”, không thấy nửa vời.</p>
+
+<h3>Global snapshot và ghi từ thread khác</h3>
+<p>Mã bình thường, ngoài mọi <code>enter</code>, chạy trong <b>global snapshot</b>. Ghi ở đó có hiệu lực ngay với mọi người đọc toàn cục, nhưng chưa ai được <i>thông báo</i>. Việc thông báo do <code>Snapshot.sendApplyNotifications()</code>. Trên Android, Compose UI tự lo bằng đoạn này (<code>GlobalSnapshotManager.android.kt</code>, rút gọn):</p>
+<div class="code"><div class="file">Mã nguồn thư viện (rút gọn)</div><pre><code>
+CoroutineScope(AndroidUiDispatcher.Main).launch {
+    channel.consumeEach {
+        sent.set(false)
+        Snapshot.sendApplyNotifications()
+    }
+}
+Snapshot.registerGlobalWriteObserver {
+    if (sent.compareAndSet(false, true)) channel.trySend(Unit)
+}
+</code></pre></div>
+<p>Lần ghi đầu tiên gửi một tín hiệu vào channel; các lần ghi tiếp theo trước khi main thread kịp xử lý không gửi thêm. Vậy ghi <code>state.value</code> từ <code>Dispatchers.Default</code> vì sao an toàn? Ba lý do: bản ghi được thêm dưới khóa đồng bộ nội bộ; người đọc luôn thấy một bản ghi trọn vẹn theo luật MVCC; và việc recompose không chạy trên thread ghi, chỉ có tín hiệu được gửi về main.</p>
+<p>“An toàn” không có nghĩa là “nguyên tử”. <code>counter++</code> là đọc rồi ghi. Chạy 4 thread, mỗi thread tăng 1000 lần:</p>
+<div class="code" data-src="course/p4/compose/SnapshotLab.kt#threads"><div class="file">SnapshotLab.kt</div><pre><code>
+/**
+ * [threads] thread, mỗi thread tăng [times] lần. Ghi thẳng vào global snapshot: không crash,
+ * nhưng `++` là đọc rồi ghi, hai thread có thể đè lên nhau.
+ */
+fun plainIncrements(threads: Int = 4, times: Int = 1_000): Int {
+    val counter = mutableIntStateOf(0)
+    List(threads) { thread { repeat(times) { counter.intValue++ } } }.forEach { it.join() }
+    return counter.intValue
+}
+
+/** Snapshot không phải khóa: cần "đọc rồi ghi" nguyên tử thì tự khóa (hoặc dùng StateFlow.update). */
+fun lockedIncrements(threads: Int = 4, times: Int = 1_000): Int {
+    val counter = mutableIntStateOf(0)
+    val lock = Any()
+    List(threads) {
+        thread { repeat(times) { synchronized(lock) { counter.intValue++ } } }
+    }.forEach { it.join() }
+    return counter.intValue
+}
+</code></pre></div>
+<div class="code terminal"><div class="file">Output thật (JVM, 16 nhân; con số dòng đầu đổi mỗi lần chạy)</div><pre><code>
+ghi thẳng: 1607
+có khóa: 4000
+</code></pre></div>
+<h3>Bẫy: “apply thất bại thì làm lại” không phải bộ đếm nguyên tử</h3>
+<p>Có hai thread, nhiều state, lại có phát hiện xung đột, nên rất dễ nghĩ đây là một kiểu transaction: thử lại đến khi <code>apply</code> thành công thì không mất gì.</p>
+<div class="code"><div class="file">SAI: vẫn mất lượt đếm</div><pre><code>
+while (true) {
+    try {
+        Snapshot.withMutableSnapshot { counter.intValue++ }
+        break
+    } catch (e: SnapshotApplyConflictException) {
+        // thử lại
+    }
+}
+</code></pre></div>
+<p>Chúng tôi chạy đoạn này từ 4 thread, mỗi thread 1000 lần, trên JVM (runtime 1.13.0, máy 16 nhân): cả 4000 lượt đều apply thành công, nhưng giá trị cuối chỉ khoảng 2 300 đến 3 700. Đó là ca “cùng ghi một giá trị” ở trên: hai snapshot cùng đọc 7, cùng ghi 8, và được coi là không xung đột. Muốn đúng thì khóa cả đoạn đọc rồi ghi (hàm <code>lockedIncrements</code> ở trên), hoặc giữ con số trong <code>MutableStateFlow</code> và dùng <code>update</code> (bài 2.3) rồi để UI collect.</p>
+<div class="callout warn"><span class="title">⚠️ Lỗi của runtime 1.13 khi nhiều thread cùng xung đột</span>Đổi policy của state sang <code>neverEqualPolicy()</code> để mọi lần ghi chồng nhau đều bị tính là xung đột thì vòng lặp trên, chạy từ 4 thread, thường làm các thread chết với <code>IllegalStateException: Reading a state that was created after the snapshot was taken…</code>, và sau đó state không đọc được ở bất cứ đâu nữa. Cách gọi API không sai: chúng tôi tái hiện được bằng bản JVM của runtime (<code>runtime-desktop</code>) ở 1.10.4, 1.11.0, 1.13.0 và 1.13.1 (ở 1.13.1 là 20 trên 30 lần chạy), còn 30 lần chạy trên 1.14.0-alpha01 không lần nào lỗi. Vì vậy đây là lỗi trong runtime, đã biến mất ở bản sau (<a href="https://developer.android.com/jetpack/androidx/releases/compose-runtime">release note 1.14.0-alpha01</a> có sửa vài lỗi snapshot; chúng tôi không xác định bản sửa nào). Lời khuyên không đổi: đừng cho nhiều thread tranh nhau apply cùng một state.</div>
+
+<h3>Observer: cách Compose biết ai đọc gì</h3>
+<p>Snapshot nhận hai callback: <b>read observer</b> và <b>write observer</b>. Khi chạy một restart group, Composer đặt read observer để ghi lại “phạm vi này đã đọc state kia”. Về sau, state đổi thì chỉ những phạm vi đó bị đánh dấu. Layout và draw cũng được quan sát theo cách tương tự nhưng tách riêng, nên đọc state ở pha draw chỉ làm vẽ lại mà không recompose (bài 3.3).</p>
+<div class="code" data-src="course/p4/compose/SnapshotLab.kt#observers"><div class="file">SnapshotLab.kt</div><pre><code>
+/** Read observer và write observer: chính là cách Compose biết ai đọc gì. */
+fun observerExperiment(): List&lt;String&gt; {
+    val log = mutableListOf&lt;String&gt;()
+    val price = mutableIntStateOf(100)
+    val total = mutableIntStateOf(0)
+    val snapshot = Snapshot.takeMutableSnapshot(
+        readObserver = { log += "read observer: có state bị đọc" },
+        writeObserver = { log += "write observer: có state bị ghi" },
+    )
+    val registration = Snapshot.registerApplyObserver { changed, _ -&gt;
+        if (total in changed) log += "apply observer: total đã đổi"
+    }
+    try {
+        snapshot.enter { total.intValue = price.intValue * 2 }
+        log += "gọi apply()"
+        snapshot.apply().check()
+    } finally {
+        registration.dispose()
+        snapshot.dispose()
+    }
+    return log
+}
+</code></pre></div>
+<div class="code terminal"><div class="file">Output thật (JVM)</div><pre><code>
+read observer: có state bị đọc
+write observer: có state bị ghi
+gọi apply()
+apply observer: total đã đổi
+</code></pre></div>
+<p>Composition cũng chạy trong một mutable snapshot: nó đọc một bức tranh nhất quán dù thread khác đang ghi, và những gì nó ghi chỉ lộ ra khi composition được apply. Nếu composition bị bỏ giữa chừng, snapshot bị hủy, như chưa từng xảy ra.</p>
+
+<h3>Recomposer: ai lên lịch</h3>
+<p><code>Recomposer</code> là một vòng lặp coroutine (<code>runRecomposeAndApplyChanges</code>). Rút từ mã nguồn, nó làm như sau:</p>
+<ol>
+<li>Đăng ký <code>Snapshot.registerApplyObserver</code>. Mỗi lần có state thay đổi, nó chỉ <i>bỏ vào giỏ</i>, rồi đánh thức vòng lặp.</li>
+<li>Tỉnh dậy, tra xem composition nào đã đọc các state trong giỏ, đánh dấu phạm vi.</li>
+<li>Gọi <code>parentFrameClock.withFrameNanos { }</code> để chờ frame kế tiếp.</li>
+<li>Trong frame: phát giờ cho animation, recompose các composition bị đánh dấu, rồi <code>applyChanges()</code> áp danh sách thay đổi lên cây node UI.</li>
+</ol>
+<figure class="diagram">
+<svg viewBox="0 0 850 150" width="850" role="img" aria-label="Đường đi từ lúc ghi state đến recomposition">
+<defs><marker id="f5-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8a93a6"/></marker></defs>
+<g font-family="sans-serif"><rect x="10" y="40" width="145" height="62" rx="8" fill="#d6e4fb" stroke="#2f6fd6" stroke-width="2"/><text x="82.5" y="66" text-anchor="middle" font-size="12" fill="#1d2330">state.value = …</text><text x="82.5" y="86" text-anchor="middle" font-size="12" fill="#1d2330">thread bất kỳ</text><line x1="155" y1="71" x2="178" y2="71" stroke="#8a93a6" stroke-width="2" marker-end="url(#f5-a)"/><rect x="180" y="40" width="145" height="62" rx="8" fill="#f8e6c4" stroke="#b7791f" stroke-width="2"/><text x="252.5" y="66" text-anchor="middle" font-size="12" fill="#1d2330">apply notification</text><text x="252.5" y="86" text-anchor="middle" font-size="12" fill="#1d2330">global snapshot tiến lên</text><line x1="325" y1="71" x2="348" y2="71" stroke="#8a93a6" stroke-width="2" marker-end="url(#f5-a)"/><rect x="350" y="40" width="145" height="62" rx="8" fill="#f8e6c4" stroke="#b7791f" stroke-width="2"/><text x="422.5" y="66" text-anchor="middle" font-size="12" fill="#1d2330">Recomposer nhận</text><text x="422.5" y="86" text-anchor="middle" font-size="12" fill="#1d2330">tập state đã đổi</text><line x1="495" y1="71" x2="518" y2="71" stroke="#8a93a6" stroke-width="2" marker-end="url(#f5-a)"/><rect x="520" y="40" width="145" height="62" rx="8" fill="#eef0f4" stroke="#8a93a6" stroke-width="2"/><text x="592.5" y="66" text-anchor="middle" font-size="12" fill="#1d2330">chờ frame</text><text x="592.5" y="86" text-anchor="middle" font-size="12" fill="#1d2330">withFrameNanos</text><line x1="665" y1="71" x2="688" y2="71" stroke="#8a93a6" stroke-width="2" marker-end="url(#f5-a)"/><rect x="690" y="40" width="145" height="62" rx="8" fill="#cfe9dc" stroke="#2e7d5b" stroke-width="2"/><text x="762.5" y="66" text-anchor="middle" font-size="12" fill="#1d2330">recompose rồi</text><text x="762.5" y="86" text-anchor="middle" font-size="12" fill="#1d2330">applyChanges</text><text x="430" y="135" text-anchor="middle" font-size="12" fill="currentColor">Nhiều lần ghi trước frame → gom lại thành một lần recomposition</text></g>
+</svg>
+<figcaption><b>Hình 5.</b> Ghi state không vẽ lại ngay: nó chỉ đánh dấu, việc nặng được xếp vào frame kế tiếp.</figcaption>
+</figure>
+<p>Trên Android, đồng hồ frame nối với <code>Choreographer</code> qua <code>AndroidUiDispatcher</code>. Recomposer của cửa sổ tạm dừng đồng hồ khi lifecycle <code>ON_STOP</code> và chạy tiếp khi <code>ON_START</code> (<code>WindowRecomposer.android.kt</code>): app ở nền thì không recompose vô ích. Hai hệ quả bạn nên nhớ: (1) recompose và <code>applyChanges</code> tách nhau, nên composition có thể bị bỏ giữa chừng, đó là lý do effect phải đặt trong <code>SideEffect</code>/<code>LaunchedEffect</code> (bài 3.2); (2) ghi ba lần trong một frame chỉ gây một lần recompose:</p>
+<div class="code" data-src="/app/src/test/java/com/example/myapplication/course/p4/CompositionInternalsTest.kt#restart-test"><div class="file">CompositionInternalsTest.kt</div><pre><code>
+@Test
+fun `sau ba lan recompose chi mot so ham chay lai`() = composition { composition -&gt;
+    var tick by mutableStateOf(0)
+    val shared = MutableUser("An")
+    val runs = linkedMapOf&lt;String, String&gt;()
+    composition.setContent {
+        RestartScene(tick, shared) { label, count, shown -&gt; runs[label] = "$count lần, hiện $shown" }
+    }
+    repeat(3) {
+        shared.name = "An ${tick + 1}"
+        tick++
+        composition.settle()
+    }
+    runs.forEach { (label, value) -&gt; println("$label -&gt; $value") }
+    assertEquals(
+        listOf("4", "1", "1", "4", "1", "1", "1"),
+        runs.values.map { it.substringBefore(" lần") },
+    )
+}
+
+@Test
+fun `ba lan ghi trong mot frame chi recompose mot lan`() = composition { composition -&gt;
+    var count by mutableStateOf(0)
+    var runs = 0
+    composition.setContent {
+        count
+        runs++
+    }
+    count = 1
+    count = 2
+    count = 3
+    composition.settle()
+    println("ghi 3 lần, thân hàm chạy $runs lần (lần đầu + 1)")
+    assertEquals(2, runs)
+}
+</code></pre></div>
+<p>Test thứ hai in ra <code>ghi 3 lần, thân hàm chạy 2 lần (lần đầu + 1)</code>.</p>
+
+<h3>Stability và strong skipping</h3>
+<p>Skip chỉ đúng nếu “tham số giống” suy ra “kết quả giống”. Compiler gọi một kiểu là <b>stable</b> khi nó có thể tin điều đó: <code>equals</code> nhất quán, và thay đổi bên trong (nếu có) đều được Compose biết. Kiểu nguyên thủy, <code>String</code>, lambda, data class toàn <code>val</code> kiểu stable được suy ra là stable. Class có <code>var</code> thường là <b>unstable</b>.</p>
+<p>Trước Kotlin 2.0.20, chỉ cần một tham số unstable là hàm không bao giờ skip. Từ 2.0.20, <b>strong skipping</b> bật mặc định:</p>
+<table><tr><th>Tham số</th><th>So với lần trước bằng</th></tr>
+<tr><td>stable</td><td><code>equals</code> (<code>changed</code>)</td></tr>
+<tr><td>unstable</td><td><code>===</code> (<code>changedInstance</code>)</td></tr></table>
+<p>Nghĩa là mọi composable có restart group đều có thể skip. Lambda viết bên trong composable cũng được compiler tự <code>remember</code>, khóa theo những biến nó bắt, so theo đúng hai luật trên (<a href="https://developer.android.com/develop/ui/compose/performance/stability/strongskipping">tài liệu strong skipping</a>).</p>
+<p>Còn một loại thứ ba: compiler <b>chưa chắc</b>. <code>List</code> là interface, đằng sau có thể là <code>ArrayList</code> sửa được. Bytecode của một hàm nhận <code>List</code> quyết định lúc chạy, dựa trên một bit người gọi gửi kèm:</p>
+<div class="code"><div class="file">javap -c của Tags (rút gọn)</div><pre><code>
+31: iload_2
+32: bipush 8
+34: iand                               // người gọi có báo "unstable" không?
+35: ifne 48
+40: invokeinterface Composer.changed:(Object)Z          // không: so bằng equals
+48: ...
+50: invokeinterface Composer.changedInstance:(Object)Z  // có: so bằng ===
+</code></pre></div>
+<p>Vì vậy câu “<code>List</code> là unstable nên luôn recompose” mà bạn đọc ở nhiều nơi không đúng với bản compiler này: trong demo đếm restart bên dưới, một <code>List</code> <i>mới</i> mỗi lần vẫn được skip vì người gọi không bật bit đó và nội dung bằng nhau. Tài liệu chính thức chỉ nói hai loại stable và unstable; việc quyết định lúc chạy là chi tiết cài đặt quan sát được trên phiên bản này, đừng viết code dựa vào nó. Đừng đoán, hãy đếm và đọc report.</p>
+
+<h3>Compiler report, @Stable, @Immutable và file cấu hình</h3>
+<p>Để compiler nói ra nó nghĩ gì, thêm vào module rồi build (dự án chưa bật sẵn):</p>
+<div class="code"><div class="file">app/build.gradle.kts</div><pre><code>
+composeCompiler {
+    reportsDestination = layout.buildDirectory.dir("compose_compiler")
+    metricsDestination = layout.buildDirectory.dir("compose_compiler")
+}
+</code></pre></div>
+<p>Trích report thật của demo trong bài:</p>
+<div class="code"><div class="file">app-composables.txt và app-classes.txt (trích)</div><pre><code>
+restartable skippable fun Tags(
+  ids: List&lt;Int&gt;                    &lt;- không ghi stable/unstable: chưa chắc
+)
+restartable skippable fun UnstableRow(
+  unstable user: MutableUser
+  ...
+)
+stable class StableUser {
+  stable val name: String
+  stable val age: Int
+}
+unstable class MutableUser {
+  stable var name: String
+}
+runtime class Cart {
+  runtime val items: List&lt;String&gt;
+  &lt;runtime stability&gt; = Uncertain(List)
+}
+</code></pre></div>
+<p>(Đã bỏ tiền tố package và phần <code>scheme(...)</code>.) Lưu ý <code>MutableUser</code>: field là kiểu stable nhưng class unstable, vì <code>var</code> đổi được mà Compose không hay biết.</p>
+<p>Bạn có hai annotation để hứa thay compiler. <code>@Immutable</code>: mọi thuộc tính công khai không bao giờ đổi sau khi tạo. <code>@Stable</code>: có thể đổi, nhưng mọi thay đổi đều qua Snapshot state (Compose được báo), và <code>equals</code> nhất quán. Compiler <b>tin lời</b>, không kiểm tra. Hứa sai thì UI đứng im và không có cảnh báo nào.</p>
+<p>Với class của thư viện hoặc module không chạy Compose compiler, bạn không gắn annotation được. Khi đó dùng <b>stability configuration file</b>:</p>
+<div class="code"><div class="file">stability_config.conf</div><pre><code>
+// Mỗi dòng một tên đầy đủ; hỗ trợ wildcard * và **
+com.example.myapplication.course.p4.compose.MutableUser
+kotlin.collections.List
+</code></pre></div>
+<div class="code"><div class="file">app/build.gradle.kts</div><pre><code>
+composeCompiler {
+    stabilityConfigurationFiles.add(
+        rootProject.layout.projectDirectory.file("stability_config.conf")
+    )
+}
+</code></pre></div>
+<p>Chúng tôi chạy thử đúng file trên: report đổi thành <code>stable user: MutableUser</code>, <code>stable items: List&lt;String&gt;</code>, và bytecode của <code>UnstableRow</code> đổi từ <code>changedInstance</code> sang <code>changed</code>. File này cũng là một lời hứa: khai <code>List</code> là stable rồi sửa một <code>ArrayList</code> tại chỗ thì màn hình không cập nhật. Cách an toàn hơn cho code của mình là data class bất biến, và cân nhắc <code>kotlinx.collections.immutable</code> (thêm dependency).</p>
+
+<h2>2. Thực hành từng bước</h2>
+<ol class="steps">
+<li><b>Thí nghiệm Snapshot.</b> Tạo <code>course/p4/compose/SnapshotLab.kt</code> gồm bốn region đã xem ở trên. Mỗi hàm trả về <code>List&lt;String&gt;</code> thay vì in thẳng, nên cả test lẫn màn hình dùng chung được. Chú ý <code>dispose()</code> trong <code>finally</code>: snapshot chưa đóng giữ lại mọi bản ghi cũ mà nó còn thấy được.</li>
+<li><b>Viết test.</b> Compose runtime tách khỏi Android UI nên chạy thẳng trên JVM:
+<div class="code" data-src="/app/src/test/java/com/example/myapplication/course/p4/SnapshotLabTest.kt"><div class="file">SnapshotLabTest.kt</div><pre><code>
+package com.example.myapplication.course.p4
+
+import com.example.myapplication.course.p4.compose.SumPolicy
+import com.example.myapplication.course.p4.compose.conflictExperiment
+import com.example.myapplication.course.p4.compose.isolationExperiment
+import com.example.myapplication.course.p4.compose.observerExperiment
+import com.example.myapplication.course.p4.compose.plainIncrements
+import com.example.myapplication.course.p4.compose.timeTravelExperiment
+import com.example.myapplication.course.p4.compose.lockedIncrements
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class SnapshotLabTest {
+    private fun show(title: String, lines: List&lt;String&gt;): List&lt;String&gt; {
+        println("--- $title")
+        lines.forEach(::println)
+        return lines
+    }
+
+    @Test fun `cach ly cho den khi apply`() = assertEquals(
+        listOf("trong snapshot: Bình", "bên ngoài, chưa apply: An", "bên ngoài, đã apply: Bình"),
+        show("isolation", isolationExperiment()),
+    )
+
+    @Test fun `anh chup giu gia tri cu`() = assertEquals(
+        listOf("giá trị hiện tại: 2", "trong ảnh chụp: 1"),
+        show("timeTravel", timeTravelExperiment()),
+    )
+
+    @Test fun `xung dot thi apply thu hai that bai`() = assertEquals(
+        listOf("apply #1: Success", "apply #2: Failure", "giá trị cuối: 11"),
+        show("conflict", conflictExperiment()),
+    )
+
+    @Test fun `merge policy gop hai thay doi`() = assertEquals(
+        listOf("apply #1: Success", "apply #2: Success", "giá trị cuối: 16"),
+        show("merge", conflictExperiment(SumPolicy)),
+    )
+
+    @Test fun `cung ghi mot gia tri thi khong bi coi la xung dot`() = assertEquals(
+        listOf("apply #1: Success", "apply #2: Success", "giá trị cuối: 11"),
+        show("same value", conflictExperiment(secondAdds = 1)),
+    )
+
+    @Test fun observers() {
+        val log = show("observers", observerExperiment())
+        assertTrue(log.indexOf("gọi apply()") &lt; log.indexOf("apply observer: total đã đổi"))
+    }
+
+    @Test fun `co khoa thi khong mat lan tang nao`() {
+        val plain = plainIncrements()
+        val safe = lockedIncrements()
+        println("--- threads\nghi thẳng: $plain\ncó khóa: $safe")
+        assertEquals(4_000, safe)
+        assertTrue(plain &lt;= 4_000)
+    }
+}
+</code></pre></div>
+<div class="code terminal"><div class="file">Terminal</div><pre><code>
+./gradlew :app:testDebugUnitTest --tests "com.example.myapplication.course.p4.*"
+</code></pre></div></li>
+<li><b>Màn hình Snapshot.</b> Thí nghiệm chạy trong <code>LaunchedEffect</code>, không chạy trong thân composable: composition vốn đã nằm trong một snapshot, chạy ở đó sẽ cho kết quả khác (snapshot lồng nhau) và lặp lại ở mỗi recomposition.
+<div class="code" data-src="course/p4/compose/SnapshotDemo.kt"><div class="file">SnapshotDemo.kt</div><pre><code>
+package com.example.myapplication.course.p4.compose
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.Button
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
+private fun runAll(): List&lt;Pair&lt;String, List&lt;String&gt;&gt;&gt; = listOf(
+    "1. Cách ly" to isolationExperiment(),
+    "2. Ảnh chụp" to timeTravelExperiment(),
+    "3. Xung đột" to conflictExperiment(),
+    "4. Cùng ghi 11" to conflictExperiment(secondAdds = 1),
+    "5. Có merge policy" to conflictExperiment(SumPolicy),
+    "6. 4 thread × 1000" to listOf(
+        "ghi thẳng: ${plainIncrements()}",
+        "có khóa: ${lockedIncrements()}",
+    ),
+)
+
+@Composable
+fun SnapshotDemo() {
+    var round by remember { mutableIntStateOf(1) }
+    var results by remember { mutableStateOf(emptyList&lt;Pair&lt;String, List&lt;String&gt;&gt;&gt;()) }
+    // Chạy thí nghiệm ngoài composition, trên thread nền
+    LaunchedEffect(round) { results = withContext(Dispatchers.Default) { runAll() } }
+
+    Scaffold { insets -&gt;
+        Column(
+            Modifier.fillMaxSize().padding(insets).padding(horizontal = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Text("Thí nghiệm Snapshot (lần $round)", style = MaterialTheme.typography.titleLarge)
+            results.forEach { (title, lines) -&gt;
+                Column {
+                    Text(title, style = MaterialTheme.typography.titleMedium)
+                    lines.forEach { Text(it, fontFamily = FontFamily.Monospace) }
+                }
+            }
+            Button(onClick = { round++ }) { Text("Chạy lại") }
+        }
+    }
+}
+</code></pre></div></li>
+<li><b>Dựng cảnh đếm restart.</b> Một hàm cha, sáu hàm con, mỗi con nhận một kiểu dữ liệu. <code>runCount</code> trả về giá trị nên không có restart group: nó chạy cùng hàm gọi nó, đúng thứ ta muốn đếm. Cách hiển thị được truyền vào qua <code>Report</code> để test thay bằng một <code>Map</code>.
+<div class="code" data-src="course/p4/compose/RestartScene.kt#models"><div class="file">RestartScene.kt</div><pre><code>
+data class StableUser(val name: String, val age: Int) // toàn val kiểu ổn định -&gt; stable
+data class MutableUser(var name: String)              // có var -&gt; unstable
+data class Cart(val items: List&lt;String&gt;)              // compiler chưa biết chắc: báo cáo ghi "runtime"
+
+/** Cách một dòng được hiển thị; test thay bằng hàm ghi vào Map. */
+typealias Report = @Composable (label: String, runs: Int, shown: String) -&gt; Unit
+</code></pre></div>
+<div class="code" data-src="course/p4/compose/RestartScene.kt#scene"><div class="file">RestartScene.kt</div><pre><code>
+/** Đếm số lần thân hàm gọi nó thực sự chạy. Chỉ để quan sát, đừng làm vậy trong app. */
+@Composable
+private fun runCount(): Int {
+    val box = remember { IntArray(1) }
+    return ++box[0]
+}
+
+@Composable
+private fun IntRow(value: Int, report: Report) = report("A · Int không đổi", runCount(), "$value")
+
+@Composable
+private fun StableRow(user: StableUser, report: Report) =
+    report("B · data class val, object mới", runCount(), user.name)
+
+@Composable
+private fun UnstableRow(user: MutableUser, report: Report) =
+    report("C · data class var, object mới", runCount(), user.name)
+
+@Composable
+private fun ListRow(items: List&lt;String&gt;, report: Report) =
+    report("D · List, object mới", runCount(), items.joinToString())
+
+@Composable
+private fun CartRow(cart: Cart, report: Report) =
+    report("E · class chứa List, object mới", runCount(), cart.items.joinToString())
+
+@Composable
+private fun MutatedRow(user: MutableUser, report: Report) =
+    report("F · sửa var trên cùng object", runCount(), user.name)
+
+/** Mỗi lần [tick] đổi, hàm này chạy lại và gọi sáu hàm con với dữ liệu "trông như cũ". */
+@Composable
+fun RestartScene(tick: Int, shared: MutableUser, report: Report) {
+    report("Cha", runCount(), "tick=$tick")
+    IntRow(7, report)
+    StableRow(StableUser("An", age = 20 + tick / 1000), report)
+    UnstableRow(MutableUser("An"), report)
+    ListRow("x,y".split(","), report)           // split: mỗi lần một List mới
+    CartRow(Cart("x,y".split(",")), report)
+    MutatedRow(shared, report)
+}
+</code></pre></div></li>
+<li><b>Màn hình đếm.</b> Nút “Recompose cha” tăng <code>tick</code> và đồng thời sửa <code>shared.name</code>, một <code>var</code> thường. Lúc mở, màn hình tự bấm ba lần, mỗi lần cách một frame.
+<div class="code" data-src="course/p4/compose/RestartDemo.kt"><div class="file">RestartDemo.kt</div><pre><code>
+package com.example.myapplication.course.p4.compose
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.Button
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+
+@Composable
+fun RestartDemo() {
+    var tick by remember { mutableIntStateOf(0) }
+    val shared = remember { MutableUser("An") }
+    fun next() {
+        shared.name = "An ${tick + 1}" // Compose không hề biết dòng này
+        tick++
+    }
+    // Mở màn hình là đã có sẵn 3 lần recomposition để xem
+    LaunchedEffect(Unit) {
+        repeat(3) {
+            withFrameNanos { }
+            next()
+        }
+    }
+
+    Scaffold { insets -&gt;
+        Column(
+            Modifier.fillMaxSize().padding(insets).padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text("Ai phải chạy lại?", style = MaterialTheme.typography.titleLarge)
+            RestartScene(tick, shared) { label, runs, shown -&gt;
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Column {
+                        Text(label)
+                        Text("đang hiện: $shown", style = MaterialTheme.typography.bodySmall)
+                    }
+                    Text("$runs lần", style = MaterialTheme.typography.titleMedium)
+                }
+            }
+            Button(onClick = ::next) { Text("Recompose cha") }
+        }
+    }
+}
+</code></pre></div></li>
+<li><b>Đăng ký demo</b> trong <code>Lesson0401.kt</code> với id <code>0401-snapshot</code> và <code>0401-restart</code>.</li>
+</ol>
+
+<h2>3. Chạy thử</h2>
+<div class="code terminal"><div class="file">Terminal</div><pre><code>
+./gradlew installDebug
+adb shell am start -n com.example.myapplication/.MainActivity --es demo 0401-snapshot
+</code></pre></div>
+<div class="phones">
+<figure class="phone-wrap"><div class="phone"><img src="../assets/img/0401-snapshot.png" alt="Màn hình kết quả sáu thí nghiệm Snapshot"></div><figcaption><b>Hình 6.</b> Sáu thí nghiệm Snapshot, lần chạy đầu.<br><code>0401-snapshot</code></figcaption></figure>
+<figure class="phone-wrap"><div class="phone"><img src="../assets/img/0401-restart.png" alt="Màn hình đếm số lần chạy: Cha 4 lần với tick=3, C 4 lần, các composable còn lại 1 lần"></div><figcaption><b>Hình 7.</b> Sau ba lần recompose cha mà demo tự chạy lúc mở.<br><code>0401-restart</code></figcaption></figure>
+</div>
+<video src="../assets/video/0401-restart.mp4" controls muted loop playsinline></video>
+<p>Số đếm trong test JVM sau ba lần recompose:</p>
+<div class="code terminal"><div class="file">Output thật (JVM)</div><pre><code>
+Cha -&gt; 4 lần, hiện tick=3
+A · Int không đổi -&gt; 1 lần, hiện 7
+B · data class val, object mới -&gt; 1 lần, hiện An
+C · data class var, object mới -&gt; 4 lần, hiện An
+D · List, object mới -&gt; 1 lần, hiện x, y
+E · class chứa List, object mới -&gt; 1 lần, hiện x, y
+F · sửa var trên cùng object -&gt; 1 lần, hiện An
+</code></pre></div>
+<p>Đọc từng dòng. <b>A, B</b>: bằng nhau theo <code>equals</code> nên skip. <b>C</b>: unstable, so bằng <code>===</code>, object mới là chạy lại dù nội dung y hệt. <b>D, E</b>: compiler chưa chắc, người gọi không bật bit unstable nên so bằng <code>equals</code>. <b>F</b> là dòng đáng sợ nhất: dữ liệu đã đổi thành “An 3” mà màn hình vẫn “An”. Cùng object nên <code>===</code> đúng, hàm bị skip. Không crash, không cảnh báo, chỉ sai.</p>
+<p>Thử nghiệm: đổi <code>MutableUser</code> thành <code>data class MutableUser(val name: String)</code> và thay dòng sửa <code>shared.name</code> bằng việc truyền một object mới. Dòng F sẽ chạy đúng lúc nội dung đổi, dòng C sẽ về 1. Thêm: ở màn Snapshot bấm “Chạy lại” vài lần và xem dòng “ghi thẳng” nhảy lung tung.</p>
+
+<h2>4. Lỗi thường gặp</h2>
+<details class="error"><summary>Sửa dữ liệu rồi mà màn hình không đổi</summary><p>Bạn sửa một <code>var</code> hoặc một <code>MutableList</code> thường. Snapshot system không thấy lần ghi đó, và nếu cha có chạy lại vì lý do khác thì con nhận cùng object nên vẫn skip (dòng F). Sửa: dữ liệu bất biến, mỗi thay đổi tạo object mới (<code>copy</code>, <code>list + item</code>), giữ trong <code>StateFlow</code> hoặc <code>mutableStateOf</code>.</p></details>
+<details class="error"><summary><code>IllegalStateException: Reading a state that was created after the snapshot was taken or in a snapshot that has not yet been applied</code></summary><p>State được tạo sau khi snapshot chụp, hoặc được tạo trong một snapshot chưa apply rồi đọc từ bên ngoài. Tạo state trước khi tách snapshot, và đừng để object state thoát ra khỏi một snapshot sẽ bị hủy. Nếu lỗi chỉ xuất hiện khi nhiều thread cùng apply snapshot lên một state và bạn đang ở runtime 1.13 trở xuống, xem ô cảnh báo ở mục “Bẫy” phía trên.</p></details>
+<details class="error"><summary><code>IllegalStateException: Cannot modify a state object in a read-only snapshot</code></summary><p>Ghi state bên trong <code>takeSnapshot()</code> (bản chỉ đọc). Dùng <code>takeMutableSnapshot()</code> nếu cần ghi.</p></details>
+<details class="error"><summary><code>SnapshotApplyConflictException</code></summary><p>Bạn gọi <code>check()</code> hoặc dùng <code>withMutableSnapshot</code> trong khi state đó bị nơi khác sửa thành giá trị khác. Đưa mọi lần ghi state đó về một thread, hoặc khóa quanh cả khối. Đừng chỉ nuốt exception: thay đổi của bạn đã mất. Và nhớ rằng “thử lại đến khi hết exception” vẫn không bảo đảm đúng, vì hai bên ghi cùng một giá trị thì không có exception nào (mục “Bẫy” phía trên).</p></details>
+<details class="error"><summary>Đã có <code>key()</code> mà dữ liệu <code>remember</code> vẫn mất</summary><p><code>key</code> nằm trong một <code>if</code>, <code>when</code> hoặc sau một nhánh khác trong thân vòng lặp. Đưa <code>key</code> ra ngoài cùng:</p>
+<div class="code"><div class="file">Kotlin</div><pre><code>
+for (item in items) {
+    key(item.id) {                 // ngoài cùng
+        if (item.visible) Row(item)
+    }
+}
+</code></pre></div></details>
+<details class="error"><summary>Gắn <code>@Immutable</code> để “tối ưu” rồi UI đứng im</summary><p>Class vẫn có chỗ đổi được bên trong (thường là <code>MutableList</code> truyền vào constructor). Compiler tin lời hứa và so bằng <code>equals</code>; object cũ bằng chính nó nên skip. Bỏ annotation hoặc làm cho lời hứa đúng.</p></details>
+
+<h2>5. Bài tập</h2>
+<div class="exercise"><div class="lv">Dễ</div><p>Trong <code>Branch</code>, thêm <code>val id = remember { Any() }</code> vào <code>Greeting</code>. Đảo <code>show</code> hai lần (true → false → true): <code>id</code> có giữ nguyên không? Giải thích bằng khóa nhóm, rồi kiểm tra bằng cách in slot table.</p>
+<details><summary>Gợi ý</summary><p>Xem hai lần gọi <code>startReplaceGroup</code> trong bytecode.</p></details>
+<details><summary>Lời giải</summary><p>Không. Khi <code>show</code> thành false, nhóm khóa <code>-1806371710</code> cùng mọi con bị xóa khỏi slot table. Quay lại true là nhóm mới, <code>remember</code> chạy lại. Muốn giữ, đưa <code>remember</code> lên trên <code>if</code> rồi truyền xuống.</p></details></div>
+<div class="exercise"><div class="lv">Trung bình</div><p>Viết <code>SnapshotMutationPolicy</code> cho <code>Set&lt;T&gt;</code> để hai snapshot cùng thêm phần tử thì kết quả chứa cả hai. Viết test theo mẫu <code>conflictExperiment</code>.</p>
+<details><summary>Gợi ý</summary><p>Phần tôi đã thêm là <code>applied - previous</code>.</p></details>
+<details><summary>Lời giải</summary><div class="code"><div class="file">Kotlin</div><pre><code>
+class SetUnionPolicy&lt;T&gt; : SnapshotMutationPolicy&lt;Set&lt;T&gt;&gt; {
+    override fun equivalent(a: Set&lt;T&gt;, b: Set&lt;T&gt;) = a == b
+    override fun merge(previous: Set&lt;T&gt;, current: Set&lt;T&gt;, applied: Set&lt;T&gt;) =
+        current + (applied - previous)
+}
+
+@Test fun union() {
+    val tags = mutableStateOf(setOf("a"), SetUnionPolicy())
+    val x = Snapshot.takeMutableSnapshot()
+    val y = Snapshot.takeMutableSnapshot()
+    x.enter { tags.value += "b" }
+    y.enter { tags.value += "c" }
+    x.apply().check()
+    y.apply().check()
+    x.dispose(); y.dispose()
+    assertEquals(setOf("a", "b", "c"), tags.value)
+}
+</code></pre></div><p>Policy này chỉ xử lý việc thêm; một bên xóa, một bên giữ thì việc xóa được giữ nguyên ở <code>current</code> hoặc bị bỏ tùy thứ tự. Thử viết test cho trường hợp đó.</p></details></div>
+<div class="exercise"><div class="lv">Khó</div><p>Chứng minh bằng test rằng truyền <code>() -&gt; Int</code> thay cho <code>Int</code> làm hàm cha không phải recompose. Dùng <code>TestComposition</code> (bài 3.2).</p>
+<details><summary>Gợi ý</summary><p>Cha phải là một restart group riêng. Đếm số lần chạy của cha và con trong hai phiên bản.</p></details>
+<details><summary>Lời giải</summary><div class="code"><div class="file">Kotlin</div><pre><code>
+@Composable fun Wrap(content: @Composable () -&gt; Unit) = content()
+@Composable fun Eager(value: Int, onRun: () -&gt; Unit) { onRun(); value.toString() }
+@Composable fun Deferred(value: () -&gt; Int, onRun: () -&gt; Unit) { onRun(); value() }
+
+var a by mutableIntStateOf(0)
+var b by mutableIntStateOf(0)
+var p1 = 0; var c1 = 0; var p2 = 0; var c2 = 0
+composition.setContent {
+    Wrap { p1++; Eager(a) { c1++ } }
+    Wrap { p2++; Deferred({ b }) { c2++ } }
+}
+a = 1; b = 1
+composition.settle()
+// eager: cha 2, con 2; deferred: cha 1, con 2
+</code></pre></div><p>Với <code>Deferred</code>, lần đọc <code>b</code> xảy ra trong hàm con nên chỉ phạm vi của con bị đánh dấu. Lambda được strong skipping nhớ sẵn nên cha (nếu chạy) cũng không làm con thấy “tham số mới”.</p></details></div>
+
+<h2>6. Tự kiểm tra</h2>
+<ul class="checklist">
+<li><label><input type="checkbox"> Tôi đọc được output <code>javap</code> của một composable và chỉ ra chỗ quyết định skip.</label></li>
+<li><label><input type="checkbox"> Tôi nói được khác nhau giữa restart, replace và movable group.</label></li>
+<li><label><input type="checkbox"> Tôi giải thích được vì sao <code>remember</code> mất khi nhánh <code>if</code> đổi, và đặt <code>key</code> đúng chỗ.</label></li>
+<li><label><input type="checkbox"> Tôi mô tả được MVCC và khi nào apply thất bại, kể cả ca “cùng ghi một giá trị”.</label></li>
+<li><label><input type="checkbox"> Tôi kể được đường đi từ lần ghi state đến <code>applyChanges</code>.</label></li>
+<li><label><input type="checkbox"> Tôi dự đoán được dòng nào trong demo đếm restart sẽ tăng, trước khi chạy.</label></li>
+</ul>
+
+<div class="pager" id="pager"></div>
+</main>
+<script src="../assets/course.js"></script>
+</body>
+</html>

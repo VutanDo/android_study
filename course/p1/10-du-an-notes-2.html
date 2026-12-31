@@ -1,0 +1,918 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bài 1.10 · Dự án Notes (2): Hoàn thiện — Khóa học Android</title>
+<link rel="stylesheet" href="../assets/style.css">
+<style>
+figure.diagram svg text { font-family: var(--font); }
+.code .file { padding-right: 90px; }
+</style>
+</head>
+<body data-root="../" data-lesson="0110">
+<nav class="sidebar" id="sidebar"></nav>
+<main>
+  <div class="breadcrumb">Phần 1 · Cơ bản › Bài 10</div>
+  <h1>🛠 Dự án Notes (2): Hoàn thiện</h1>
+  <p class="lead">Biến bản chạy được thành bản dùng được: vuốt để xóa có hoàn tác, tìm kiếm, nhãn màu, ghim, kiểm tra dữ liệu, hỏi trước khi bỏ thay đổi và dark mode.</p>
+  <div class="meta"><span class="tag">Cơ bản</span><span class="tag">⏱ 150 phút</span><span class="tag">Dự án</span></div>
+
+  <div class="goals">
+    <h3>🎯 Sau bài này bạn sẽ</h3>
+    <ul>
+      <li>Làm xóa an toàn bằng <code>SwipeToDismissBox</code> và <code>Snackbar</code> "Hoàn tác", và giải thích được luồng bên trong.</li>
+      <li>Tìm kiếm, lọc bằng <b>state dẫn xuất</b> (derived: tính ra từ state khác, không lưu riêng).</li>
+      <li>Tách luật của app thành hàm thuần để test được ở bài 1.11.</li>
+      <li>Chặn nút Back đúng lúc bằng <code>BackHandler</code>.</li>
+      <li>Làm màu tự chọn chạy tốt ở cả sáng và tối.</li>
+    </ul>
+  </div>
+
+  <h2>1. Khái niệm</h2>
+  <p>App ở <a href="09-du-an-notes-1.html">bài 1.9</a> chạy đúng khi người dùng làm đúng. Người dùng thật thì bấm nhầm, lỡ tay vuốt Back khi đang viết dở, có ba trăm ghi chú cần tìm, và dùng điện thoại ở chế độ tối lúc nửa đêm. Phần lớn công sức làm app nằm ở những tình huống đó. Mỗi mục dưới đây là một tình huống và cơ chế giải quyết nó.</p>
+
+  <h3>Xóa an toàn: làm trước, cho đổi ý sau</h3>
+  <p>Cách phòng xóa nhầm quen thuộc là hộp thoại "Bạn chắc chưa?". Nó làm phiền ở <i>mọi</i> lần xóa để cứu vài lần nhầm, và người dùng nhanh chóng bấm "Đồng ý" theo phản xạ. Cách dễ chịu hơn giống <b>thùng rác</b>: xóa ngay, vài giây sau vẫn lấy lại được. Người xóa đúng không mất thêm thao tác nào.</p>
+  <figure class="diagram">
+<svg viewBox="0 0 720 240" width="720" role="img" aria-label="Luồng vuốt xóa: xóa ngay, nhớ vị trí cũ, Snackbar chờ, rồi hoàn tác hoặc bỏ qua">
+<defs><marker id="f1-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8a93a6"/></marker></defs>
+<g font-family="sans-serif">
+<rect x="10" y="40" width="140" height="55" rx="9" fill="#d6e4fb" stroke="#2f6fd6" stroke-width="2"/>
+<text x="80.0" y="72.5" text-anchor="middle" font-size="13" fill="#1d2330">Vuốt thẻ</text>
+<rect x="195" y="40" width="160" height="55" rx="9" fill="#f6d5d0" stroke="#c0392b" stroke-width="2"/>
+<text x="275.0" y="62.5" text-anchor="middle" font-size="13" fill="#1d2330" font-weight="700">delete(id)</text>
+<text x="275.0" y="82.5" text-anchor="middle" font-size="13" fill="#1d2330">nhớ vị trí + note</text>
+<rect x="400" y="40" width="150" height="55" rx="9" fill="#f8e6c4" stroke="#b7791f" stroke-width="2"/>
+<text x="475.0" y="62.5" text-anchor="middle" font-size="13" fill="#1d2330" font-weight="700">showSnackbar</text>
+<text x="475.0" y="82.5" text-anchor="middle" font-size="13" fill="#1d2330">(đang chờ)</text>
+<rect x="580" y="15" width="130" height="50" rx="9" fill="#cfe9dc" stroke="#2e7d5b" stroke-width="2"/>
+<text x="645.0" y="45.0" text-anchor="middle" font-size="13" fill="#1d2330">restore()</text>
+<rect x="580" y="90" width="130" height="50" rx="9" fill="#eef0f4" stroke="#8a93a6" stroke-width="2"/>
+<text x="645.0" y="120.0" text-anchor="middle" font-size="13" fill="#1d2330">không làm gì</text>
+<path d="M150,67 L192,67" fill="none" stroke="#8a93a6" stroke-width="2" marker-end="url(#f1-a)"/>
+<path d="M355,67 L397,67" fill="none" stroke="#8a93a6" stroke-width="2" marker-end="url(#f1-a)"/>
+<path d="M550,55 L577,40" fill="none" stroke="#8a93a6" stroke-width="2" marker-end="url(#f1-a)"/>
+<path d="M550,80 L577,113" fill="none" stroke="#8a93a6" stroke-width="2" marker-end="url(#f1-a)"/>
+<text x="560" y="27" text-anchor="end" font-size="12" fill="currentColor">bấm</text>
+<text x="550" y="128" text-anchor="end" font-size="12" fill="currentColor">hết giờ</text>
+<text x="360" y="180" text-anchor="middle" font-size="13" fill="currentColor">Danh sách trên màn đã đổi ngay từ bước 2.</text>
+<text x="360" y="205" text-anchor="middle" font-size="13" fill="currentColor">Snackbar chỉ quyết định có đảo ngược hay không.</text>
+</g>
+</svg>
+<figcaption><b>Hình 1.</b> Xóa xảy ra ngay; Snackbar chỉ là cửa sổ thời gian để đảo ngược.</figcaption>
+</figure>
+  <p>Để đảo ngược được, lúc xóa phải giữ lại hai thứ: <b>ghi chú nào</b> và <b>nó nằm ở đâu</b>. Thiếu vị trí, ghi chú quay lại ở cuối danh sách và người dùng tưởng chưa khôi phục được.</p>
+  <p><code>showSnackbar</code> là một <b>suspend function</b>: hàm có thể "tạm dừng" để đợi mà không làm đơ giao diện. Nó chỉ trả về khi thanh đã đóng, và giá trị trả về cho biết vì sao: <code>ActionPerformed</code> (người dùng bấm nút) hay <code>Dismissed</code> (hết giờ, bị vuốt đi, bị thanh khác thay). Vì vậy code đọc như một đoạn văn tuần tự: hiện thanh, chờ, nếu bấm thì khôi phục. Hàm suspend chỉ gọi được trong <b>coroutine</b> (tác vụ chờ được, học kỹ ở Phần 2); ta mở coroutine bằng <code>scope.launch</code>. Scope đó quyết định coroutine sống bao lâu: lấy từ <code>rememberCoroutineScope()</code> ở <code>NotesApp</code> thì nó sống chừng nào <code>NotesApp</code> còn trên màn hình, kể cả khi bạn chuyển giữa danh sách và màn soạn.</p>
+  <p>Ranh giới cần biết: xoay máy sẽ hủy scope, thanh Snackbar biến mất và cơ hội hoàn tác mất theo, còn ghi chú vẫn đã bị xóa. Với app ghi chú thật, bạn sẽ muốn "thùng rác" lưu trong database. Và những hành động không thể đảo ngược (xóa tài khoản, chuyển tiền) thì vẫn phải hỏi trước.</p>
+
+  <h3>Vuốt: một máy trạng thái nhỏ</h3>
+  <p><code>SwipeToDismissBox</code> của Material 3 gồm hai lớp chồng lên nhau: thẻ ở trên, nền đỏ có thùng rác ở dưới. Ngón tay kéo lớp trên đi, lớp dưới lộ ra. Nó nhớ mình đang ở đâu trong một object <code>SwipeToDismissBoxState</code>.</p>
+  <figure class="diagram">
+<svg viewBox="0 0 720 200" width="720" role="img" aria-label="Trạng thái của SwipeToDismissBox: đứng yên, đang kéo, đã vuốt đi">
+<defs><marker id="f2-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8a93a6"/></marker></defs>
+<g font-family="sans-serif">
+<rect x="20" y="70" width="170" height="60" rx="9" fill="#cfe9dc" stroke="#2e7d5b" stroke-width="2"/>
+<text x="105.0" y="95.0" text-anchor="middle" font-size="13" fill="#1d2330" font-weight="700">Settled</text>
+<text x="105.0" y="115.0" text-anchor="middle" font-size="13" fill="#1d2330">thẻ đứng yên</text>
+<rect x="275" y="70" width="170" height="60" rx="9" fill="#f8e6c4" stroke="#b7791f" stroke-width="2"/>
+<text x="360.0" y="95.0" text-anchor="middle" font-size="13" fill="#1d2330" font-weight="700">Đang kéo</text>
+<text x="360.0" y="115.0" text-anchor="middle" font-size="13" fill="#1d2330">theo ngón tay</text>
+<rect x="530" y="70" width="170" height="60" rx="9" fill="#f6d5d0" stroke="#c0392b" stroke-width="2"/>
+<text x="615.0" y="95.0" text-anchor="middle" font-size="13" fill="#1d2330" font-weight="700">EndToStart</text>
+<text x="615.0" y="115.0" text-anchor="middle" font-size="13" fill="#1d2330">đã vuốt đi</text>
+<path d="M190,88 L272,88" fill="none" stroke="#8a93a6" stroke-width="2" marker-end="url(#f2-a)"/>
+<path d="M275,115 L193,115" fill="none" stroke="#8a93a6" stroke-width="2" marker-end="url(#f2-a)"/>
+<text x="232" y="150" text-anchor="middle" font-size="12" fill="currentColor">thả sớm: bật về</text>
+<path d="M445,100 L527,100" fill="none" stroke="#8a93a6" stroke-width="2" marker-end="url(#f2-a)"/>
+<text x="485" y="60" text-anchor="middle" font-size="12" fill="currentColor">qua ngưỡng</text>
+<path d="M615,130 L615,170" fill="none" stroke="#8a93a6" stroke-width="2" marker-end="url(#f2-a)"/>
+<text x="605" y="190" text-anchor="end" font-size="12" fill="currentColor">gọi onDismiss → delete</text>
+</g>
+</svg>
+<figcaption><b>Hình 2.</b> Chỉ khi thẻ dừng ở trạng thái "đã vuốt đi" thì onDismiss mới được gọi.</figcaption>
+</figure>
+  <p>Điểm tinh tế: state vuốt thuộc về <b>một lần xuất hiện</b> của thẻ. Hàm có sẵn <code>rememberSwipeToDismissBoxState</code> lưu nó bằng <code>rememberSaveable</code>, mà LazyColumn cất saved state theo <code>key</code> của item. Khi "Hoàn tác" đưa ghi chú cùng id trở lại, thẻ được khôi phục đúng trạng thái "đã vuốt đi". <code>SwipeToDismissBox</code> thấy state đang ở trạng thái đó nên gọi <code>onDismiss</code> lần nữa, và ghi chú lại bị xóa (suy ra từ mã nguồn material3 1.4.0; phiên bản khác có thể xử lý khác). Vì thế trong bài ta tạo state bằng <code>remember</code>: thẻ quay lại là một thẻ mới, đứng yên.</p>
+
+  <h3>Tìm kiếm: đừng tạo danh sách thứ hai</h3>
+  <p>Ô tìm kiếm cho người mới một cám dỗ: tạo state <code>results</code>, mỗi khi gõ thì lọc và gán vào. Vấn đề là <code>results</code> là <b>bản sao</b>. Xóa một ghi chú, sửa một tiêu đề, hoàn tác — mỗi chỗ đều phải nhớ cập nhật bản sao, và chỗ bạn quên là một lỗi "ghi chú đã xóa vẫn hiện". Cách đúng là chỉ lưu những thứ người dùng nhập (từ khóa, màu đang chọn) và <b>tính</b> kết quả mỗi lần vẽ.</p>
+  <figure class="diagram">
+<svg viewBox="0 0 720 210" width="720" role="img" aria-label="Kết quả lọc được tính từ notes, query và màu">
+<defs><marker id="f3-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8a93a6"/></marker></defs>
+<g font-family="sans-serif">
+<rect x="20" y="12" width="170" height="45" rx="9" fill="#d6e4fb" stroke="#2f6fd6" stroke-width="2"/>
+<text x="105.0" y="39.5" text-anchor="middle" font-size="13" fill="#1d2330">notes</text>
+<rect x="20" y="80" width="170" height="45" rx="9" fill="#d6e4fb" stroke="#2f6fd6" stroke-width="2"/>
+<text x="105.0" y="107.5" text-anchor="middle" font-size="13" fill="#1d2330">query</text>
+<rect x="20" y="148" width="170" height="45" rx="9" fill="#d6e4fb" stroke="#2f6fd6" stroke-width="2"/>
+<text x="105.0" y="175.5" text-anchor="middle" font-size="13" fill="#1d2330">filter (màu)</text>
+<rect x="285" y="70" width="170" height="65" rx="9" fill="#f8e6c4" stroke="#b7791f" stroke-width="2"/>
+<text x="370.0" y="97.5" text-anchor="middle" font-size="13" fill="#1d2330" font-weight="700">filterNotes()</text>
+<text x="370.0" y="117.5" text-anchor="middle" font-size="13" fill="#1d2330">hàm thuần</text>
+<rect x="540" y="70" width="160" height="65" rx="9" fill="#cfe9dc" stroke="#2e7d5b" stroke-width="2"/>
+<text x="620.0" y="97.5" text-anchor="middle" font-size="13" fill="#1d2330" font-weight="700">visibleNotes</text>
+<text x="620.0" y="117.5" text-anchor="middle" font-size="13" fill="#1d2330">không lưu</text>
+<path d="M190,35 L282,85" fill="none" stroke="#8a93a6" stroke-width="2" marker-end="url(#f3-a)"/>
+<path d="M190,102 L282,102" fill="none" stroke="#8a93a6" stroke-width="2" marker-end="url(#f3-a)"/>
+<path d="M190,170 L282,120" fill="none" stroke="#8a93a6" stroke-width="2" marker-end="url(#f3-a)"/>
+<path d="M455,102 L537,102" fill="none" stroke="#8a93a6" stroke-width="2" marker-end="url(#f3-a)"/>
+</g>
+</svg>
+<figcaption><b>Hình 3.</b> Ba đầu vào, một hàm thuần, không có gì để lệch nhau.</figcaption>
+</figure>
+  <div class="compare">
+    <div class="bad-side"><div class="label">❌ Hai nguồn sự thật</div>
+<div class="code"><pre><code>
+var results by remember {
+    mutableStateOf(notes)
+}
+// phải nhớ cập nhật khi thêm, sửa, xóa...
+</code></pre></div>
+    </div>
+    <div class="good-side"><div class="label">✅ Tính ra khi cần</div>
+<div class="code"><pre><code>
+val visibleNotes =
+    notes.filterNotes(query, filter)
+</code></pre></div>
+    </div>
+  </div>
+  <p>"Tính lại mỗi lần vẽ có chậm không?" Lọc vài trăm chuỗi mất rất ít thời gian so với vẽ một khung hình. Khi danh sách lớn đến mức đo được độ trễ, bạn bọc phép tính trong <code>remember(notes, query)</code> hoặc đưa nó ra khỏi giao diện (Phần 2–3). Đừng tối ưu trước khi đo. Một lưu ý khi bọc <code>remember</code>: <code>notes</code> ở đây là cùng một object danh sách dù nội dung đổi, nên dùng nó làm key sẽ không tính lại — thêm một lý do để chưa làm vội.</p>
+
+  <h3>Luật của app đặt ở đâu?</h3>
+  <p>"Ghi chú trống thì không lưu", "tiêu đề tối đa 50 ký tự", "ghim lên đầu" là <b>luật</b> của app: đúng bất kể giao diện vẽ thế nào. Nếu viết chúng thẳng trong <code>onClick</code>, muốn kiểm tra luật bạn phải chạy app và bấm tay. Nếu viết thành <b>hàm thuần</b> — cùng đầu vào luôn ra cùng kết quả, không đụng tới màn hình hay hệ thống — thì một dòng test là kiểm tra được. Đó là việc của <a href="11-test-dau-tien.html">bài 1.11</a>. Hàm <code>validateNote</code> trả về <b>lý do</b> (một enum) chứ không chỉ <code>true/false</code>, để giao diện hiện được đúng thông báo.</p>
+
+  <h3>Bản nháp và nút Back</h3>
+  <p>Người dùng viết mười dòng rồi lỡ vuốt cạnh màn hình. Với bài 1.9, mười dòng biến mất không một lời. Nhưng hỏi ở <i>mọi</i> lần Back cũng khó chịu: mở ghi chú ra đọc rồi thoát không nên bị hỏi. Điều kiện đúng là <b>có thay đổi chưa lưu</b>. Ta không cần cờ "đã sửa" được bật trong từng <code>onValueChange</code>; chỉ cần so bản nháp với bản gốc. <code>Note</code> là data class nên <code>!=</code> so từng trường, và gõ thêm rồi xóa đi trở lại như cũ thì tự động hết "bẩn".</p>
+  <figure class="diagram">
+<svg viewBox="0 0 720 290" width="720" role="img" aria-label="Khi người dùng muốn rời màn soạn: nếu bản nháp khác bản gốc thì hỏi, nếu không thì đi luôn">
+<defs><marker id="f4-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8a93a6"/></marker></defs>
+<g font-family="sans-serif">
+<rect x="260" y="10" width="200" height="46" rx="9" fill="#d6e4fb" stroke="#2f6fd6" stroke-width="2"/>
+<text x="360.0" y="38.0" text-anchor="middle" font-size="13" fill="#1d2330">Back / nút ←</text>
+<rect x="260" y="90" width="200" height="55" rx="9" fill="#f8e6c4" stroke="#b7791f" stroke-width="2"/>
+<text x="360.0" y="112.5" text-anchor="middle" font-size="13" fill="#1d2330" font-weight="700">draft != original ?</text>
+<text x="360.0" y="132.5" text-anchor="middle" font-size="13" fill="#1d2330">(isDirty)</text>
+<rect x="40" y="190" width="190" height="50" rx="9" fill="#cfe9dc" stroke="#2e7d5b" stroke-width="2"/>
+<text x="135.0" y="220.0" text-anchor="middle" font-size="13" fill="#1d2330">Đóng màn</text>
+<rect x="490" y="190" width="190" height="50" rx="9" fill="#f6d5d0" stroke="#c0392b" stroke-width="2"/>
+<text x="585.0" y="210.0" text-anchor="middle" font-size="13" fill="#1d2330" font-weight="700">Hộp thoại</text>
+<text x="585.0" y="230.0" text-anchor="middle" font-size="13" fill="#1d2330">"Bỏ thay đổi?"</text>
+<path d="M360,56 L360,87" fill="none" stroke="#8a93a6" stroke-width="2" marker-end="url(#f4-a)"/>
+<path d="M262,125 L160,187" fill="none" stroke="#8a93a6" stroke-width="2" marker-end="url(#f4-a)"/>
+<path d="M458,125 L560,187" fill="none" stroke="#8a93a6" stroke-width="2" marker-end="url(#f4-a)"/>
+<text x="180" y="145" text-anchor="middle" font-size="13" fill="currentColor">không</text>
+<text x="545" y="145" text-anchor="middle" font-size="13" fill="currentColor">có</text>
+<path d="M490,225 L234,225" fill="none" stroke="#8a93a6" stroke-width="2" marker-end="url(#f4-a)"/>
+<text x="360" y="215" text-anchor="middle" font-size="13" fill="currentColor">Bỏ</text>
+<text x="585" y="270" text-anchor="middle" font-size="13" fill="currentColor">Viết tiếp → ở lại</text>
+</g>
+</svg>
+<figcaption><b>Hình 4.</b> Chỉ chặn khi có gì để mất.</figcaption>
+</figure>
+  <p><code>BackHandler(enabled = isDirty) { … }</code> đăng ký một callback nhận sự kiện Back của hệ thống. Khi nhiều handler cùng bật, cái đăng ký sau cùng (nằm sâu hơn trong giao diện) được ưu tiên, nên nó thắng việc pop của <code>NavHost</code>. Khi <code>enabled = false</code>, nó coi như không tồn tại. Nút ← trên thanh tiêu đề là nút của riêng bạn, <b>không</b> đi qua <code>BackHandler</code>, nên phải tự kiểm tra <code>isDirty</code> ở đó nữa.</p>
+
+  <h3>Màu tự chọn và dark mode</h3>
+  <p><a href="06-material3-theme.html">Bài 1.6</a> dạy dùng màu từ <code>colorScheme</code> để dark mode tự đúng. Nhãn màu của ghi chú là ngoại lệ: "đỏ", "vàng" do người dùng chọn, theme không có sẵn. Khi đó trách nhiệm quay về bạn: mỗi nhãn cần <b>một cặp</b> màu. Pastel nhạt đẹp ở nền sáng sẽ chói và nuốt chữ trắng ở nền tối.</p>
+  <figure class="diagram">
+<svg viewBox="0 0 720 200" width="720" role="img" aria-label="Mỗi nhãn màu có hai giá trị, chọn theo độ sáng của màu nền theme đang áp dụng">
+<defs><marker id="f5-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8a93a6"/></marker></defs>
+<g font-family="sans-serif">
+<rect x="20" y="70" width="210" height="60" rx="9" fill="#eef0f4" stroke="#8a93a6" stroke-width="2"/>
+<text x="125.0" y="95.0" text-anchor="middle" font-size="13" fill="#1d2330" font-weight="700">colorScheme.background</text>
+<text x="125.0" y="115.0" text-anchor="middle" font-size="13" fill="#1d2330">luminance()</text>
+<rect x="300" y="20" width="160" height="50" rx="9" fill="#eef0f4" stroke="#8a93a6" stroke-width="2"/>
+<text x="380.0" y="50.0" text-anchor="middle" font-size="13" fill="#1d2330">&lt; 0.5 : nền tối</text>
+<rect x="300" y="130" width="160" height="50" rx="9" fill="#eef0f4" stroke="#8a93a6" stroke-width="2"/>
+<text x="380.0" y="160.0" text-anchor="middle" font-size="13" fill="#1d2330">≥ 0.5 : nền sáng</text>
+<path d="M230,88 L297,48" fill="none" stroke="#8a93a6" stroke-width="2" marker-end="url(#f5-a)"/>
+<path d="M230,112 L297,152" fill="none" stroke="#8a93a6" stroke-width="2" marker-end="url(#f5-a)"/>
+<rect x="530" y="20" width="170" height="50" rx="9" fill="#6b2c2a" stroke="#c0392b"/><text x="615" y="50" text-anchor="middle" font-size="13" fill="#ffffff">RED.dark + chữ sáng</text>
+<rect x="530" y="130" width="170" height="50" rx="9" fill="#ffdad6" stroke="#c0392b"/><text x="615" y="160" text-anchor="middle" font-size="13" fill="#1d2330">RED.light + chữ tối</text>
+<path d="M460,45 L527,45" fill="none" stroke="#8a93a6" stroke-width="2" marker-end="url(#f5-a)"/>
+<path d="M460,155 L527,155" fill="none" stroke="#8a93a6" stroke-width="2" marker-end="url(#f5-a)"/>
+</g>
+</svg>
+<figcaption><b>Hình 5.</b> Chọn theo theme đang áp dụng, không theo cài đặt của máy.</figcaption>
+</figure>
+  <p>Vì sao không dùng <code>isSystemInDarkTheme()</code>? Vì app có thể ép theme (người dùng chọn "Tối" trong cài đặt của app, hoặc một màn luôn tối). Hỏi độ sáng của <code>background</code> đang áp dụng thì luôn khớp với thứ đang được vẽ.</p>
+
+  <h2>2. Thực hành từng bước</h2>
+  <p>Tiếp tục <b>trong project của bạn</b>, sửa trên package <code>notes</code> của bài 1.9 (nên commit git trước, xem <a href="../p0/04-git.html">bài 0.4</a>). Code dưới đây lấy từ <code>course/p1/notes/</code> của khóa học, đã bỏ import. Bản bài 1.9 được giữ riêng ở <code>notes/v1/</code> để bạn so sánh.</p>
+  <ol class="steps">
+    <li><b>Nâng cấp model:</b> thêm <code>color</code> và <code>pinned</code>, đều có giá trị mặc định.
+      <div class="code" data-src="course/p1/notes/Note.kt#model"><div class="file">notes/Note.kt</div><pre><code>
+/** Nhãn màu. Mỗi màu có bản cho nền sáng và bản cho nền tối. */
+enum class NoteColor(val label: String, private val light: Color, private val dark: Color) {
+    DEFAULT("Mặc định", Color.Unspecified, Color.Unspecified),
+    RED("Đỏ", Color(0xFFFFDAD6), Color(0xFF6B2C2A)),
+    YELLOW("Vàng", Color(0xFFFFEFB0), Color(0xFF5A4A0F)),
+    GREEN("Xanh lá", Color(0xFFCDEFD6), Color(0xFF1F4D33)),
+    BLUE("Xanh dương", Color(0xFFD3E4FF), Color(0xFF1F3F66));
+
+    /** Màu nền thẻ theo theme ĐANG ÁP DỤNG (không chỉ theo cài đặt máy). */
+    @Composable
+    fun container(): Color {
+        if (this == DEFAULT) return MaterialTheme.colorScheme.surfaceContainerHighest
+        val isDark = MaterialTheme.colorScheme.background.luminance() &lt; 0.5f
+        return if (isDark) dark else light
+    }
+}
+
+data class Note(
+    val id: Int,
+    val title: String,
+    val content: String,
+    val color: NoteColor = NoteColor.DEFAULT,
+    val pinned: Boolean = false,
+)
+</code></pre></div>
+      <div class="code" data-src="course/p1/notes/Note.kt#samples"><div class="file">notes/Note.kt — dữ liệu mẫu</div><pre><code>
+val sampleNotes = listOf(
+    Note(1, "Đi chợ cuối tuần", "Trứng, sữa tươi, rau cải, cà chua, 1 kg gạo.", NoteColor.GREEN),
+    Note(2, "Ý tưởng đồ án", "App ghi chi tiêu: thêm khoản chi, xem biểu đồ theo tháng.", NoteColor.BLUE),
+    Note(3, "Học Android", "Ôn lại state hoisting. Làm bài tập Navigation trước thứ Sáu.", NoteColor.YELLOW, pinned = true),
+    Note(4, "Gọi cho mẹ", "Tối Chủ nhật, hỏi lịch về quê dịp Tết.", NoteColor.RED),
+    Note(5, "Sách muốn đọc", "Nhà giả kim; Đắc nhân tâm; Clean Code."),
+)
+</code></pre></div>
+    </li>
+    <li><b>Luật thuần:</b> tạo file mới, không có một import Compose nào.
+      <div class="code" data-src="course/p1/notes/NoteRules.kt#filter"><div class="file">notes/NoteRules.kt — lọc</div><pre><code>
+/** Lọc theo từ khóa + màu, ghi chú ghim lên đầu. */
+fun List&lt;Note&gt;.filterNotes(query: String, color: NoteColor?): List&lt;Note&gt; {
+    val keyword = query.trim()
+    return filter { note -&gt;
+        (color == null || note.color == color) &amp;&amp;
+            (note.title.contains(keyword, ignoreCase = true) ||
+                note.content.contains(keyword, ignoreCase = true))
+    }.sortedByDescending { it.pinned } // sắp xếp ổn định: thứ tự cũ được giữ trong mỗi nhóm
+}
+</code></pre></div>
+      <div class="code" data-src="course/p1/notes/NoteRules.kt#validate"><div class="file">notes/NoteRules.kt — kiểm tra</div><pre><code>
+const val MAX_TITLE_LENGTH = 50
+
+enum class NoteError(val message: String) {
+    EMPTY("Ghi chú đang trống"),
+    TITLE_TOO_LONG("Tiêu đề tối đa $MAX_TITLE_LENGTH ký tự"),
+}
+
+/** Trả về null nếu ghi chú hợp lệ, ngược lại là lý do không lưu được. */
+fun validateNote(title: String, content: String): NoteError? = when {
+    title.isBlank() &amp;&amp; content.isBlank() -&gt; NoteError.EMPTY
+    title.length &gt; MAX_TITLE_LENGTH -&gt; NoteError.TITLE_TOO_LONG
+    else -&gt; null
+}
+</code></pre></div>
+      <p>Ghim được xử lý bằng <b>sắp xếp</b>, không cần danh sách riêng. <code>sortedByDescending</code> là sắp xếp ổn định: trong nhóm ghim và nhóm thường, thứ tự cũ được giữ nguyên.</p>
+    </li>
+    <li><b>Nâng cấp state:</b> <code>save</code> nhận cả một <code>Note</code>, thêm <code>delete</code>/<code>restore</code>, và <code>id</code> chỉ tăng.
+      <div class="code" data-src="course/p1/notes/NotesState.kt#state"><div class="file">notes/NotesState.kt</div><pre><code>
+const val NEW_NOTE_ID = -1
+
+/** Thông tin cần giữ lại để hoàn tác việc xóa. */
+data class DeletedNote(val index: Int, val note: Note)
+
+class NotesState(
+    initialNotes: List&lt;Note&gt;,
+    // id chỉ tăng, không tái sử dụng -&gt; "Hoàn tác" không bao giờ tạo 2 ghi chú trùng id
+    private var nextId: Int = (initialNotes.maxOfOrNull { it.id } ?: 0) + 1,
+) {
+    private val _notes = mutableStateListOf&lt;Note&gt;().apply { addAll(initialNotes) }
+    val notes: List&lt;Note&gt; get() = _notes
+
+    fun find(id: Int): Note? = _notes.find { it.id == id }
+
+    /** draft.id == NEW_NOTE_ID: thêm mới; ngược lại: cập nhật. */
+    fun save(draft: Note) {
+        val index = _notes.indexOfFirst { it.id == draft.id }
+        if (index &gt;= 0) {
+            _notes[index] = draft
+        } else if (draft.title.isNotBlank() || draft.content.isNotBlank()) {
+            _notes.add(0, draft.copy(id = nextId++))
+        }
+    }
+
+    fun delete(id: Int): DeletedNote? {
+        val index = _notes.indexOfFirst { it.id == id }
+        if (index &lt; 0) return null
+        return DeletedNote(index, _notes.removeAt(index))
+    }
+
+    fun restore(deleted: DeletedNote) {
+        // coerceAtMost: danh sách có thể đã ngắn đi từ lúc xóa
+        _notes.add(deleted.index.coerceAtMost(_notes.size), deleted.note)
+    }
+</code></pre></div>
+      <p>Vì sao không lấy <code>max + 1</code> như bài 1.9? Thử theo dõi: có ghi chú 1..5. Xóa số 5 (snackbar đang hiện), tạo ghi chú mới — <code>max + 1</code> lại là 5. Bấm "Hoàn tác": hai ghi chú cùng id 5, LazyColumn crash vì trùng key. Bộ đếm <code>nextId</code> không bao giờ lùi nên không thể trùng. Đổi lại, nó là state phải được lưu cùng danh sách:</p>
+      <div class="code" data-src="course/p1/notes/NotesState.kt#saver"><div class="file">notes/NotesState.kt — trong class</div><pre><code>
+    companion object {
+        val Saver: Saver&lt;NotesState, Any&gt; = listSaver(
+            save = { state -&gt;
+                listOf&lt;Any&gt;(state.nextId) + state.notes.flatMap {
+                    listOf&lt;Any&gt;(it.id, it.title, it.content, it.color.name, it.pinned)
+                }
+            },
+            restore = { list -&gt;
+                NotesState(
+                    initialNotes = list.drop(1).chunked(5).map { f -&gt;
+                        Note(
+                            id = f[0] as Int,
+                            title = f[1] as String,
+                            content = f[2] as String,
+                            color = NoteColor.valueOf(f[3] as String),
+                            pinned = f[4] as Boolean,
+                        )
+                    },
+                    nextId = list[0] as Int,
+                )
+            },
+        )
+    }
+}
+</code></pre></div>
+      <div class="code" data-src="course/p1/notes/NotesState.kt#remember"><div class="file">notes/NotesState.kt — ngoài class</div><pre><code>
+@Composable
+fun rememberNotesState(initialNotes: List&lt;Note&gt;): NotesState =
+    rememberSaveable(saver = NotesState.Saver) { NotesState(initialNotes) }
+</code></pre></div>
+      <p>Phần tử đầu là <code>nextId</code>, sau đó mỗi ghi chú chiếm 5 ô. Enum được cất bằng <code>name</code> và đọc lại bằng <code>valueOf</code>.</p>
+    </li>
+    <li><b>Thẻ vuốt để xóa.</b> <code>backgroundContent</code> là lớp nằm dưới; <code>enableDismissFromStartToEnd = false</code> khóa một chiều.
+      <div class="code" data-src="course/p1/notes/NoteCard.kt#swipe"><div class="file">notes/NoteCard.kt — vuốt</div><pre><code>
+/** Thẻ ghi chú vuốt sang trái để xóa. */
+@Composable
+fun SwipeableNoteCard(
+    note: Note,
+    onClick: () -&gt; Unit,
+    onDelete: () -&gt; Unit,
+    modifier: Modifier = Modifier,
+) {
+    val threshold = SwipeToDismissBoxDefaults.positionalThreshold
+    // Cố ý dùng remember (không phải rememberSaveable): khi "Hoàn tác",
+    // thẻ quay lại với trạng thái mới, không còn ở vị trí "đã vuốt đi".
+    val dismissState = remember {
+        SwipeToDismissBoxState(SwipeToDismissBoxValue.Settled, threshold)
+    }
+
+    SwipeToDismissBox(
+        state = dismissState,
+        modifier = modifier,
+        enableDismissFromStartToEnd = false, // chỉ vuốt phải -&gt; trái
+        onDismiss = { onDelete() },
+        backgroundContent = {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(MaterialTheme.colorScheme.errorContainer, CardDefaults.shape)
+                    .padding(horizontal = 24.dp),
+                contentAlignment = Alignment.CenterEnd,
+            ) {
+                Icon(
+                    Icons.Filled.Delete,
+                    contentDescription = "Xóa",
+                    tint = MaterialTheme.colorScheme.onErrorContainer,
+                )
+            }
+        },
+    ) {
+        NoteCard(note, onClick)
+    }
+}
+</code></pre></div>
+      <div class="code" data-src="course/p1/notes/NoteCard.kt#card"><div class="file">notes/NoteCard.kt — thẻ</div><pre><code>
+@Composable
+fun NoteCard(note: Note, onClick: () -&gt; Unit) {
+    Card(
+        onClick = onClick,
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = note.color.container()),
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = note.title.ifBlank { "(Không tiêu đề)" },
+                    style = MaterialTheme.typography.titleMedium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                if (note.pinned) {
+                    Icon(
+                        Icons.Filled.PushPin,
+                        contentDescription = "Đã ghim",
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+            }
+            Text(
+                text = note.content,
+                style = MaterialTheme.typography.bodyMedium,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+</code></pre></div>
+      <div class="callout warn"><span class="title">⚠️ Đừng dùng confirmValueChange</span>Nhiều bài hướng dẫn cũ xóa trong <code>confirmValueChange</code>. Ở Material 3 1.4 tham số này đã <b>deprecated</b>; hãy dùng <code>onDismiss</code>.</div>
+    </li>
+    <li><b>Màn danh sách:</b> ô tìm kiếm, hàng <code>FilterChip</code>, và <b>hai</b> trạng thái rỗng khác nhau: "chưa có gì" (mời tạo) và "không tìm thấy" (mời đổi từ khóa). Gộp làm một thì người đang tìm kiếm tưởng mình mất hết dữ liệu.
+      <div class="code" data-src="course/p1/notes/NoteListScreen.kt#screen"><div class="file">notes/NoteListScreen.kt</div><pre><code>
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun NoteListScreen(
+    notes: List&lt;Note&gt;,
+    snackbarHostState: SnackbarHostState,
+    onNoteClick: (Int) -&gt; Unit,
+    onAddClick: () -&gt; Unit,
+    onDelete: (Int) -&gt; Unit,
+    initialQuery: String = "",
+) {
+    // State của riêng màn này: từ khóa và màu đang lọc
+    var query by rememberSaveable { mutableStateOf(initialQuery) }
+    var filter by rememberSaveable { mutableStateOf&lt;NoteColor?&gt;(null) }
+    // Không lưu kết quả lọc thành state riêng: luôn TÍNH từ dữ liệu gốc
+    val visibleNotes = notes.filterNotes(query, filter)
+
+    Scaffold(
+        topBar = { TopAppBar(title = { Text("Ghi chú (${notes.size})") }) },
+        floatingActionButton = {
+            FloatingActionButton(onClick = onAddClick) {
+                Icon(Icons.Filled.Add, contentDescription = "Thêm ghi chú")
+            }
+        },
+        snackbarHost = { SnackbarHost(snackbarHostState) },
+    ) { innerPadding -&gt;
+        Column(Modifier.fillMaxSize().padding(innerPadding)) {
+            SearchField(query = query, onQueryChange = { query = it })
+            ColorFilterRow(selected = filter, onSelect = { filter = it })
+
+            when {
+                notes.isEmpty() -&gt; EmptyState(
+                    Icons.Outlined.EditNote, "Chưa có ghi chú nào", "Bấm nút + để bắt đầu",
+                )
+                visibleNotes.isEmpty() -&gt; EmptyState(
+                    Icons.Filled.SearchOff, "Không tìm thấy", "Thử từ khóa hoặc màu khác",
+                )
+                else -&gt; LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    // chừa đáy 88.dp để nút + không che thẻ cuối
+                    contentPadding = PaddingValues(16.dp, 8.dp, 16.dp, 88.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    items(visibleNotes, key = { it.id }) { note -&gt;
+                        SwipeableNoteCard(
+                            note = note,
+                            onClick = dropUnlessResumed { onNoteClick(note.id) },
+                            onDelete = { onDelete(note.id) },
+                            modifier = Modifier.animateItem(), // trượt mượt khi thêm/xóa
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+</code></pre></div>
+      <div class="code" data-src="course/p1/notes/NoteListScreen.kt#search"><div class="file">notes/NoteListScreen.kt — tìm và lọc</div><pre><code>
+@Composable
+private fun SearchField(query: String, onQueryChange: (String) -&gt; Unit) {
+    OutlinedTextField(
+        value = query,
+        onValueChange = onQueryChange,
+        placeholder = { Text("Tìm ghi chú...") },
+        leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+        trailingIcon = {
+            if (query.isNotEmpty()) {
+                IconButton(onClick = { onQueryChange("") }) {
+                    Icon(Icons.Filled.Clear, contentDescription = "Xóa từ khóa")
+                }
+            }
+        },
+        singleLine = true,
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+    )
+}
+
+@Composable
+private fun ColorFilterRow(selected: NoteColor?, onSelect: (NoteColor?) -&gt; Unit) {
+    Row(
+        modifier = Modifier
+            .horizontalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp, vertical = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        FilterChip(
+            selected = selected == null,
+            onClick = { onSelect(null) },
+            label = { Text("Tất cả") },
+        )
+        NoteColor.entries.filter { it != NoteColor.DEFAULT }.forEach { color -&gt;
+            FilterChip(
+                selected = selected == color,
+                // bấm lại chip đang chọn để bỏ lọc
+                onClick = { onSelect(if (selected == color) null else color) },
+                label = { Text(color.label) },
+            )
+        }
+    }
+}
+</code></pre></div>
+      <div class="code" data-src="course/p1/notes/NoteListScreen.kt#empty"><div class="file">notes/NoteListScreen.kt — rỗng</div><pre><code>
+@Composable
+private fun EmptyState(icon: ImageVector, title: String, hint: String) {
+    Column(
+        modifier = Modifier.fillMaxSize().padding(32.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Icon(
+            icon,
+            contentDescription = null,
+            modifier = Modifier.size(96.dp),
+            tint = MaterialTheme.colorScheme.primary,
+        )
+        Text(title, style = MaterialTheme.typography.titleLarge)
+        Text(hint)
+    }
+}
+</code></pre></div>
+      <p><code>query</code> và <code>filter</code> nằm ở màn danh sách vì chỉ màn này cần. Chúng dùng <code>rememberSaveable</code>, nên mở một ghi chú rồi Back về, kết quả tìm vẫn còn. <code>animateItem()</code> làm thẻ trượt mượt khi thứ tự đổi; nó chỉ hoạt động khi item có <code>key</code>.</p>
+    </li>
+    <li><b>Màn soạn — bản nháp và luật.</b>
+      <div class="code" data-src="course/p1/notes/NoteEditorScreen.kt#draft"><div class="file">notes/NoteEditorScreen.kt — phần đầu</div><pre><code>
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun NoteEditorScreen(
+    note: Note?,
+    onSave: (Note) -&gt; Unit,
+    onDelete: () -&gt; Unit,
+    onBack: () -&gt; Unit,
+) {
+    var title by rememberSaveable { mutableStateOf(note?.title.orEmpty()) }
+    var content by rememberSaveable { mutableStateOf(note?.content.orEmpty()) }
+    var color by rememberSaveable { mutableStateOf(note?.color ?: NoteColor.DEFAULT) }
+    var pinned by rememberSaveable { mutableStateOf(note?.pinned ?: false) }
+    var showDiscardDialog by rememberSaveable { mutableStateOf(false) }
+
+    // Bản nháp = dữ liệu đang gõ. So với bản gốc để biết có thay đổi không.
+    val original = note ?: Note(NEW_NOTE_ID, "", "")
+    val draft = original.copy(title = title, content = content, color = color, pinned = pinned)
+    val isDirty = draft != original
+    val error = validateNote(title, content)
+    val titleError = error == NoteError.TITLE_TOO_LONG
+    // Đang chuyển màn thì bỏ qua cú bấm: bấm đúp ✓ không lưu 2 lần
+    val save = dropUnlessResumed { onSave(draft) }
+
+    // Chỉ chặn nút Back khi có thay đổi chưa lưu
+    BackHandler(enabled = isDirty) { showDiscardDialog = true }
+</code></pre></div>
+      <p>Bốn trường người dùng sửa được là bốn state; <code>draft</code>, <code>isDirty</code>, <code>error</code> đều <b>tính ra</b> từ chúng — cùng ý tưởng với ô tìm kiếm.</p>
+    </li>
+    <li><b>Màn soạn — giao diện.</b> Nút ✓ tắt khi có lỗi; ô tiêu đề báo đỏ khi quá dài.
+      <div class="code" data-src="course/p1/notes/NoteEditorScreen.kt#editor-ui"><div class="file">notes/NoteEditorScreen.kt — giao diện</div><pre><code>
+Scaffold(
+    topBar = {
+        TopAppBar(
+            title = { Text(if (note == null) "Ghi chú mới" else "Sửa ghi chú") },
+            navigationIcon = {
+                IconButton(onClick = { if (isDirty) showDiscardDialog = true else onBack() }) {
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Quay lại")
+                }
+            },
+            actions = {
+                IconButton(onClick = { pinned = !pinned }) {
+                    Icon(
+                        if (pinned) Icons.Filled.PushPin else Icons.Outlined.PushPin,
+                        contentDescription = if (pinned) "Bỏ ghim" else "Ghim",
+                    )
+                }
+                if (note != null) {
+                    IconButton(onClick = onDelete) {
+                        Icon(Icons.Filled.Delete, contentDescription = "Xóa")
+                    }
+                }
+                IconButton(onClick = save, enabled = error == null) {
+                    Icon(Icons.Filled.Check, contentDescription = "Lưu")
+                }
+            },
+        )
+    },
+) { innerPadding -&gt;
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(innerPadding)
+            .consumeWindowInsets(innerPadding)
+            .imePadding()
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        ColorPicker(selected = color, onSelect = { color = it })
+        OutlinedTextField(
+            value = title,
+            onValueChange = { title = it },
+            label = { Text("Tiêu đề") },
+            singleLine = true,
+            isError = titleError,
+            supportingText = if (titleError) {
+                { Text(NoteError.TITLE_TOO_LONG.message) }
+            } else {
+                null
+            },
+            modifier = Modifier.fillMaxWidth(),
+        )
+        OutlinedTextField(
+            value = content,
+            onValueChange = { content = it },
+            label = { Text("Nội dung") },
+            modifier = Modifier.fillMaxWidth().weight(1f),
+        )
+    }
+}
+</code></pre></div>
+      <p>Trạng thái trống không hiện chữ đỏ: người vừa mở màn chưa làm gì sai, nút ✓ mờ là đủ.</p>
+    </li>
+    <li><b>Hộp thoại và bộ chọn màu.</b> Hộp thoại cũng là UI theo state: <code>showDiscardDialog</code> đúng thì nó có trong giao diện, sai thì không. Không có lệnh "show" hay "hide".
+      <div class="code" data-src="course/p1/notes/NoteEditorScreen.kt#dialog"><div class="file">notes/NoteEditorScreen.kt — trong NoteEditorScreen</div><pre><code>
+if (showDiscardDialog) {
+    AlertDialog(
+        onDismissRequest = { showDiscardDialog = false },
+        title = { Text("Bỏ thay đổi?") },
+        text = { Text("Nội dung vừa sửa sẽ không được lưu.") },
+        confirmButton = {
+            TextButton(
+                onClick = {
+                    showDiscardDialog = false
+                    onBack()
+                },
+            ) { Text("Bỏ") }
+        },
+        dismissButton = {
+            TextButton(onClick = { showDiscardDialog = false }) { Text("Viết tiếp") }
+        },
+    )
+}
+</code></pre></div>
+      <div class="code" data-src="course/p1/notes/NoteEditorScreen.kt#color-picker"><div class="file">notes/NoteEditorScreen.kt — bộ chọn màu</div><pre><code>
+@Composable
+private fun ColorPicker(selected: NoteColor, onSelect: (NoteColor) -&gt; Unit) {
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        NoteColor.entries.forEach { color -&gt;
+            val isSelected = color == selected
+            Box(
+                modifier = Modifier
+                    .size(48.dp) // vùng chạm tối thiểu 48dp
+                    .clip(CircleShape)
+                    .background(color.container())
+                    .border(
+                        width = if (isSelected) 3.dp else 1.dp,
+                        color = if (isSelected) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.outlineVariant
+                        },
+                        shape = CircleShape,
+                    )
+                    .selectable(
+                        selected = isSelected,
+                        role = Role.RadioButton,
+                        onClick = { onSelect(color) },
+                    )
+                    .semantics { contentDescription = color.label }, // cho TalkBack
+                contentAlignment = Alignment.Center,
+            ) {
+                if (isSelected) Icon(Icons.Filled.Check, contentDescription = null)
+            }
+        }
+    }
+}
+</code></pre></div>
+    </li>
+    <li><b>Ráp lại.</b> <code>SnackbarHostState</code> đặt trên <code>NavHost</code> để xóa ở màn soạn vẫn hoàn tác được ở màn danh sách.
+      <div class="code" data-src="course/p1/notes/NotesApp.kt#routes"><div class="file">notes/NotesApp.kt — route</div><pre><code>
+@Serializable data object NoteListRoute
+
+@Serializable data class NoteEditorRoute(val noteId: Int = NEW_NOTE_ID)
+</code></pre></div>
+      <div class="code" data-src="course/p1/notes/NotesApp.kt#undo"><div class="file">notes/NotesApp.kt — xóa có hoàn tác</div><pre><code>
+/** Xóa ngay, rồi cho người dùng vài giây để đổi ý. */
+fun CoroutineScope.deleteWithUndo(state: NotesState, snackbarHostState: SnackbarHostState, id: Int) {
+    val deleted = state.delete(id) ?: return
+    launch {
+        snackbarHostState.currentSnackbarData?.dismiss() // thay thanh cũ ngay
+        val result = snackbarHostState.showSnackbar( // chờ tới khi thanh đóng
+            message = "Đã xóa \"${deleted.note.title.ifBlank { "Không tiêu đề" }}\"",
+            actionLabel = "Hoàn tác",
+            duration = SnackbarDuration.Long,
+        )
+        if (result == SnackbarResult.ActionPerformed) state.restore(deleted)
+    }
+}
+</code></pre></div>
+      <div class="code" data-src="course/p1/notes/NotesApp.kt#app"><div class="file">notes/NotesApp.kt</div><pre><code>
+@Composable
+fun NotesApp(
+    state: NotesState = rememberNotesState(sampleNotes),
+    navController: NavHostController = rememberNavController(),
+    // Đặt trên NavHost: xóa ở màn soạn, thanh Snackbar vẫn hiện ở màn danh sách
+    snackbarHostState: SnackbarHostState = remember { SnackbarHostState() },
+    initialQuery: String = "",
+) {
+    val scope = rememberCoroutineScope()
+
+    NavHost(navController = navController, startDestination = NoteListRoute) {
+        composable&lt;NoteListRoute&gt; {
+            NoteListScreen(
+                notes = state.notes,
+                snackbarHostState = snackbarHostState,
+                onNoteClick = { id -&gt; navController.navigate(NoteEditorRoute(id)) },
+                onAddClick = dropUnlessResumed { navController.navigate(NoteEditorRoute()) },
+                onDelete = { id -&gt; scope.deleteWithUndo(state, snackbarHostState, id) },
+                initialQuery = initialQuery,
+            )
+        }
+        composable&lt;NoteEditorRoute&gt; { entry -&gt;
+            val noteId = entry.toRoute&lt;NoteEditorRoute&gt;().noteId
+            // remember: xóa xong, màn đang trượt ra vẫn giữ nội dung cũ
+            val note = remember(noteId) { state.find(noteId) }
+            val backToList: () -&gt; Unit = {
+                navController.popBackStack&lt;NoteListRoute&gt;(inclusive = false)
+            }
+            NoteEditorScreen(
+                note = note,
+                onSave = { draft -&gt;
+                    state.save(draft)
+                    backToList()
+                },
+                onDelete = dropUnlessResumed {
+                    scope.deleteWithUndo(state, snackbarHostState, noteId)
+                    backToList()
+                },
+                onBack = backToList,
+            )
+        }
+    }
+}
+</code></pre></div>
+      <p><code>remember(noteId) { state.find(noteId) }</code> chụp ghi chú một lần khi màn mở. Nếu đọc trực tiếp, lúc bấm xóa ghi chú biến mất khỏi kho và màn đang trượt ra sẽ chớp thành "Ghi chú mới". <code>initialNotes</code> của bài 1.9 được thay bằng tham số <code>state</code> có mặc định: app gọi <code>NotesApp()</code>, còn preview hay test đưa vào kho theo ý mình.</p>
+      <p>Trong <code>MainActivity</code> của bạn, dòng gọi vẫn như cũ: <code>setContent { MyApplicationTheme { NotesApp() } }</code>. <i>(Project khóa học đăng ký thêm vài kịch bản để chụp ảnh trong <code>Lesson0110.kt</code>; bạn không cần.)</i></p>
+    </li>
+  </ol>
+
+  <h3>Đánh bóng: danh sách nhỏ mà đáng giá</h3>
+  <ul>
+    <li>Vùng chạm tối thiểu <b>48dp</b> (các vòng chọn màu). Icon bấm được phải có <code>contentDescription</code>.</li>
+    <li>Chừa khoảng trống đáy để nút + không che thẻ cuối.</li>
+    <li>Văn bản dài: <code>maxLines</code> + <code>Ellipsis</code>. Thử cỡ chữ hệ thống lớn nhất.</li>
+    <li>Vuốt là cử chỉ "ẩn", nhiều người không biết và TalkBack khó thực hiện, nên màn soạn vẫn có nút xóa.</li>
+  </ul>
+
+  <h3>Kiến trúc cuối cùng</h3>
+  <figure class="diagram">
+<svg viewBox="0 0 720 370" width="720" role="img" aria-label="Kiến trúc cuối: NotesApp ở trên, hai màn hình ở giữa, NotesState và luật thuần ở dưới">
+<defs><marker id="f6-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8a93a6"/></marker></defs>
+<g font-family="sans-serif">
+<rect x="20" y="10" width="680" height="58" rx="9" fill="#f8e6c4" stroke="#b7791f" stroke-width="2"/>
+<text x="360.0" y="34.0" text-anchor="middle" font-size="13" fill="#1d2330" font-weight="700">NotesApp</text>
+<text x="360.0" y="54.0" text-anchor="middle" font-size="13" fill="#1d2330">NavController · SnackbarHostState · coroutine scope</text>
+<rect x="40" y="115" width="290" height="65" rx="9" fill="#d6e4fb" stroke="#2f6fd6" stroke-width="2"/>
+<text x="185.0" y="142.5" text-anchor="middle" font-size="13" fill="#1d2330" font-weight="700">NoteListScreen</text>
+<text x="185.0" y="162.5" text-anchor="middle" font-size="13" fill="#1d2330">query, filter · SwipeableNoteCard</text>
+<rect x="390" y="115" width="290" height="65" rx="9" fill="#d6e4fb" stroke="#2f6fd6" stroke-width="2"/>
+<text x="535.0" y="142.5" text-anchor="middle" font-size="13" fill="#1d2330" font-weight="700">NoteEditorScreen</text>
+<text x="535.0" y="162.5" text-anchor="middle" font-size="13" fill="#1d2330">bản nháp · BackHandler · Dialog</text>
+<rect x="40" y="235" width="290" height="60" rx="9" fill="#cfe9dc" stroke="#2e7d5b" stroke-width="2"/>
+<text x="185.0" y="260.0" text-anchor="middle" font-size="13" fill="#1d2330" font-weight="700">NotesState</text>
+<text x="185.0" y="280.0" text-anchor="middle" font-size="13" fill="#1d2330">save / delete / restore</text>
+<rect x="390" y="235" width="290" height="60" rx="9" fill="#cfe9dc" stroke="#2e7d5b" stroke-width="2"/>
+<text x="535.0" y="260.0" text-anchor="middle" font-size="13" fill="#1d2330" font-weight="700">NoteRules.kt</text>
+<text x="535.0" y="280.0" text-anchor="middle" font-size="13" fill="#1d2330">filterNotes, validateNote</text>
+<path d="M185,68 L185,112" fill="none" stroke="#8a93a6" stroke-width="2" marker-end="url(#f6-a)"/>
+<path d="M535,68 L535,112" fill="none" stroke="#8a93a6" stroke-width="2" marker-end="url(#f6-a)"/>
+<path d="M40,40 L22,40 L22,265 L37,265" fill="none" stroke="#8a93a6" stroke-width="2" marker-end="url(#f6-a)"/>
+<path d="M185,180 L420,232" fill="none" stroke="#8a93a6" stroke-width="2" marker-end="url(#f6-a)"/>
+<path d="M535,180 L535,232" fill="none" stroke="#8a93a6" stroke-width="2" marker-end="url(#f6-a)"/>
+<rect x="160" y="320" width="400" height="40" rx="9" fill="#eef0f4" stroke="#8a93a6" stroke-width="2"/>
+<text x="360.0" y="345.0" text-anchor="middle" font-size="13" fill="#1d2330">Phần 2: ViewModel → Repository → Room</text>
+<path d="M185,295 L250,318" fill="none" stroke="#8a93a6" stroke-width="2" stroke-dasharray="6 4" marker-end="url(#f6-a)"/>
+</g>
+</svg>
+<figcaption><b>Hình 6.</b> Sự kiện đi từ màn hình lên NotesApp rồi vào NotesState; dữ liệu đi ngược xuống. Ô cuối là bước tiếp theo.</figcaption>
+</figure>
+  <p>Điểm yếu còn lại cũng nên nói thẳng: dữ liệu mất khi đóng app, và <code>NotesState</code> sống trong giao diện. Phần 2 xử lý cả hai, và vì màn hình chỉ biết dữ liệu và callback, phần lớn code giao diện giữ nguyên.</p>
+
+  <h2>3. Chạy thử</h2>
+  <p>Chạy app của bạn và đi qua danh sách này. Nếu dùng project khóa học, mở bằng <code>--es demo 0110-final</code>.</p>
+<div class="code terminal"><div class="file">Terminal</div><pre><code>
+./gradlew installDebug
+adb shell am start -S -n com.example.myapplication/.MainActivity --es demo 0110-final
+</code></pre></div>
+  <ol>
+    <li>Vuốt một thẻ sang trái, bấm "Hoàn tác": thẻ về đúng chỗ cũ.</li>
+    <li>Gõ "học" vào ô tìm, rồi chọn chip "Xanh lá": phải ra "Không tìm thấy", vì hai điều kiện cùng áp dụng.</li>
+    <li>Mở một ghi chú, không sửa gì, Back: thoát luôn. Sửa một chữ, Back: hỏi. Xóa chữ vừa thêm, Back: lại thoát luôn.</li>
+    <li>Gõ tiêu đề dài hơn 50 ký tự: ô báo đỏ, ✓ mờ.</li>
+  </ol>
+  <div class="phones">
+    <figure class="phone-wrap"><div class="phone"><img src="../assets/img/0110-final.png" alt="Danh sách ghi chú nhiều màu, một ghi chú được ghim"></div><figcaption><b>Hình 7.</b> Bản hoàn thiện</figcaption></figure>
+    <figure class="phone-wrap"><div class="phone"><img src="../assets/img/0110-search.png" alt="Kết quả tìm từ học"></div><figcaption><b>Hình 8.</b> Tìm "học"</figcaption></figure>
+    <figure class="phone-wrap"><div class="phone"><img src="../assets/img/0110-editor.png" alt="Màn soạn có hàng chọn màu"></div><figcaption><b>Hình 9.</b> Màu và ghim</figcaption></figure>
+    <figure class="phone-wrap"><div class="phone"><img src="../assets/img/0110-undo.png" alt="Snackbar đã xóa kèm nút Hoàn tác"></div><figcaption><b>Hình 10.</b> Hoàn tác</figcaption></figure>
+    <figure class="phone-wrap"><div class="phone"><img src="../assets/img/0110-dark.png" alt="Danh sách ghi chú ở chế độ tối"></div><figcaption><b>Hình 11.</b> Dark mode</figcaption></figure>
+  </div>
+  <p>Kiểm tra dark mode bằng cách đổi theme cả máy, rồi soi từng màn: chữ trên thẻ màu có đọc được không, biểu tượng ghim có chìm không.</p>
+<div class="code terminal"><div class="file">Terminal</div><pre><code>
+adb shell cmd uimode night yes   # bật tối
+adb shell cmd uimode night no    # trở lại sáng
+</code></pre></div>
+  <p><b>Thí nghiệm.</b> Trong <code>SwipeableNoteCard</code>, thay khối <code>remember { SwipeToDismissBoxState(…) }</code> bằng <code>rememberSwipeToDismissBoxState()</code>, vuốt xóa rồi bấm Hoàn tác, và quan sát thẻ. Theo cơ chế ở mục 1, thẻ sẽ không đứng yên trở lại mà bị xóa ngay lần nữa. Thử xong hãy đổi lại như cũ.</p>
+
+  <h2>4. Lỗi thường gặp</h2>
+  <details class="error"><summary>Hoàn tác xong, thẻ biến mất lần nữa hoặc nằm lệch ngoài màn hình</summary><p>State vuốt được lưu theo key của item (<code>rememberSwipeToDismissBoxState</code> dùng <code>rememberSaveable</code>) nên thẻ khôi phục ở tư thế "đã vuốt". Dùng <code>remember</code> như trong <code>NoteCard.kt</code>.</p></details>
+  <details class="error"><summary>Vuốt một thẻ nhưng thẻ khác đổi trạng thái</summary><p>Thiếu <code>key</code> trong <code>items</code>: state bị gắn theo vị trí thay vì theo ghi chú.</p></details>
+  <details class="error"><summary>Snackbar không hiện</summary><p>Quên <code>snackbarHost = { SnackbarHost(hostState) }</code> trong <code>Scaffold</code>, hoặc coroutine chạy trong scope của màn đã bị đóng (scope phải nằm ở <code>NotesApp</code>).</p></details>
+  <details class="error"><summary>Snackbar không tự tắt</summary><p>Khi có <code>actionLabel</code>, thời lượng mặc định là <code>Indefinite</code>. Chỉ định <code>duration</code>.</p></details>
+  <details class="error"><summary>Lỗi biên dịch: Suspend function 'suspend fun showSnackbar(…): SnackbarResult' can only be called from a coroutine or another suspend function.</summary><p>Gọi <code>showSnackbar</code> thẳng trong <code>onClick</code>. Bọc trong <code>scope.launch { … }</code>.</p></details>
+  <details class="error"><summary>Back không hỏi dù đã sửa</summary><p><code>isDirty</code> so với sai bản gốc, hoặc bạn lưu <code>draft</code> vào <code>remember</code> không có key nên nó không đổi theo chữ đang gõ. Để <code>draft</code> được tính lại mỗi lần vẽ.</p></details>
+  <details class="error"><summary>Chữ khó đọc ở dark mode</summary><p>Gán cứng màu pastel sáng cho thẻ trong khi chữ tự đổi sang màu sáng. Mỗi nhãn cần một cặp màu.</p></details>
+
+  <h2>5. Bài tập</h2>
+  <div class="exercise"><div class="lv">Dễ</div><p>Thêm nhãn màu Tím. <b>Kiểm tra:</b> có chip lọc mới, có vòng chọn mới, đọc được ở cả sáng và tối.</p>
+    <details><summary>Gợi ý</summary><p>Chip và bộ chọn màu đều duyệt <code>NoteColor.entries</code>.</p></details>
+    <details><summary>Lời giải</summary>
+<div class="code"><pre><code>
+BLUE("Xanh dương", Color(0xFFD3E4FF), Color(0xFF1F3F66)),
+PURPLE("Tím", Color(0xFFEBDCFF), Color(0xFF4A3270));
+</code></pre></div>
+      <p>Sáu vòng 48dp có thể chật trên máy hẹp: thêm <code>horizontalScroll</code> cho <code>ColorPicker</code>.</p></details></div>
+  <div class="exercise"><div class="lv">Trung bình</div><p>Vuốt từ trái sang phải để ghim/bỏ ghim; thẻ phải bật về chỗ cũ rồi mới trượt lên đầu.</p>
+    <details><summary>Gợi ý</summary><p>Bật <code>enableDismissFromStartToEnd</code>, thêm <code>togglePin</code>, và dùng <code>dismissState.reset()</code> (suspend) để đưa thẻ về.</p></details>
+    <details><summary>Lời giải</summary>
+<div class="code"><pre><code>
+// NotesState
+fun togglePin(id: Int) {
+    val i = _notes.indexOfFirst { it.id == id }
+    if (i &gt;= 0) _notes[i] = _notes[i].copy(pinned = !_notes[i].pinned)
+}
+
+// Trong SwipeableNoteCard: thêm tham số onTogglePin: () -&gt; Unit
+val scope = rememberCoroutineScope()
+SwipeToDismissBox(
+    state = dismissState,
+    modifier = modifier,
+    enableDismissFromStartToEnd = true,
+    onDismiss = { direction -&gt;
+        if (direction == SwipeToDismissBoxValue.StartToEnd) {
+            scope.launch {
+                dismissState.reset() // thẻ bật về chỗ cũ trước
+                onTogglePin()        // rồi mới đổi vị trí
+            }
+        } else {
+            onDelete()
+        }
+    },
+    backgroundContent = { /* đổi icon theo dismissState.dismissDirection */ },
+) {
+    NoteCard(note, onClick)
+}
+</code></pre></div>
+      <p>Callback <code>onTogglePin</code> đi cùng đường với <code>onDelete</code>: thẻ → danh sách → <code>NotesApp</code> → <code>state.togglePin(id)</code>.</p>
+    </details></div>
+  <div class="exercise"><div class="lv">Khó</div><p>Thêm "Xóa tất cả ghi chú không ghim" (một nút trên thanh tiêu đề) với <b>một</b> Snackbar hoàn tác khôi phục toàn bộ, đúng thứ tự cũ.</p>
+    <details><summary>Gợi ý</summary><p>Khôi phục từng cái theo vị trí dễ sai. Có thể nhớ cả danh sách trước khi xóa, nhưng nghĩ xem: nếu người dùng tạo ghi chú mới trong lúc Snackbar còn hiện thì sao?</p></details>
+    <details><summary>Lời giải</summary>
+<div class="code"><pre><code>
+// NotesState: xóa từ cuối lên để chỉ số của các phần tử phía trước không đổi
+fun deleteUnpinned(): List&lt;DeletedNote&gt; =
+    _notes.indices.reversed()
+        .filter { !_notes[it].pinned }
+        .map { DeletedNote(it, _notes.removeAt(it)) }
+
+// Khôi phục theo thứ tự ngược lại lúc xóa (chỉ số nhỏ trước)
+fun restoreAll(deleted: List&lt;DeletedNote&gt;) = deleted.asReversed().forEach(::restore)
+</code></pre></div>
+      <p>Ghi chú tạo thêm trong lúc chờ không bị mất, vì ta chèn lại thay vì ghi đè cả danh sách. Kiểm tra bằng một test (bài 1.11): xóa, thêm một ghi chú mới, khôi phục, đếm số lượng và id.</p>
+    </details></div>
+
+  <h2>Tổng kết dự án Notes</h2>
+  <p>Bạn đã tự làm một app có kiến trúc rõ ràng: state tập trung, luật tách khỏi giao diện, màn hình chỉ nhận dữ liệu và báo sự kiện. Bài tiếp theo dùng chính những hàm thuần vừa viết để học test.</p>
+
+  <h2>6. Tự kiểm tra</h2>
+  <ul class="checklist">
+    <li><label><input type="checkbox"> Vuốt xóa và Hoàn tác đưa ghi chú về đúng chỗ.</label></li>
+    <li><label><input type="checkbox"> Tôi giải thích được vì sao <code>visibleNotes</code> không phải là state.</label></li>
+    <li><label><input type="checkbox"> Luật lọc và kiểm tra của tôi nằm trong hàm không dính Compose.</label></li>
+    <li><label><input type="checkbox"> App chỉ hỏi "bỏ thay đổi?" khi thật sự có thay đổi, cả với nút ← lẫn Back hệ thống.</label></li>
+    <li><label><input type="checkbox"> Tôi giải thích được vì sao id không được tái sử dụng.</label></li>
+    <li><label><input type="checkbox"> Mọi màn đọc được ở cả sáng và tối.</label></li>
+  </ul>
+
+  <div class="pager" id="pager"></div>
+</main>
+<script src="../assets/course.js"></script>
+</body>
+</html>

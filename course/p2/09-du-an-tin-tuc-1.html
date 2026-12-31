@@ -1,0 +1,712 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bài 2.9 · Dự án Tin tức (1): Data &amp; danh sách — Khóa học Android</title>
+<link rel="stylesheet" href="../assets/style.css">
+<style>
+figure.diagram svg text { font-family: var(--font); }
+.code .file { padding-right: 90px; }
+</style>
+</head>
+<body data-root="../" data-lesson="0209">
+<nav class="sidebar" id="sidebar"></nav>
+<main>
+  <div class="breadcrumb">Phần 2 · Trung cấp › Bài 9</div>
+  <h1>🛠 Dự án Tin tức (1): Data &amp; danh sách</h1>
+  <p class="lead">Ghép các mảnh của Phần 2 thành một app đọc tin: phân lớp, dựng tầng dữ liệu với Retrofit và server giả, hiển thị danh sách đủ ba trạng thái. Đây là cái nền để bài sau biến nó thành app offline-first.</p>
+  <div class="meta"><span class="tag level-2">Trung cấp</span><span class="tag">⏱ 90 phút</span><span class="tag">Dự án</span></div>
+  <div class="goals">
+    <h3>🎯 Sau bài này bạn sẽ</h3>
+    <ul>
+      <li>Phân tích được yêu cầu của một app đọc tin thành các lớp UI, ViewModel, Repository, Remote, Local và nói được mỗi lớp được phép biết gì.</li>
+      <li>Viết được model JSON bằng kotlinx-serialization và tách nó khỏi model của app.</li>
+      <li>Dựng được Retrofit API cùng một <b>server giả</b> bằng OkHttp Interceptor để app chạy không cần mạng.</li>
+      <li>Ghép được các mảnh bằng Hilt với <code>@Qualifier</code> riêng của dự án.</li>
+      <li>Hiển thị danh sách bài báo có ảnh bằng Coil, đủ ba trạng thái Loading, Success, Error và nút thử lại.</li>
+    </ul>
+  </div>
+
+  <h2>1. Khái niệm: từ yêu cầu đến kiến trúc</h2>
+  <p>Tám bài đầu của Phần 2 đưa cho bạn từng mảnh riêng: ViewModel, coroutine, Flow, Room, DataStore, Retrofit, Hilt, WorkManager. Mỗi bài có một ví dụ nhỏ, vừa đủ để thấy mảnh đó hoạt động. Dự án này trả lời câu hỏi khó hơn: khi có đủ mảnh, đặt chúng ở đâu và nối với nhau thế nào để một tháng sau vẫn sửa được? Ta làm trong hai bài. Bài này dựng nền dữ liệu và màn danh sách tải từ mạng. <a href="10-du-an-tin-tuc-2.html">Bài 2.10</a> biến nó thành app <b>offline-first</b> (ưu tiên dùng được khi không có mạng) với database, màn chi tiết, yêu thích, cài đặt và đồng bộ nền.</p>
+
+  <h3>Yêu cầu</h3>
+  <p>"Làm app tin tức" chưa phải là đề bài. Viết ra người dùng muốn gì, rồi đánh dấu mục nào thuộc bài nào:</p>
+  <table>
+    <tr><th>#</th><th>Người dùng muốn</th><th>Kiến thức dùng</th><th>Bài</th></tr>
+    <tr><td>1</td><td>Xem danh sách bài báo mới nhất, có ảnh</td><td>Retrofit, Coil (<a href="06-networking.html">bài 2.6</a>), LazyColumn</td><td>2.9</td></tr>
+    <tr><td>2</td><td>Biết app đang tải hay đã hỏng, và thử lại được</td><td>ViewModel, UiState (<a href="01-viewmodel-udf.html">bài 2.1</a>)</td><td>2.9</td></tr>
+    <tr><td>3</td><td>Mở app trên xe buýt mất sóng vẫn đọc được tin cũ</td><td>Room (<a href="04-room.html">bài 2.4</a>), Flow (<a href="03-flow.html">bài 2.3</a>)</td><td>2.10</td></tr>
+    <tr><td>4</td><td>Đọc chi tiết, lưu bài yêu thích</td><td>Navigation, Room</td><td>2.10</td></tr>
+    <tr><td>5</td><td>Chọn giao diện sáng/tối, ngôn ngữ nguồn tin</td><td>DataStore (<a href="05-datastore.html">bài 2.5</a>)</td><td>2.10</td></tr>
+    <tr><td>6</td><td>Tin được cập nhật cả khi không mở app</td><td>WorkManager (<a href="08-workmanager-notification.html">bài 2.8</a>)</td><td>2.10</td></tr>
+  </table>
+  <p>Yêu cầu số 2 hay bị bỏ quên nhất. Lúc phát triển, mạng nhanh và server sống, nên bạn chỉ thấy màn "có dữ liệu". Người dùng thật thì gặp cả ba màn dưới đây, và một app chỉ vẽ danh sách sẽ cho họ một trang trắng không giải thích gì.</p>
+<figure class="diagram">
+<svg viewBox="0 0 720 345" width="720" role="img" aria-label="Phác thảo màn danh sách ở ba trạng thái: đang tải, có dữ liệu, lỗi">
+<defs><marker id="f1-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8a93a6"/></marker></defs>
+<g font-family="sans-serif">
+<rect x="20" y="10" width="200" height="300" rx="22" fill="none" stroke="#8a93a6" stroke-width="2"/>
+<text x="38" y="44" text-anchor="start" font-size="13" fill="currentColor" font-weight="700">Tin tức</text>
+<text x="202" y="44" text-anchor="end" font-size="16" fill="currentColor">⟳</text>
+<text x="120" y="336" text-anchor="middle" font-size="13" fill="currentColor">Đang tải</text>
+<rect x="260" y="10" width="200" height="300" rx="22" fill="none" stroke="#8a93a6" stroke-width="2"/>
+<text x="278" y="44" text-anchor="start" font-size="13" fill="currentColor" font-weight="700">Tin tức</text>
+<text x="442" y="44" text-anchor="end" font-size="16" fill="currentColor">⟳</text>
+<text x="360" y="336" text-anchor="middle" font-size="13" fill="currentColor">Có dữ liệu</text>
+<rect x="500" y="10" width="200" height="300" rx="22" fill="none" stroke="#8a93a6" stroke-width="2"/>
+<text x="518" y="44" text-anchor="start" font-size="13" fill="currentColor" font-weight="700">Tin tức</text>
+<text x="682" y="44" text-anchor="end" font-size="16" fill="currentColor">⟳</text>
+<text x="600" y="336" text-anchor="middle" font-size="13" fill="currentColor">Lỗi</text>
+<circle cx="120" cy="165" r="22" fill="none" stroke="#2f6fd6" stroke-width="5" stroke-dasharray="100 40"/>
+<rect x="276" y="60" width="168" height="62" rx="9" fill="#cfe9dc" stroke="#2e7d5b" stroke-width="2"/>
+<text x="360.0" y="95.5" text-anchor="middle" font-size="13" fill="#1d2330">ảnh bìa</text>
+<rect x="276" y="126" width="168" height="46" rx="9" fill="#d6e4fb" stroke="#2f6fd6" stroke-width="2"/>
+<text x="360.0" y="143.5" text-anchor="middle" font-size="12" fill="#1d2330" font-weight="700">Tiêu đề</text>
+<text x="360.0" y="163.5" text-anchor="middle" font-size="12" fill="#1d2330">nguồn · giờ</text>
+<rect x="276" y="185" width="168" height="62" rx="9" fill="#cfe9dc" stroke="#2e7d5b" stroke-width="2"/>
+<text x="360.0" y="220.5" text-anchor="middle" font-size="13" fill="#1d2330">ảnh bìa</text>
+<rect x="276" y="251" width="168" height="46" rx="9" fill="#d6e4fb" stroke="#2f6fd6" stroke-width="2"/>
+<text x="360.0" y="268.5" text-anchor="middle" font-size="12" fill="#1d2330" font-weight="700">Tiêu đề</text>
+<text x="360.0" y="288.5" text-anchor="middle" font-size="12" fill="#1d2330">nguồn · giờ</text>
+<text x="600" y="135" text-anchor="middle" font-size="34" fill="currentColor">☁</text>
+<text x="600" y="170" text-anchor="middle" font-size="12" fill="currentColor">Không có kết nối</text>
+<rect x="550" y="190" width="100" height="36" rx="9" fill="#cfe9dc" stroke="#2e7d5b" stroke-width="2"/>
+<text x="600.0" y="212.5" text-anchor="middle" font-size="13" fill="#1d2330">Thử lại</text>
+</g>
+</svg>
+<figcaption><b>Hình 1.</b> Một màn hình nhưng ba khuôn mặt. Cả ba đều phải được thiết kế trước khi code.</figcaption>
+</figure>
+  <h3>Kiến trúc lớp</h3>
+  <p>Nếu viết thẳng lời gọi Retrofit vào composable, app vẫn chạy, cho tới khi bạn xoay máy (request chạy lại từ đầu), muốn viết test (không có cách nào thay server) hoặc muốn thêm database (phải mổ lại giao diện). Cách chữa là chia thành <b>các lớp</b>: mỗi lớp làm một việc và chỉ nói chuyện với lớp ngay bên dưới.</p>
+<figure class="diagram">
+<svg viewBox="0 0 720 340" width="720" role="img" aria-label="Kiến trúc lớp: UI, ViewModel, Repository, rồi Remote và Local">
+<defs><marker id="f2-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8a93a6"/></marker></defs>
+<g font-family="sans-serif">
+<rect x="230" y="10" width="260" height="46" rx="9" fill="#d6e4fb" stroke="#2f6fd6" stroke-width="2"/>
+<text x="360.0" y="37.5" text-anchor="middle" font-size="13" fill="#1d2330">UI: HeadlinesScreen (Composable)</text>
+<rect x="230" y="92" width="260" height="46" rx="9" fill="#cfe9dc" stroke="#2e7d5b" stroke-width="2"/>
+<text x="360.0" y="119.5" text-anchor="middle" font-size="13" fill="#1d2330">HeadlinesViewModel</text>
+<rect x="230" y="174" width="260" height="46" rx="9" fill="#f8e6c4" stroke="#b7791f" stroke-width="2"/>
+<text x="360.0" y="201.5" text-anchor="middle" font-size="13" fill="#1d2330">HeadlinesRepository</text>
+<rect x="70" y="270" width="240" height="56" rx="9" fill="#eef0f4" stroke="#8a93a6" stroke-width="2"/>
+<text x="190.0" y="292.5" text-anchor="middle" font-size="13" fill="#1d2330" font-weight="700">Remote</text>
+<text x="190.0" y="312.5" text-anchor="middle" font-size="13" fill="#1d2330">Retrofit + OkHttp</text>
+<rect x="410" y="270" width="240" height="56" rx="9" fill="#eef0f4" stroke="#8a93a6" stroke-width="2"/>
+<text x="530.0" y="292.5" text-anchor="middle" font-size="13" fill="#1d2330" font-weight="700">Local (bài 2.10)</text>
+<text x="530.0" y="312.5" text-anchor="middle" font-size="13" fill="#1d2330">Room</text>
+<path d="M330,56 L330,89" fill="none" stroke="#8a93a6" stroke-width="2" marker-end="url(#f2-a)"/>
+<text x="322" y="78" text-anchor="end" font-size="12" fill="currentColor">sự kiện</text>
+<path d="M390,92 L390,59" fill="none" stroke="#8a93a6" stroke-width="2" marker-end="url(#f2-a)"/>
+<text x="398" y="78" text-anchor="start" font-size="12" fill="currentColor">UiState</text>
+<path d="M360,138 L360,171" fill="none" stroke="#8a93a6" stroke-width="2" marker-end="url(#f2-a)"/>
+<text x="368" y="160" text-anchor="start" font-size="12" fill="currentColor">gọi suspend</text>
+<path d="M300,220 L210,267" fill="none" stroke="#8a93a6" stroke-width="2" marker-end="url(#f2-a)"/>
+<path d="M420,220 L515,267" fill="none" stroke="#8a93a6" stroke-width="2" stroke-dasharray="6 4" marker-end="url(#f2-a)"/>
+<text x="110" y="40" text-anchor="middle" font-size="12" fill="#8a93a6">biết Compose</text>
+<text x="110" y="122" text-anchor="middle" font-size="12" fill="#8a93a6">biết trạng thái màn</text>
+<text x="110" y="204" text-anchor="middle" font-size="12" fill="#8a93a6">biết lấy dữ liệu ở đâu</text>
+</g>
+</svg>
+<figcaption><b>Hình 2.</b> Sự phụ thuộc chỉ đi xuống; dữ liệu trả ngược lên dưới dạng giá trị. Ô Local chưa có ở bài này.</figcaption>
+</figure>
+  <ul>
+    <li><b>UI</b> (các Composable) vẽ trạng thái và báo sự kiện. Nó không biết dữ liệu từ đâu đến.</li>
+    <li><b>ViewModel</b> quyết định màn hình đang ở trạng thái nào, sống qua xoay máy. Nó không biết HTTP hay SQL.</li>
+    <li><b>Repository</b> (kho dữ liệu) là cửa duy nhất để lấy bài báo. Lấy từ mạng, từ database hay cả hai là việc riêng của nó.</li>
+    <li><b>Remote</b> và <b>Local</b> là hai nguồn dữ liệu cụ thể: Retrofit và Room.</li>
+  </ul>
+  <p>Hình dung một quán ăn: khách (UI) chỉ nói với phục vụ (ViewModel), phục vụ chỉ nói với bếp (Repository), còn bếp lấy nguyên liệu từ chợ hay từ tủ lạnh thì khách không cần biết. Phép so sánh dừng ở đó: trong code, "biết" nghĩa là <code>import</code>. Nếu file màn hình import <code>retrofit2</code> thì ranh giới đã bị thủng, dù app vẫn chạy.</p>
+  <p>Bạn có thể nghe tới lớp thứ tư tên là <b>domain</b> với các "use case". Ở đây ta chỉ mượn một ý của nó: package <code>domain</code> chứa model <code>Article</code> thuần Kotlin mà mọi lớp đều dùng. Use case chỉ đáng thêm khi có quy tắc nghiệp vụ dùng lại giữa nhiều ViewModel; <a href="../p3/01-clean-architecture.html">bài 3.1</a> bàn kỹ.</p>
+
+  <h3>Hai kiểu cho cùng một bài báo</h3>
+  <p>Server gửi JSON với <code>published_at</code> dạng chuỗi ISO-8601. App muốn một số để sắp xếp, và sau này cần thêm cờ "yêu thích" mà server không hề biết. Bài 2.6 đã nêu lý do không đưa thẳng class của server lên giao diện; ở đây ta áp dụng lại với hai class: <b>DTO</b> (Data Transfer Object, chép đúng hình dạng JSON) và <b>model</b> (kiểu app dùng), nối bằng một hàm chuyển đổi gọi là <b>mapper</b>. Cái giá là vài dòng lặp lại; cái được là mọi thay đổi của server dừng lại ở một file.</p>
+
+  <h3>Server giả nằm trong OkHttp</h3>
+  <p>Dự án cần một API tin tức, nhưng API thật thường đòi khóa đăng ký, có giới hạn số lần gọi, và emulator của bạn có thể không có internet. Cách dễ nghĩ tới là viết một <code>FakeRepository</code> trả danh sách cứng. Cách đó bỏ qua đúng phần dễ sai nhất: URL, tham số, giải mã JSON, lỗi mạng. Ta giả ở tầng thấp hơn, đúng kỹ thuật bạn đã dùng ở <a href="06-networking.html">bài 2.6</a>. OkHttp cho phép gắn <b>Interceptor</b> (bộ chặn): một đoạn code mọi request phải đi qua trước khi rời máy. Interceptor có quyền không gọi tiếp mà tự dựng một <code>Response</code>. Retrofit, converter và repository phía trên không phân biệt được.</p>
+<figure class="diagram">
+<svg viewBox="0 0 740 215" width="740" role="img" aria-label="Request đi từ Retrofit qua OkHttp tới interceptor giả, trả JSON cục bộ hoặc đi ra internet">
+<defs><marker id="f3-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8a93a6"/></marker></defs>
+<g font-family="sans-serif">
+<rect x="10" y="70" width="130" height="56" rx="9" fill="#cfe9dc" stroke="#2e7d5b" stroke-width="2"/>
+<text x="75.0" y="92.5" text-anchor="middle" font-size="13" fill="#1d2330" font-weight="700">NewsService</text>
+<text x="75.0" y="112.5" text-anchor="middle" font-size="13" fill="#1d2330">Retrofit</text>
+<rect x="190" y="70" width="140" height="56" rx="9" fill="#d6e4fb" stroke="#2f6fd6" stroke-width="2"/>
+<text x="260.0" y="102.5" text-anchor="middle" font-size="13" fill="#1d2330">OkHttpClient</text>
+<rect x="380" y="70" width="170" height="56" rx="9" fill="#f8e6c4" stroke="#b7791f" stroke-width="2"/>
+<text x="465.0" y="92.5" text-anchor="middle" font-size="13" fill="#1d2330" font-weight="700">FakeNews</text>
+<text x="465.0" y="112.5" text-anchor="middle" font-size="13" fill="#1d2330">Interceptor</text>
+<rect x="610" y="10" width="120" height="50" rx="9" fill="#eef0f4" stroke="#8a93a6" stroke-width="2"/>
+<text x="670.0" y="39.5" text-anchor="middle" font-size="13" fill="#1d2330">Internet</text>
+<rect x="610" y="130" width="120" height="56" rx="9" fill="#cfe9dc" stroke="#2e7d5b" stroke-width="2"/>
+<text x="670.0" y="152.5" text-anchor="middle" font-size="13" fill="#1d2330" font-weight="700">FakeNewsJson</text>
+<text x="670.0" y="172.5" text-anchor="middle" font-size="13" fill="#1d2330">chuỗi Kotlin</text>
+<path d="M140,98 L187,98" fill="none" stroke="#8a93a6" stroke-width="2" marker-end="url(#f3-a)"/>
+<path d="M330,98 L377,98" fill="none" stroke="#8a93a6" stroke-width="2" marker-end="url(#f3-a)"/>
+<path d="M550,84 L607,45" fill="none" stroke="#8a93a6" stroke-width="2" stroke-dasharray="6 4" marker-end="url(#f3-a)"/>
+<text x="560" y="42" text-anchor="end" font-size="12" fill="currentColor">useRealNetwork</text>
+<path d="M550,112 L607,150" fill="none" stroke="#8a93a6" stroke-width="2" marker-end="url(#f3-a)"/>
+<text x="545" y="160" text-anchor="end" font-size="12" fill="currentColor">mặc định</text>
+<text x="465" y="200" text-anchor="middle" font-size="12" fill="currentColor">offline / failNextRequests → ném IOException</text>
+<text x="75" y="150" text-anchor="middle" font-size="12" fill="currentColor">headlines("vi")</text>
+<text x="260" y="150" text-anchor="middle" font-size="12" fill="currentColor">GET /v1/headlines?lang=vi</text>
+</g>
+</svg>
+<figcaption><b>Hình 3.</b> Mọi thứ bên trái interceptor là code thật. Chỉ đoạn cuối cùng bị thay.</figcaption>
+</figure>
+  <p>Khi có API thật, bạn đổi <code>baseUrl</code>, bỏ dòng <code>addInterceptor</code> và sửa DTO cho khớp. Không file giao diện nào phải động tới.</p>
+
+  <h2>2. Thực hành từng bước</h2>
+  <p>Làm trong project của riêng bạn (mẫu "Empty Activity"), package <code>news</code>. Code lấy từ <code>course/p2/news/</code> của khóa học, đã bỏ import để Android Studio tự thêm.</p>
+  <table>
+    <tr><th>Thư mục</th><th>Chứa gì</th></tr>
+    <tr><td><code>news/domain</code></td><td>Model <code>Article</code></td></tr>
+    <tr><td><code>news/data/remote</code></td><td>DTO, Retrofit service, server giả</td></tr>
+    <tr><td><code>news/data</code></td><td>Repository</td></tr>
+    <tr><td><code>news/di</code></td><td>Module Hilt</td></tr>
+    <tr><td><code>news/ui</code></td><td>ViewModel, màn hình, thành phần dùng chung</td></tr>
+  </table>
+  <ol class="steps">
+    <li><b>Dependency và quyền.</b> Bạn đã dùng tất cả ở các bài trước; gom lại một chỗ. Phiên bản khai báo trong <code>gradle/libs.versions.toml</code> (xem <a href="07-hilt.html">bài 2.7</a> để thiết lập KSP và Hilt).
+<div class="code"><div class="file">app/build.gradle.kts</div><pre><code>
+plugins {
+    // ... plugin Android và Compose có sẵn
+    alias(libs.plugins.kotlin.serialization)
+    alias(libs.plugins.ksp)
+    alias(libs.plugins.hilt)
+}
+
+dependencies {
+    implementation(libs.hilt.android)
+    ksp(libs.hilt.compiler)
+    implementation(libs.androidx.hilt.navigation.compose)
+    implementation(libs.androidx.lifecycle.runtime.compose)
+    implementation(libs.androidx.lifecycle.viewmodel.compose)
+    implementation(libs.kotlinx.serialization.json)
+    implementation(libs.retrofit)
+    implementation(libs.retrofit.kotlinx.serialization)
+    implementation(libs.okhttp)
+    implementation(libs.coil.compose)
+    implementation(libs.coil.network.okhttp)   // thiếu dòng này Coil không tải được ảnh từ mạng
+    implementation(libs.androidx.compose.material.icons.extended)
+}
+</code></pre></div>
+      <p>Trong <code>AndroidManifest.xml</code> thêm <code>&lt;uses-permission android:name="android.permission.INTERNET" /&gt;</code>. Đặt <code>@HiltAndroidApp</code> lên class Application và <code>@AndroidEntryPoint</code> lên Activity như bài 2.7. Sync và Run một lần trước khi viết tiếp.</p>
+    </li>
+    <li><b>Model của app.</b> Viết thứ app cần trước, đừng bắt đầu từ JSON.
+<div class="code" data-src="course/p2/news/domain/Article.kt#article"><div class="file">news/domain/Article.kt</div><pre><code>
+/** Một bài báo theo cách app hiểu: không annotation của JSON, không annotation của Room. */
+data class Article(
+    val id: String,
+    val title: String,
+    val summary: String,
+    val content: String,
+    val source: String,
+    val imageUrl: String?,
+    val publishedAt: Long, // epoch millis: so sánh và sắp xếp được ngay
+    val isFavorite: Boolean = false,
+)
+</code></pre></div>
+      <p><code>imageUrl</code> là nullable vì có bài không có ảnh. <code>isFavorite</code> có mặc định <code>false</code>; tầng mạng không biết gì về nó, bài 2.10 mới điền.</p>
+    </li>
+    <li><b>DTO và mapper.</b> <code>@Serializable</code> bảo plugin Kotlin sinh sẵn code đọc/ghi lúc biên dịch, không dùng reflection.
+<div class="code" data-src="course/p2/news/data/remote/NewsDto.kt#dto"><div class="file">news/data/remote/NewsDto.kt</div><pre><code>
+/** DTO (Data Transfer Object): chép đúng hình dạng JSON mà server trả về. */
+@Serializable
+data class NewsResponseDto(
+    val status: String,
+    val articles: List&lt;ArticleDto&gt;,
+)
+
+@Serializable
+data class ArticleDto(
+    val id: String,
+    val title: String,
+    val summary: String = "",              // server bỏ trường này thì dùng mặc định
+    val content: String = "",
+    val source: String,
+    @SerialName("image_url") val imageUrl: String? = null,
+    @SerialName("published_at") val publishedAt: String, // ISO-8601, ví dụ 2026-12-28T08:30:00Z
+)
+</code></pre></div>
+      <p>Ba chi tiết đáng nhìn. Một: <code>@SerialName("image_url")</code> nối tên kiểu JSON với tên kiểu Kotlin. Hai: trường có giá trị mặc định là trường được phép vắng mặt; trường không có mặc định mà vắng thì giải mã ném <code>MissingFieldException</code>. <code>id</code>, <code>title</code> cố ý không có mặc định: một bài không tiêu đề là dữ liệu hỏng, thà báo lỗi còn hơn hiện thẻ trống. Ba: <code>String?</code> thôi chưa đủ, phải viết <code>= null</code> thì việc thiếu trường mới được chấp nhận.</p>
+<div class="code" data-src="course/p2/news/data/remote/NewsDto.kt#mapper"><div class="file">news/data/remote/NewsDto.kt</div><pre><code>
+/** Ranh giới giữa "chữ của server" và "kiểu của app": mọi chuyển đổi nằm ở đây. */
+fun ArticleDto.toArticle() = Article(
+    id = id,
+    title = title,
+    summary = summary,
+    content = content,
+    source = source,
+    imageUrl = imageUrl,
+    publishedAt = Instant.parse(publishedAt).toEpochMilli(),
+)
+</code></pre></div>
+      <p><code>Instant.parse</code> đọc chuỗi ISO-8601 và cho ra mốc thời gian không phụ thuộc múi giờ. Múi giờ chỉ được áp vào lúc <b>hiển thị</b>.</p>
+    </li>
+    <li><b>Service của Retrofit.</b>
+<div class="code" data-src="course/p2/news/data/remote/NewsService.kt#service"><div class="file">news/data/remote/NewsService.kt</div><pre><code>
+/** Retrofit sinh phần cài đặt của interface này (bài 2.6). */
+interface NewsService {
+    @GET("v1/headlines")
+    suspend fun headlines(@Query("lang") language: String): NewsResponseDto
+}
+</code></pre></div>
+      <p>Đường dẫn không bắt đầu bằng <code>/</code> nên được nối tiếp vào <code>baseUrl</code>. <code>@Query("lang")</code> tạo ra <code>?lang=vi</code>. Hàm <code>suspend</code> trả thẳng body: mã HTTP ngoài 2xx biến thành <code>HttpException</code>, mất mạng biến thành <code>IOException</code>.</p>
+    </li>
+    <li><b>Server giả.</b> Trước hết là "bảng điều khiển" để ta chủ động tạo lỗi. Không thể thử màn lỗi nếu chờ mạng tự hỏng.
+<div class="code" data-src="course/p2/news/data/remote/FakeNewsInterceptor.kt#controls"><div class="file">news/data/remote/FakeNewsInterceptor.kt</div><pre><code>
+/** "Bảng điều khiển" của server giả. Giao diện và test dùng nó để tạo tình huống lỗi. */
+@Singleton
+class FakeNewsControls @Inject constructor() {
+    /** true: mọi request đều hỏng như khi mất mạng. */
+    @Volatile var offline = false
+
+    /** true: bỏ qua server giả, gửi request ra mạng thật. */
+    @Volatile var useRealNetwork = false
+
+    /** Độ trễ giả, đủ lâu để mắt nhìn thấy trạng thái đang tải. */
+    @Volatile var delayMillis = 700L
+
+    private val failures = AtomicInteger(0)
+    private val served = AtomicInteger(0)
+
+    /** Cho [count] request kế tiếp thất bại rồi trở lại bình thường. */
+    fun failNextRequests(count: Int) = failures.set(count)
+
+    fun consumeFailure(): Boolean = failures.getAndUpdate { if (it &gt; 0) it - 1 else 0 } &gt; 0
+
+    /** Số lần đã trả dữ liệu trước lần này: 0, 1, 2… */
+    fun nextRevision(): Int = served.getAndIncrement()
+}
+</code></pre></div>
+      <p>Các cờ được giao diện ghi trên main thread và được đọc trên thread của OkHttp. <code>@Volatile</code> đảm bảo thread đọc thấy giá trị mới; bộ đếm dùng <code>AtomicInteger</code> vì "đọc rồi trừ" phải là một thao tác không bị chen ngang.</p>
+<div class="code" data-src="course/p2/news/data/remote/FakeNewsInterceptor.kt#interceptor"><div class="file">news/data/remote/FakeNewsInterceptor.kt</div><pre><code>
+/** Chặn request trước khi nó rời máy và tự trả lời bằng JSON có sẵn. */
+class FakeNewsInterceptor @Inject constructor(
+    private val controls: FakeNewsControls,
+) : Interceptor {
+    override fun intercept(chain: Interceptor.Chain): Response {
+        val request = chain.request()
+        if (controls.useRealNetwork) return chain.proceed(request)
+
+        // intercept() chạy trên thread nền của OkHttp nên sleep ở đây không làm đơ UI
+        Thread.sleep(controls.delayMillis)
+        if (controls.offline || controls.consumeFailure()) {
+            throw IOException("Không có kết nối mạng (giả lập)")
+        }
+
+        val language = request.url.queryParameter("lang") ?: "vi"
+        val json = FakeNewsJson.headlines(language, controls.nextRevision())
+        return Response.Builder()
+            .request(request)
+            .protocol(Protocol.HTTP_1_1)
+            .code(200)
+            .message("OK")
+            .body(json.toResponseBody("application/json".toMediaType()))
+            .build()
+    }
+}
+</code></pre></div>
+      <p><code>Thread.sleep</code> thường là dấu hiệu code sai, nhưng ở đây nó đúng chỗ: <code>intercept</code> là hàm blocking chạy trên thread nền của OkHttp. Không dùng được <code>delay</code> vì đây không phải hàm <code>suspend</code>. Dữ liệu nằm trong <code>FakeNewsJson.kt</code> dưới dạng chuỗi Kotlin (bạn chép file đó từ repo khóa học, hoặc tự viết vài bài). Đặt trong <code>assets/</code> cũng được, nhưng khi đó interceptor cần <code>Context</code> và test JVM không đọc được.</p>
+    </li>
+    <li><b>Repository.</b> Interface trước, cài đặt sau. ViewModel chỉ biết interface, nên test thay được bằng bản giả ba dòng.
+<div class="code" data-src="course/p2/news/data/HeadlinesRepository.kt#headlines"><div class="file">news/data/HeadlinesRepository.kt</div><pre><code>
+/** Bản đầu tiên của tầng data (bài 2.9): chỉ có mạng. Bài 2.10 thêm Room. */
+interface HeadlinesRepository {
+    suspend fun headlines(language: String): List&lt;Article&gt;
+}
+
+class RemoteHeadlinesRepository @Inject constructor(
+    private val service: NewsService,
+) : HeadlinesRepository {
+    // suspend của Retrofit đã "main-safe": không cần withContext(Dispatchers.IO) ở đây
+    override suspend fun headlines(language: String): List&lt;Article&gt; =
+        service.headlines(language).articles
+            .map { it.toArticle() }
+            .sortedByDescending { it.publishedAt }
+}
+</code></pre></div>
+      <p>Không có <code>withContext(Dispatchers.IO)</code>: Retrofit tự đẩy request sang thread của OkHttp, nên hàm này an toàn khi gọi từ main thread (<b>main-safe</b>, <a href="02-coroutines.html">bài 2.2</a>). Cùng file, đặt hàm đổi exception thành câu chữ:</p>
+<div class="code" data-src="course/p2/news/data/HeadlinesRepository.kt#messages"><div class="file">news/data/HeadlinesRepository.kt</div><pre><code>
+/** Đổi exception thành câu người dùng hiểu được. Lỗi lạ thì ném tiếp: đó là bug, đừng giấu. */
+fun Throwable.toNewsMessage(): String = when (this) {
+    is IOException -&gt; "Không có kết nối mạng. Kiểm tra Wi-Fi rồi thử lại."
+    is HttpException -&gt; "Máy chủ báo lỗi ${code()}."
+    is SerializationException -&gt; "Dữ liệu từ máy chủ không đúng định dạng."
+    else -&gt; throw this
+}
+</code></pre></div>
+      <p>Người dùng không cần thấy <code>UnknownHostException</code>. Nhưng chú ý nhánh cuối: exception không nằm trong danh sách được ném lại. Một <code>NullPointerException</code> mà bị hiện thành "Không có mạng" sẽ khiến bạn mất cả buổi đi kiểm tra Wi-Fi. Bài 2.6 đổi lỗi thành <code>NetworkResult</code> ngay trong repository; ở đây repository cứ để exception đi lên và ViewModel đổi thành câu chữ. Cả hai cách đều dùng được, cách này hợp với bài 2.10, nơi hàm làm mới không trả về dữ liệu.</p>
+    </li>
+    <li><b>Hilt module.</b> Như ở <a href="07-hilt.html">bài 2.7</a>, cả app chỉ có một đồ thị Hilt. Nếu mỗi tính năng đều khai báo một <code>OkHttpClient</code> trần, Hilt báo trùng binding. Đặt một <b>qualifier</b> (nhãn phân biệt hai binding cùng kiểu) của riêng dự án:
+<div class="code" data-src="course/p2/news/di/NewsNetworkModule.kt#qualifier"><div class="file">news/di/NewsNetworkModule.kt</div><pre><code>
+/** Đánh dấu các binding kiểu "dùng chung" (OkHttpClient, Retrofit, Json) là của dự án Tin tức. */
+@Qualifier
+@Retention(AnnotationRetention.BINARY)
+annotation class NewsApi
+</code></pre></div><div class="code" data-src="course/p2/news/di/NewsNetworkModule.kt#network"><div class="file">news/di/NewsNetworkModule.kt</div><pre><code>
+@Module
+@InstallIn(SingletonComponent::class)
+object NewsNetworkModule {
+    @Provides
+    @NewsApi
+    fun json(): Json = Json { ignoreUnknownKeys = true } // server thêm trường mới, app cũ vẫn chạy
+
+    @Provides
+    @Singleton
+    @NewsApi
+    fun okHttpClient(fake: FakeNewsInterceptor): OkHttpClient =
+        OkHttpClient.Builder().addInterceptor(fake).build()
+
+    @Provides
+    @Singleton
+    @NewsApi
+    fun retrofit(@NewsApi client: OkHttpClient, @NewsApi json: Json): Retrofit =
+        Retrofit.Builder()
+            .baseUrl("https://news.example.com/")
+            .client(client)
+            .addConverterFactory(json.asConverterFactory("application/json".toMediaType()))
+            .build()
+
+    @Provides
+    @Singleton
+    fun newsService(@NewsApi retrofit: Retrofit): NewsService = retrofit.create(NewsService::class.java)
+}
+</code></pre></div>
+      <p><code>NewsService</code> không cần qualifier vì chính kiểu của nó đã là duy nhất. <code>OkHttpClient</code> để <code>@Singleton</code> vì mỗi client giữ riêng một nhóm thread và kết nối; tạo nhiều client là lãng phí. <code>baseUrl</code> phải kết thúc bằng <code>/</code>.</p>
+<div class="code" data-src="course/p2/news/di/NewsNetworkModule.kt#binds"><div class="file">news/di/NewsNetworkModule.kt</div><pre><code>
+@Module
+@InstallIn(SingletonComponent::class)
+interface HeadlinesModule {
+    @Binds
+    fun headlinesRepository(impl: RemoteHeadlinesRepository): HeadlinesRepository
+}
+</code></pre></div>
+      <p><code>@Binds</code> nói "ai xin <code>HeadlinesRepository</code> thì đưa <code>RemoteHeadlinesRepository</code>". Class cài đặt đã có <code>@Inject constructor</code> nên Hilt tự biết cách tạo.</p>
+    </li>
+    <li><b>UiState.</b> Ba trạng thái loại trừ nhau, nên dùng <code>sealed interface</code>.
+<div class="code" data-src="course/p2/news/ui/HeadlinesViewModel.kt#uistate"><div class="file">news/ui/HeadlinesViewModel.kt</div><pre><code>
+/** Màn danh sách luôn ở đúng MỘT trong ba trạng thái này. */
+sealed interface HeadlinesUiState {
+    data object Loading : HeadlinesUiState
+    data class Success(val articles: List&lt;Article&gt;) : HeadlinesUiState
+    data class Error(val message: String) : HeadlinesUiState
+}
+</code></pre></div>
+      <p>Cách khác là một data class với <code>isLoading</code>, <code>error</code>, <code>articles</code>. Nó cho phép những tổ hợp vô nghĩa như vừa đang tải vừa lỗi, và bạn phải nhớ dọn từng cờ. Ở bài này ba trạng thái thật sự loại trừ nhau; bài 2.10 sẽ không còn thế nữa và ta đổi cách.</p>
+<figure class="diagram">
+<svg viewBox="0 0 620 245" width="620" role="img" aria-label="Sơ đồ chuyển trạng thái giữa Loading, Success và Error">
+<defs><marker id="f4-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8a93a6"/></marker></defs>
+<g font-family="sans-serif">
+<rect x="40" y="70" width="150" height="54" rx="9" fill="#d6e4fb" stroke="#2f6fd6" stroke-width="2"/>
+<text x="115.0" y="101.5" text-anchor="middle" font-size="13" fill="#1d2330">Loading</text>
+<rect x="400" y="10" width="170" height="54" rx="9" fill="#cfe9dc" stroke="#2e7d5b" stroke-width="2"/>
+<text x="485.0" y="31.5" text-anchor="middle" font-size="13" fill="#1d2330" font-weight="700">Success</text>
+<text x="485.0" y="51.5" text-anchor="middle" font-size="13" fill="#1d2330">danh sách bài</text>
+<rect x="400" y="140" width="170" height="54" rx="9" fill="#f6d5d0" stroke="#c0392b" stroke-width="2"/>
+<text x="485.0" y="161.5" text-anchor="middle" font-size="13" fill="#1d2330" font-weight="700">Error</text>
+<text x="485.0" y="181.5" text-anchor="middle" font-size="13" fill="#1d2330">thông báo</text>
+<path d="M190,85 L397,38" fill="none" stroke="#8a93a6" stroke-width="2" marker-end="url(#f4-a)"/>
+<text x="285" y="45" text-anchor="middle" font-size="12" fill="currentColor">request xong</text>
+<path d="M190,110 L397,165" fill="none" stroke="#8a93a6" stroke-width="2" marker-end="url(#f4-a)"/>
+<text x="270" y="160" text-anchor="middle" font-size="12" fill="currentColor">IOException…</text>
+<path d="M400,183 C250,240 115,210 115,127" fill="none" stroke="#8a93a6" stroke-width="2" marker-end="url(#f4-a)"/>
+<text x="240" y="235" text-anchor="middle" font-size="12" fill="currentColor">bấm “Thử lại” → load()</text>
+<path d="M400,25 C250,-5 115,20 115,67" fill="none" stroke="#8a93a6" stroke-width="2" marker-end="url(#f4-a)"/>
+<text x="150" y="18" text-anchor="middle" font-size="14" fill="currentColor">⟳</text>
+</g>
+</svg>
+<figcaption><b>Hình 4.</b> Mọi đường quay lại đều đi qua Loading, nên người dùng luôn thấy phản hồi khi bấm.</figcaption>
+</figure>
+    </li>
+    <li><b>ViewModel.</b>
+<div class="code" data-src="course/p2/news/ui/HeadlinesViewModel.kt#viewmodel"><div class="file">news/ui/HeadlinesViewModel.kt</div><pre><code>
+@HiltViewModel
+class HeadlinesViewModel @Inject constructor(
+    private val repository: HeadlinesRepository,
+) : ViewModel() {
+    private val _uiState = MutableStateFlow&lt;HeadlinesUiState&gt;(HeadlinesUiState.Loading)
+    val uiState: StateFlow&lt;HeadlinesUiState&gt; = _uiState.asStateFlow()
+
+    private var loadJob: Job? = null
+
+    init {
+        load() // gọi một lần cho mỗi ViewModel, xoay máy không gọi lại
+    }
+
+    fun load() {
+        loadJob?.cancel() // bấm "Thử lại" liên tục cũng chỉ có một request đang chạy
+        loadJob = viewModelScope.launch {
+            _uiState.value = HeadlinesUiState.Loading
+            _uiState.value = try {
+                HeadlinesUiState.Success(repository.headlines("vi"))
+            } catch (e: CancellationException) {
+                throw e // hủy coroutine không phải là lỗi
+            } catch (e: Exception) {
+                HeadlinesUiState.Error(e.toNewsMessage())
+            }
+        }
+    }
+}
+</code></pre></div>
+      <p>Gọi <code>load()</code> trong <code>init</code> nghĩa là đúng một request cho mỗi ViewModel, dù màn hình recompose hay xoay bao nhiêu lần. <code>viewModelScope</code> hủy request khi người dùng rời màn hẳn. Việc hủy đó được coroutine thực hiện bằng cách ném <code>CancellationException</code>; nếu khối <code>catch (e: Exception)</code> nuốt mất nó, coroutine đáng lẽ đã chết lại chạy tiếp và ghi trạng thái lỗi. Vì vậy nhánh ném lại đứng trước.</p>
+    </li>
+    <li><b>Ảnh bìa với Coil.</b> Tải ảnh là việc dễ thất bại nhất: mất mạng, link chết, bài không có ảnh. Thay vì để một ô trống, ta vẽ sẵn một "bìa" bằng màu rồi đặt ảnh chồng lên.
+<div class="code" data-src="course/p2/news/ui/ArticleComponents.kt#cover"><div class="file">news/ui/ArticleComponents.kt</div><pre><code>
+private val coverColors = listOf(
+    Color(0xFF2E7D5B) to Color(0xFF7BC8A4),
+    Color(0xFF2F6FD6) to Color(0xFF8FB4F2),
+    Color(0xFFB7791F) to Color(0xFFEBC271),
+    Color(0xFF8E4EC6) to Color(0xFFC9A0EA),
+)
+
+/** Lớp dưới là "bìa" vẽ bằng màu, lớp trên là ảnh tải bằng Coil. Không tải được thì bìa vẫn còn. */
+@Composable
+fun ArticleCover(article: Article, modifier: Modifier = Modifier) {
+    val (from, to) = coverColors[article.id.hashCode().mod(coverColors.size)]
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .aspectRatio(16f / 7f)
+            .background(Brush.linearGradient(listOf(from, to))),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(article.source, color = Color.White, style = MaterialTheme.typography.titleLarge)
+        if (article.imageUrl != null) {
+            AsyncImage(
+                model = article.imageUrl,
+                contentDescription = null, // ảnh trang trí: tiêu đề bên dưới đã nói nội dung
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
+    }
+}
+</code></pre></div>
+      <p><code>Box</code> xếp con theo thứ tự khai báo, con sau nằm trên. <code>AsyncImage</code> chưa tải xong hoặc tải hỏng thì không vẽ gì, nên bìa màu và tên nguồn lộ ra. Màu chọn theo <code>hashCode</code> của id nên một bài luôn có cùng một màu; <code>mod</code> cho kết quả không âm (khác với <code>%</code>). <code>aspectRatio</code> giữ chỗ trước khi ảnh về, danh sách không bị nhảy. Ảnh mẫu lấy từ <code>picsum.photos</code> nên chỉ hiện khi máy có internet, và nội dung ảnh không liên quan tới bài.</p>
+    </li>
+    <li><b>Thẻ bài báo và hai trạng thái dùng chung.</b>
+<div class="code" data-src="course/p2/news/ui/ArticleComponents.kt#card"><div class="file">news/ui/ArticleComponents.kt</div><pre><code>
+/** Thẻ bài báo. onToggleFavorite == null (bài 2.9) thì không vẽ nút tim. */
+@Composable
+fun ArticleCard(
+    article: Article,
+    onClick: () -&gt; Unit,
+    modifier: Modifier = Modifier,
+    onToggleFavorite: (() -&gt; Unit)? = null,
+) {
+    Card(onClick = onClick, modifier = modifier.fillMaxWidth()) {
+        ArticleCover(article)
+        Row(Modifier.padding(start = 16.dp, top = 12.dp, bottom = 12.dp, end = 4.dp)) {
+            Column(Modifier.weight(1f).padding(end = 12.dp), Arrangement.spacedBy(4.dp)) {
+                Text(
+                    article.title,
+                    style = MaterialTheme.typography.titleMedium,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    "${article.source} · ${formatTime(article.publishedAt)}",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            if (onToggleFavorite != null) {
+                FavoriteButton(article.isFavorite, onToggleFavorite)
+            }
+        }
+    }
+}
+
+@Composable
+fun FavoriteButton(isFavorite: Boolean, onClick: () -&gt; Unit) {
+    IconButton(onClick = onClick) {
+        Icon(
+            if (isFavorite) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
+            contentDescription = if (isFavorite) "Bỏ yêu thích" else "Yêu thích",
+            tint = if (isFavorite) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+</code></pre></div><div class="code" data-src="course/p2/news/ui/ArticleComponents.kt#states"><div class="file">news/ui/ArticleComponents.kt</div><pre><code>
+@Composable
+fun LoadingState(modifier: Modifier = Modifier) {
+    Box(modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+}
+
+@Composable
+fun ErrorState(message: String, onRetry: () -&gt; Unit, modifier: Modifier = Modifier) {
+    Column(
+        modifier = modifier.fillMaxSize().padding(32.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Icon(Icons.Filled.CloudOff, contentDescription = null, tint = MaterialTheme.colorScheme.error)
+        Text(message, textAlign = TextAlign.Center)
+        Button(onClick = onRetry) { Text("Thử lại") }
+    }
+}
+</code></pre></div>
+      <p>Tham số <code>onToggleFavorite</code> là nullable với mặc định <code>null</code>: bài này chưa có nút tim, bài sau truyền lambda vào là nút xuất hiện, không phải chép thẻ ra bản thứ hai.</p>
+    </li>
+    <li><b>Màn hình.</b> Tách làm hai hàm: <code>Route</code> lấy dữ liệu từ ViewModel, <code>Screen</code> chỉ nhận giá trị và lambda.
+<div class="code" data-src="course/p2/news/ui/HeadlinesScreen.kt#route"><div class="file">news/ui/HeadlinesScreen.kt</div><pre><code>
+/** "Route": nối ViewModel với màn hình. Màn hình bên dưới không biết ViewModel tồn tại. */
+@Composable
+fun HeadlinesRoute(viewModel: HeadlinesViewModel) {
+    val state by viewModel.uiState.collectAsStateWithLifecycle()
+    HeadlinesScreen(state = state, onRetry = viewModel::load)
+}
+</code></pre></div><div class="code" data-src="course/p2/news/ui/HeadlinesScreen.kt#screen"><div class="file">news/ui/HeadlinesScreen.kt</div><pre><code>
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun HeadlinesScreen(state: HeadlinesUiState, onRetry: () -&gt; Unit) {
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text("Tin tức") },
+                actions = {
+                    IconButton(onClick = onRetry) {
+                        Icon(Icons.Filled.Refresh, contentDescription = "Tải lại")
+                    }
+                },
+            )
+        },
+    ) { innerPadding -&gt;
+        val modifier = Modifier.fillMaxSize().padding(innerPadding)
+        // sealed interface: thiếu một nhánh là trình biên dịch báo lỗi
+        when (state) {
+            HeadlinesUiState.Loading -&gt; LoadingState(modifier)
+            is HeadlinesUiState.Error -&gt; ErrorState(state.message, onRetry, modifier)
+            is HeadlinesUiState.Success -&gt; LazyColumn(
+                modifier = modifier,
+                contentPadding = PaddingValues(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                items(state.articles, key = { it.id }) { article -&gt;
+                    ArticleCard(article, onClick = {}) // bài 2.10 nối sang màn chi tiết
+                }
+            }
+        }
+    }
+}
+</code></pre></div>
+      <p><code>collectAsStateWithLifecycle</code> ngừng thu khi app xuống nền. <code>HeadlinesScreen</code> có thể xem bằng <code>@Preview</code> với từng trạng thái mà không cần Hilt hay mạng. Trong <code>MainActivity</code> của bạn, gọi <code>HeadlinesRoute(hiltViewModel())</code> bên trong theme.</p>
+    </li>
+    <li><b>Test server giả và ViewModel.</b> Vì ViewModel chỉ cần một interface, test không cần emulator:
+<div class="code" data-src="/app/src/test/java/com/example/myapplication/course/p2/news/NewsViewModelTest.kt#viewmodeltest"><div class="file">NewsViewModelTest.kt</div><pre><code>
+@get:Rule
+val mainRule = MainDispatcherRule() // bài 2.1
+
+private class FlakyRepository : HeadlinesRepository {
+    var fail = true
+    override suspend fun headlines(language: String): List&lt;Article&gt; {
+        if (fail) throw IOException()
+        return listOf(Article("a", "A", "", "", "Test", null, 0))
+    }
+}
+
+@Test
+fun loi_roiThuLaiThanhCong() = runTest {
+    val repository = FlakyRepository()
+    val viewModel = HeadlinesViewModel(repository)
+
+    viewModel.uiState.test {
+        assertEquals(HeadlinesUiState.Loading, awaitItem())
+        assertTrue(awaitItem() is HeadlinesUiState.Error)
+
+        repository.fail = false
+        viewModel.load()
+
+        assertEquals(HeadlinesUiState.Loading, awaitItem())
+        assertTrue(awaitItem() is HeadlinesUiState.Success)
+    }
+}
+</code></pre></div>
+      <p><code>MainDispatcherRule</code> của <a href="01-viewmodel-udf.html">bài 2.1</a> (khai báo trong class test) thay main thread bằng dispatcher của test. <code>test { }</code> của Turbine thu Flow và cho bạn đòi từng giá trị bằng <code>awaitItem()</code>, đúng thứ tự Loading rồi mới tới kết quả.</p>
+    </li>
+  </ol>
+  <h2>3. Chạy thử</h2>
+  <p>Trong app khóa học có hai demo. <code>0209-list</code> là danh sách bình thường. <code>0209-error</code> được cài sẵn để request đầu tiên hỏng, nên mở lên là thấy màn lỗi.</p>
+<div class="code terminal"><div class="file">Terminal</div><pre><code>
+./gradlew installDebug
+adb shell am start -S -n com.example.myapplication/.MainActivity --es demo 0209-list
+adb shell am start -S -n com.example.myapplication/.MainActivity --es demo 0209-error
+</code></pre></div>
+  <div class="phones">
+    <figure class="phone-wrap">
+      <div class="phone"><img src="../assets/img/0209-list.png" alt="Danh sách bài báo có ảnh bìa, tiêu đề, nguồn và giờ đăng"></div>
+      <figcaption><b>Hình 5.</b> Ảnh bìa tải được hết nên che kín bìa màu; bài nào tải ảnh hỏng sẽ lộ bìa màu và tên nguồn bên dưới.<br><code>0209-list</code></figcaption>
+    </figure>
+    <figure class="phone-wrap">
+      <div class="phone"><img src="../assets/img/0209-error.png" alt="Màn lỗi: biểu tượng mất mạng, dòng Không có kết nối mạng. Kiểm tra Wi-Fi rồi thử lại. và nút Thử lại"></div>
+      <figcaption><b>Hình 6.</b> Lỗi có lời giải thích và lối ra.<br><code>0209-error</code></figcaption>
+    </figure>
+  </div>
+  <p>Những điều cần kiểm tra:</p>
+  <ul>
+    <li>Ở <code>0209-error</code>, bấm "Thử lại": vòng tròn quay chừng 0,7 giây (độ trễ giả) rồi danh sách hiện ra.</li>
+    <li>Ở <code>0209-list</code>, bấm ⟳: danh sách biến thành vòng quay rồi hiện lại, có thêm bài "Tin cập nhật số …" ở đầu. Server giả thêm bài này từ lần trả dữ liệu thứ hai.</li>
+    <li>Xoay máy khi đã có danh sách: không có vòng quay, vì ViewModel còn sống và <code>init</code> không chạy lại.</li>
+  </ul>
+  <p><b>Thử nghiệm:</b> trong <code>FakeNewsControls</code> đổi <code>offline</code> thành <code>true</code> rồi chạy lại. Lần này bấm "Thử lại" bao nhiêu cũng vẫn lỗi. Sau đó đổi <code>delayMillis</code> thành <code>3000</code> (và <code>offline</code> về <code>false</code>), mở app rồi bấm Home và quay lại: request vẫn chạy trong lúc bạn đi vắng, vì <code>viewModelScope</code> gắn với ViewModel chứ không gắn với việc màn hình có đang hiện hay không.</p>
+  <p>Cũng chú ý điểm yếu: mỗi lần mở app đều phải chờ, và tắt mạng là trắng tay dù một phút trước bạn vừa đọc những bài đó. Danh sách chỉ sống trong bộ nhớ của ViewModel. Đó là việc của bài sau.</p>
+
+  <h2>4. Lỗi thường gặp</h2>
+<details class="error"><summary>IllegalArgumentException: Unable to create converter … Serializer for class 'X' is not found</summary><p>Thông báo đầy đủ có dòng <code>Please ensure that class is marked as '@Serializable' and that the serialization compiler plugin is applied.</code> Nguyên nhân: quên <code>@Serializable</code> trên DTO, hoặc quên plugin <code>kotlin.serialization</code>. App biên dịch được vì Retrofit chỉ tạo converter khi hàm được gọi lần đầu. Sửa cả hai chỗ rồi build lại.</p></details>
+
+<details class="error"><summary>JsonDecodingException: Encountered an unknown key 'total'</summary><p>Server trả thêm một trường mà DTO không khai báo. Mặc định <code>Json</code> coi đó là lỗi. Dùng <code>Json { ignoreUnknownKeys = true }</code> như trong module, và nhớ truyền đúng instance đó vào <code>asConverterFactory</code>; cấu hình một <code>Json</code> nhưng đưa <code>Json</code> mặc định cho Retrofit là lỗi rất hay gặp.</p></details>
+
+<details class="error"><summary>MissingFieldException: Field 'source' is required … but it was missing at path: $.articles[0]</summary><p>JSON thiếu một trường không có giá trị mặc định. Đọc phần <code>path</code>: nó chỉ đúng phần tử bị thiếu. Nếu trường thật sự có thể vắng, thêm mặc định (<code>= ""</code> hoặc <code>String? = null</code>). Nếu không, lỗi nằm ở dữ liệu. Trong app này nó hiện thành "Dữ liệu từ máy chủ không đúng định dạng" vì <code>MissingFieldException</code> là con của <code>SerializationException</code>.</p></details>
+
+<details class="error"><summary>IllegalArgumentException: baseUrl must end in /</summary><p>Ví dụ <code>.baseUrl("https://news.example.com/v1")</code>. Nếu không có <code>/</code> cuối, không rõ đường dẫn tương đối sẽ nối vào đâu, nên Retrofit từ chối ngay khi build.</p></details>
+
+<details class="error"><summary>[Dagger/MissingBinding] … cannot be provided without an @Provides-annotated method</summary><p>Build thất bại, kèm tên kiểu bị thiếu. Ba nguyên nhân thường gặp: quên <code>@Binds</code> cho interface repository; quên <code>@InstallIn</code> nên module không được gộp vào đồ thị; hoặc đặt <code>@NewsApi</code> ở nơi cung cấp mà quên ở nơi xin (hay ngược lại). Với Hilt, <code>@NewsApi OkHttpClient</code> và <code>OkHttpClient</code> là hai kiểu khác nhau.</p></details>
+
+<details class="error"><summary>Danh sách không bao giờ có ảnh, không có lỗi nào</summary><p>Coil 3 tách phần tải qua mạng ra artifact riêng: cần <code>coil-network-okhttp</code>. Cũng kiểm tra quyền INTERNET và thử mở link ảnh bằng trình duyệt của emulator. Coil không làm crash khi tải hỏng; muốn biết lý do, truyền <code>onError = { Log.w("Cover", "tải ảnh lỗi", it.result.throwable) }</code> cho <code>AsyncImage</code>.</p></details>
+
+  <h2>5. Bài tập</h2>
+<div class="exercise"><div class="lv">Dễ</div><p>Thêm trường <code>author</code> vào JSON của một vài bài (không phải tất cả) và hiện "Tác giả: …" trên thẻ khi có.</p>
+<details><summary>Gợi ý / lời giải</summary><p>Thêm <code>val author: String? = null</code> vào <code>ArticleDto</code> và <code>Article</code>, truyền qua trong mapper, rồi trong thẻ viết <code>article.author?.let { Text("Tác giả: $it") }</code>. Kiểm tra: bài có trường hiện tên, bài không có vẫn hiện bình thường. Nếu bạn quên <code>= null</code> ở DTO, cả danh sách sẽ rơi vào màn lỗi — thử một lần để thấy.</p></details>
+</div>
+
+<div class="exercise"><div class="lv">Trung bình</div><p>Thêm ô tìm kiếm lọc danh sách theo tiêu đề. Việc lọc phải nằm trong ViewModel, và không được gọi mạng lại khi gõ.</p>
+<details><summary>Gợi ý / lời giải</summary><p>Giữ từ khóa trong một <code>MutableStateFlow</code> rồi <code>combine</code> với <code>uiState</code> (bài 2.3); màn hình thu <code>visibleState</code> thay cho <code>uiState</code>. Ô nhập đọc <code>query.asStateFlow()</code> trên <code>Dispatchers.Main.immediate</code> như demo tìm kiếm bài 2.3:</p><div class="code"><div class="file">HeadlinesViewModel.kt</div><pre><code>
+private val query = MutableStateFlow("")
+
+val visibleState = combine(uiState, query) { state, q -&gt;
+    if (state is HeadlinesUiState.Success) {
+        state.copy(articles = state.articles.filter { it.title.contains(q, ignoreCase = true) })
+    } else {
+        state
+    }
+}.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), HeadlinesUiState.Loading)
+
+fun onQueryChange(value: String) { query.value = value }
+</code></pre></div><p>Kiểm tra: đặt <code>delayMillis</code> lớn rồi gõ; danh sách lọc tức thì, không có vòng quay.</p></details>
+</div>
+
+<div class="exercise"><div class="lv">Khó</div><p>Khi request hỏng vì lỗi mạng, tự thử lại tối đa 2 lần với thời gian chờ tăng dần (1 giây, 2 giây) trước khi hiện màn lỗi. Không thử lại khi server trả 4xx. Dùng lại <code>retryIO</code> đã viết ở <a href="02-coroutines.html">bài 2.2</a> thay vì viết mới, và viết test chứng minh ở mức ViewModel.</p>
+<details><summary>Gợi ý / lời giải</summary><p><code>retryIO</code> đang chờ 100 ms ở lần đầu; thêm tham số cho khoảng chờ đó: <code>suspend fun &lt;T&gt; retryIO(times: Int, initialDelay: Long = 100, block: suspend () -&gt; T): T</code>, bên trong đổi thành <code>var wait = initialDelay</code>. <code>times</code> là tổng số lần gọi, nên 2 lần thử lại là <code>times = 3</code>.</p><div class="code"><div class="file">HeadlinesViewModel.kt, trong load()</div><pre><code>
+HeadlinesUiState.Success(
+    retryIO(times = 3, initialDelay = 1_000) { repository.headlines("vi") },
+)
+</code></pre></div>
+<p><code>retryIO</code> chỉ bắt <code>IOException</code> nên <code>HttpException</code> (4xx) bay thẳng ra. Trong test, viết repository giả đếm số lần gọi và luôn ném <code>IOException</code>; sau <code>advanceUntilIdle()</code> số đếm phải là 3 và <code>currentTime</code> bằng 3000. <code>runTest</code> bỏ qua thời gian chờ thật của <code>delay</code>.</p></details></div>
+
+  <h2>6. Tự kiểm tra</h2>
+<ul class="checklist">
+  <li><label><input type="checkbox"> Tôi vẽ lại được các lớp của app và nói được lớp nào không được import thư viện nào.</label></li>
+  <li><label><input type="checkbox"> Tôi giải thích được vì sao tách <code>ArticleDto</code> khỏi <code>Article</code>.</label></li>
+  <li><label><input type="checkbox"> Tôi biết trường nào trong JSON được phép vắng và thư viện làm gì khi trường bắt buộc bị thiếu.</label></li>
+  <li><label><input type="checkbox"> Tôi giải thích được vì sao giả server ở tầng Interceptor kiểm tra được nhiều hơn giả Repository.</label></li>
+  <li><label><input type="checkbox"> Tôi biết khi nào cần <code>@Qualifier</code>.</label></li>
+  <li><label><input type="checkbox"> Màn hình của tôi có đủ Loading, Success, Error và nút thử lại, và không nuốt <code>CancellationException</code>.</label></li>
+</ul>
+  <div class="pager" id="pager"></div>
+</main>
+<script src="../assets/course.js"></script>
+</body>
+</html>

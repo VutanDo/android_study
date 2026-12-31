@@ -1,0 +1,1069 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bài 2.10 · Dự án Tin tức (2): UI &amp; đồng bộ — Khóa học Android</title>
+<link rel="stylesheet" href="../assets/style.css">
+<style>
+figure.diagram svg text { font-family: var(--font); }
+.code .file { padding-right: 90px; }
+</style>
+</head>
+<body data-root="../" data-lesson="0210">
+<nav class="sidebar" id="sidebar"></nav>
+<main>
+  <div class="breadcrumb">Phần 2 · Trung cấp › Bài 10</div>
+  <h1>🛠 Dự án Tin tức (2): UI &amp; đồng bộ</h1>
+  <p class="lead">Biến app đọc tin thành app offline-first: database làm nguồn sự thật, màn chi tiết, yêu thích, cài đặt, đồng bộ nền và test.</p>
+  <div class="meta"><span class="tag level-2">Trung cấp</span><span class="tag">⏱ 120 phút</span><span class="tag">Dự án</span></div>
+  <div class="goals">
+    <h3>🎯 Sau bài này bạn sẽ</h3>
+    <ul>
+      <li>Giải thích được offline-first và "một nguồn sự thật" giải quyết vấn đề gì, rồi áp dụng với Room và Flow.</li>
+      <li>Lưu bài yêu thích sao cho làm mới tin không xóa mất.</li>
+      <li>Làm màn chi tiết với Navigation type-safe chỉ truyền id.</li>
+      <li>Đổi chủ đề, ngôn ngữ nguồn bằng DataStore và đồng bộ nền bằng WorkManager.</li>
+      <li>Test được Repository với DAO giả, MockWebServer và Turbine.</li>
+    </ul>
+  </div>
+
+  <h2>1. Khái niệm: database là nguồn sự thật</h2>
+  <p>App ở <a href="09-du-an-tin-tuc-1.html">bài 2.9</a> hỏi server rồi đổ thẳng câu trả lời lên màn hình. Danh sách chỉ tồn tại trong bộ nhớ của ViewModel: thoát app là mất, mất mạng là trắng. Phản xạ đầu tiên là "thêm cache": có mạng thì dùng kết quả mạng, hỏng thì đọc database. Cách đó đẻ ra hai đường đưa dữ liệu lên màn hình, và hai đường sẽ lệch nhau. Người dùng bấm tim trên bản lấy từ mạng, database không biết; làm mới xong, tim biến mất.</p>
+  <p><b>Offline-first</b> đảo lại: màn hình <b>chỉ</b> đọc từ database. Mạng không đưa gì cho màn hình cả, nhiệm vụ duy nhất của nó là cập nhật database. Database vì thế là <b>nguồn sự thật duy nhất</b> (single source of truth): muốn biết app đang "tin" điều gì, chỉ cần nhìn vào đó. Room làm được việc này vì truy vấn trả <code>Flow</code> sẽ chạy lại và phát kết quả mới mỗi khi bảng liên quan bị ghi (<a href="04-room.html">bài 2.4</a>).</p>
+<figure class="diagram">
+<svg viewBox="0 0 730 265" width="730" role="img" aria-label="Luồng dữ liệu offline-first: UI gọi refresh, Repository tải từ Retrofit, ghi vào Room, Room phát Flow cho UI">
+<defs><marker id="f1-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8a93a6"/></marker></defs>
+<g font-family="sans-serif">
+<rect x="20" y="20" width="160" height="54" rx="9" fill="#d6e4fb" stroke="#2f6fd6" stroke-width="2"/>
+<text x="100.0" y="51.5" text-anchor="middle" font-size="13" fill="#1d2330">UI + ViewModel</text>
+<rect x="280" y="20" width="180" height="54" rx="9" fill="#f8e6c4" stroke="#b7791f" stroke-width="2"/>
+<text x="370.0" y="51.5" text-anchor="middle" font-size="13" fill="#1d2330">Repository</text>
+<rect x="560" y="20" width="150" height="54" rx="9" fill="#eef0f4" stroke="#8a93a6" stroke-width="2"/>
+<text x="635.0" y="41.5" text-anchor="middle" font-size="13" fill="#1d2330" font-weight="700">Remote</text>
+<text x="635.0" y="61.5" text-anchor="middle" font-size="13" fill="#1d2330">Retrofit</text>
+<rect x="280" y="190" width="180" height="60" rx="9" fill="#cfe9dc" stroke="#2e7d5b" stroke-width="2"/>
+<text x="370.0" y="214.5" text-anchor="middle" font-size="13" fill="#1d2330" font-weight="700">Room (news.db)</text>
+<text x="370.0" y="234.5" text-anchor="middle" font-size="13" fill="#1d2330">nguồn sự thật</text>
+<path d="M180,35 L277,35" fill="none" stroke="#8a93a6" stroke-width="2" marker-end="url(#f1-a)"/>
+<text x="228" y="27" text-anchor="middle" font-size="12" fill="currentColor">① refresh()</text>
+<path d="M460,35 L557,35" fill="none" stroke="#8a93a6" stroke-width="2" marker-end="url(#f1-a)"/>
+<text x="510" y="27" text-anchor="middle" font-size="12" fill="currentColor">② tải</text>
+<path d="M560,62 L463,62" fill="none" stroke="#8a93a6" stroke-width="2" marker-end="url(#f1-a)"/>
+<text x="510" y="80" text-anchor="middle" font-size="12" fill="currentColor">③ bài báo</text>
+<path d="M370,74 L370,187" fill="none" stroke="#8a93a6" stroke-width="2" marker-end="url(#f1-a)"/>
+<text x="380" y="135" text-anchor="start" font-size="12" fill="currentColor">④ ghi (transaction)</text>
+<path d="M280,220 L105,220 L105,77" fill="none" stroke="#8a93a6" stroke-width="2" marker-end="url(#f1-a)"/>
+<text x="190" y="212" text-anchor="middle" font-size="12" fill="currentColor">⑤ Flow phát lại</text>
+<text x="560" y="150" text-anchor="middle" font-size="13" fill="currentColor" font-weight="700">Đường GHI: ① → ④</text>
+<text x="560" y="175" text-anchor="middle" font-size="13" fill="currentColor" font-weight="700">Đường ĐỌC: ⑤</text>
+<text x="560" y="200" text-anchor="middle" font-size="12" fill="#8a93a6">Remote không bao giờ</text>
+<text x="560" y="220" text-anchor="middle" font-size="12" fill="#8a93a6">đưa dữ liệu thẳng cho UI</text>
+</g>
+</svg>
+<figcaption><b>Hình 1.</b> Đường ghi và đường đọc tách nhau, chỉ gặp nhau ở database.</figcaption>
+</figure>
+  <p>Nghĩ đến bảng giờ tàu ở nhà ga. Hành khách chỉ nhìn bảng. Phòng điều độ nhận tin mới thì sửa bảng. Mất liên lạc với phòng điều độ, bảng vẫn hiện thông tin cuối cùng, chỉ có thể đã cũ. Chỗ phép so sánh không tới: app của bạn phải tự quyết định khi nào đi hỏi tin mới (lúc mở, khi kéo để làm mới, và định kỳ).</p>
+
+  <h3>Lỗi và dữ liệu có thể cùng tồn tại</h3>
+  <p>Ở bài trước, <code>sealed interface</code> nói rằng màn hình hoặc đang tải, hoặc lỗi, hoặc có dữ liệu. Với offline-first điều đó sai: có thể đang hiện tin cũ <b>và</b> đang tải, hoặc đang hiện tin cũ <b>và</b> vừa lỗi. Vì vậy UiState trở thành data class với các trường độc lập, và giao diện quyết định ưu tiên: có bài thì luôn hiện bài, lỗi chỉ là một Snackbar; chỉ khi không có gì để hiện mới chiếm cả màn hình.</p>
+<figure class="diagram">
+<svg viewBox="0 0 730 280" width="730" role="img" aria-label="Dòng thời gian khi mở app có mạng và mất mạng">
+<defs><marker id="f2-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8a93a6"/></marker></defs>
+<g font-family="sans-serif">
+<text x="90" y="30" text-anchor="middle" font-size="12" fill="#8a93a6">Thời gian →</text>
+<text x="20" y="80" text-anchor="start" font-size="13" fill="currentColor" font-weight="700">Màn hình</text>
+<text x="20" y="170" text-anchor="start" font-size="13" fill="currentColor" font-weight="700">Mạng</text>
+<rect x="120" y="55" width="130" height="44" rx="9" fill="#eef0f4" stroke="#8a93a6" stroke-width="2"/>
+<text x="185.0" y="81.5" text-anchor="middle" font-size="13" fill="#1d2330">vòng quay</text>
+<rect x="260" y="55" width="200" height="44" rx="9" fill="#cfe9dc" stroke="#2e7d5b" stroke-width="2"/>
+<text x="360.0" y="81.5" text-anchor="middle" font-size="13" fill="#1d2330">tin cũ từ Room</text>
+<rect x="470" y="55" width="250" height="44" rx="9" fill="#cfe9dc" stroke="#2e7d5b" stroke-width="2"/>
+<text x="595.0" y="81.5" text-anchor="middle" font-size="13" fill="#1d2330">tin mới (Room đổi)</text>
+<rect x="260" y="145" width="200" height="44" rx="9" fill="#f8e6c4" stroke="#b7791f" stroke-width="2"/>
+<text x="360.0" y="171.5" text-anchor="middle" font-size="13" fill="#1d2330">đang tải…</text>
+<rect x="470" y="145" width="90" height="44" rx="9" fill="#d6e4fb" stroke="#2f6fd6" stroke-width="2"/>
+<text x="515.0" y="171.5" text-anchor="middle" font-size="13" fill="#1d2330">ghi DB</text>
+<path d="M515,145 L515,102" fill="none" stroke="#8a93a6" stroke-width="2" marker-end="url(#f2-a)"/>
+<text x="20" y="245" text-anchor="start" font-size="13" fill="currentColor" font-weight="700">Mất mạng</text>
+<rect x="120" y="220" width="130" height="44" rx="9" fill="#eef0f4" stroke="#8a93a6" stroke-width="2"/>
+<text x="185.0" y="246.5" text-anchor="middle" font-size="13" fill="#1d2330">vòng quay</text>
+<rect x="260" y="220" width="460" height="44" rx="9" fill="#cfe9dc" stroke="#2e7d5b" stroke-width="2"/>
+<text x="490.0" y="246.5" text-anchor="middle" font-size="13" fill="#1d2330">tin cũ vẫn nằm đó + Snackbar báo lỗi</text>
+</g>
+</svg>
+<figcaption><b>Hình 2.</b> Người dùng thấy nội dung ngay, việc tải diễn ra phía sau nội dung đó.</figcaption>
+</figure>
+  <h3>Hai bảng, hai chủ</h3>
+  <p>Bảng <code>articles</code> là bản sao dữ liệu của server: làm mới được quyền ghi đè và xóa. "Yêu thích" thì do người dùng tạo ra, server không biết. Nếu để nó thành một cột trong <code>articles</code>, mỗi lần ghi đè một bài bằng dữ liệu server (không có cột đó) là tim về <code>false</code>. Tách thành bảng <code>favorites</code> thì vấn đề không còn chỗ xảy ra: hai người ghi, hai bảng. Khi đọc, ta nối lại bằng <b>LEFT JOIN</b> (lấy mọi dòng bên trái, kèm dòng khớp bên phải nếu có).</p>
+<figure class="diagram">
+<svg viewBox="0 0 720 265" width="720" role="img" aria-label="Bảng articles và favorites được nối thành ArticleRow">
+<defs><marker id="f3-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8a93a6"/></marker></defs>
+<g font-family="sans-serif">
+<rect x="20" y="20" width="230" height="120" rx="9" fill="#cfe9dc" stroke="#2e7d5b" stroke-width="2"/>
+<text x="135.0" y="54.5" text-anchor="middle" font-size="13" fill="#1d2330" font-weight="700">articles</text>
+<text x="135.0" y="74.5" text-anchor="middle" font-size="13" fill="#1d2330">id (khóa chính)</text>
+<text x="135.0" y="94.5" text-anchor="middle" font-size="13" fill="#1d2330">language, title, …</text>
+<text x="135.0" y="114.5" text-anchor="middle" font-size="13" fill="#1d2330">publishedAt</text>
+<rect x="20" y="190" width="230" height="60" rx="9" fill="#f8e6c4" stroke="#b7791f" stroke-width="2"/>
+<text x="135.0" y="214.5" text-anchor="middle" font-size="13" fill="#1d2330" font-weight="700">favorites</text>
+<text x="135.0" y="234.5" text-anchor="middle" font-size="13" fill="#1d2330">articleId (khóa chính)</text>
+<rect x="360" y="90" width="340" height="90" rx="9" fill="#d6e4fb" stroke="#2f6fd6" stroke-width="2"/>
+<text x="530.0" y="119.5" text-anchor="middle" font-size="13" fill="#1d2330" font-weight="700">ArticleRow</text>
+<text x="530.0" y="139.5" text-anchor="middle" font-size="13" fill="#1d2330">mọi cột của articles</text>
+<text x="530.0" y="159.5" text-anchor="middle" font-size="13" fill="#1d2330">isFavorite = có dòng khớp?</text>
+<path d="M250,80 L357,118" fill="none" stroke="#8a93a6" stroke-width="2" marker-end="url(#f3-a)"/>
+<path d="M250,220 L357,158" fill="none" stroke="#8a93a6" stroke-width="2" marker-end="url(#f3-a)"/>
+<text x="330" y="215" text-anchor="middle" font-size="13" fill="currentColor">LEFT JOIN</text>
+<text x="530" y="215" text-anchor="middle" font-size="12" fill="#8a93a6">refresh chỉ ghi vào articles</text>
+<text x="530" y="235" text-anchor="middle" font-size="12" fill="#8a93a6">nút tim chỉ ghi vào favorites</text>
+</g>
+</svg>
+<figcaption><b>Hình 3.</b> Làm mới không thể đụng tới lựa chọn của người dùng, vì nó không ghi vào bảng đó.</figcaption>
+</figure>
+  <h3>Màn hình mới và đường đi</h3>
+  <p>App có ba đích. Đường sang chi tiết chỉ mang theo <b>id</b>, không mang cả object <code>Article</code>. Object gửi qua route phải biến thành chuỗi nằm trong back stack, có giới hạn kích thước, và là một bản chụp: bấm tim ở màn chi tiết thì bản chụp không đổi. Gửi id rồi quan sát database, màn chi tiết luôn đúng.</p>
+<figure class="diagram">
+<svg viewBox="0 0 720 310" width="720" role="img" aria-label="Cây điều hướng: danh sách dẫn tới chi tiết và cài đặt">
+<defs><marker id="f4-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8a93a6"/></marker></defs>
+<g font-family="sans-serif">
+<rect x="250" y="10" width="220" height="50" rx="9" fill="#f8e6c4" stroke="#b7791f" stroke-width="2"/>
+<text x="360.0" y="29.5" text-anchor="middle" font-size="13" fill="#1d2330" font-weight="700">NewsApp</text>
+<text x="360.0" y="49.5" text-anchor="middle" font-size="13" fill="#1d2330">NavHost + theme</text>
+<rect x="250" y="110" width="220" height="56" rx="9" fill="#d6e4fb" stroke="#2f6fd6" stroke-width="2"/>
+<text x="360.0" y="132.5" text-anchor="middle" font-size="13" fill="#1d2330" font-weight="700">NewsListDestination</text>
+<text x="360.0" y="152.5" text-anchor="middle" font-size="13" fill="#1d2330">danh sách</text>
+<rect x="30" y="240" width="240" height="56" rx="9" fill="#cfe9dc" stroke="#2e7d5b" stroke-width="2"/>
+<text x="150.0" y="262.5" text-anchor="middle" font-size="13" fill="#1d2330" font-weight="700">NewsDetailDestination</text>
+<text x="150.0" y="282.5" text-anchor="middle" font-size="13" fill="#1d2330">(id: String)</text>
+<rect x="470" y="240" width="220" height="56" rx="9" fill="#cfe9dc" stroke="#2e7d5b" stroke-width="2"/>
+<text x="580.0" y="262.5" text-anchor="middle" font-size="12" fill="#1d2330" font-weight="700">NewsSettingsDestination</text>
+<text x="580.0" y="282.5" text-anchor="middle" font-size="12" fill="#1d2330">cài đặt</text>
+<path d="M360,60 L360,107" fill="none" stroke="#8a93a6" stroke-width="2" marker-end="url(#f4-a)"/>
+<text x="372" y="90" text-anchor="start" font-size="12" fill="currentColor">start</text>
+<path d="M290,166 L170,237" fill="none" stroke="#8a93a6" stroke-width="2" marker-end="url(#f4-a)"/>
+<text x="195" y="195" text-anchor="end" font-size="12" fill="currentColor">bấm thẻ: id</text>
+<path d="M430,166 L560,237" fill="none" stroke="#8a93a6" stroke-width="2" marker-end="url(#f4-a)"/>
+<text x="510" y="195" text-anchor="start" font-size="12" fill="currentColor">bấm ⚙</text>
+<path d="M220,240 L320,169" fill="none" stroke="#8a93a6" stroke-width="2" stroke-dasharray="6 4" marker-end="url(#f4-a)"/>
+<path d="M520,240 L410,169" fill="none" stroke="#8a93a6" stroke-width="2" stroke-dasharray="6 4" marker-end="url(#f4-a)"/>
+<text x="360" y="220" text-anchor="middle" font-size="12" fill="currentColor">Back</text>
+</g>
+</svg>
+<figcaption><b>Hình 4.</b> Danh sách là gốc; hai màn còn lại đều quay về bằng Back.</figcaption>
+</figure>
+  <h2>2. Thực hành từng bước</h2>
+  <p>Làm tiếp trong project của bài trước. Thêm Room, DataStore, WorkManager, Navigation (và <code>hilt-work</code> cùng compiler của nó) như ở các bài 2.4, 2.5, 2.8 và 1.8. Toàn bộ tầng mạng giữ nguyên: <code>NewsService</code>, server giả và <code>HeadlinesRepository</code> không phải sửa một dòng.</p>
+  <ol class="steps">
+    <li><b>Entity.</b> Lại thêm một kiểu nữa cho bài báo, vì database cũng có hình dạng riêng (ví dụ cột <code>language</code> để giữ tin của hai ngôn ngữ cạnh nhau).
+<div class="code" data-src="course/p2/news/data/local/NewsDatabase.kt#entities"><div class="file">news/data/local/NewsDatabase.kt</div><pre><code>
+@Entity(tableName = "articles")
+data class ArticleEntity(
+    @PrimaryKey val id: String,
+    val language: String,
+    val title: String,
+    val summary: String,
+    val content: String,
+    val source: String,
+    val imageUrl: String?,
+    val publishedAt: Long,
+)
+
+/** Yêu thích là dữ liệu CỦA NGƯỜI DÙNG, để bảng riêng nên làm mới tin không đè lên được. */
+@Entity(tableName = "favorites")
+data class FavoriteEntity(@PrimaryKey val articleId: String)
+
+/** Một dòng kết quả JOIN: các cột của articles cộng thêm cột isFavorite. */
+data class ArticleRow(
+    @Embedded val article: ArticleEntity,
+    val isFavorite: Boolean,
+)
+
+fun ArticleRow.toArticle() = with(article) {
+    Article(id, title, summary, content, source, imageUrl, publishedAt, isFavorite)
+}
+
+fun Article.toEntity(language: String) =
+    ArticleEntity(id, language, title, summary, content, source, imageUrl, publishedAt)
+</code></pre></div>
+      <p><code>@Embedded</code> bảo Room lấp các cột của <code>articles</code> vào object con. Cột thừa <code>isFavorite</code> đi vào trường cùng tên. Bảng <code>favorites</code> cố ý <b>không</b> khai báo khóa ngoại có <code>onDelete = CASCADE</code> tới <code>articles</code>: ta không muốn một thao tác trên tin tức kéo theo việc xóa lựa chọn của người dùng.</p>
+    </li>
+    <li><b>DAO.</b> Đọc kỹ <code>deleteStale</code> và <code>replaceFeed</code>.
+<div class="code" data-src="course/p2/news/data/local/NewsDatabase.kt#dao"><div class="file">news/data/local/NewsDatabase.kt</div><pre><code>
+@Dao
+interface NewsDao {
+    @Query(
+        """
+        SELECT a.*, f.articleId IS NOT NULL AS isFavorite
+        FROM articles a LEFT JOIN favorites f ON f.articleId = a.id
+        WHERE a.language = :language
+        ORDER BY a.publishedAt DESC
+        """,
+    )
+    fun observeFeed(language: String): Flow&lt;List&lt;ArticleRow&gt;&gt;
+
+    @Query(
+        """
+        SELECT a.*, 1 AS isFavorite
+        FROM articles a JOIN favorites f ON f.articleId = a.id
+        ORDER BY a.publishedAt DESC
+        """,
+    )
+    fun observeFavorites(): Flow&lt;List&lt;ArticleRow&gt;&gt;
+
+    @Query(
+        """
+        SELECT a.*, f.articleId IS NOT NULL AS isFavorite
+        FROM articles a LEFT JOIN favorites f ON f.articleId = a.id
+        WHERE a.id = :id
+        """,
+    )
+    fun observeArticle(id: String): Flow&lt;ArticleRow?&gt;
+
+    @Upsert
+    suspend fun upsert(articles: List&lt;ArticleEntity&gt;)
+
+    @Query(
+        """
+        DELETE FROM articles
+        WHERE language = :language
+          AND id NOT IN (:keepIds)
+          AND id NOT IN (SELECT articleId FROM favorites)
+        """,
+    )
+    suspend fun deleteStale(language: String, keepIds: List&lt;String&gt;)
+
+    /** Một transaction: người quan sát không bao giờ thấy trạng thái "ghi dở". */
+    @Transaction
+    suspend fun replaceFeed(language: String, articles: List&lt;ArticleEntity&gt;) {
+        upsert(articles)
+        deleteStale(language, articles.map { it.id })
+    }
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun addFavorite(favorite: FavoriteEntity)
+
+    @Query("DELETE FROM favorites WHERE articleId = :articleId")
+    suspend fun removeFavorite(articleId: String)
+}
+</code></pre></div>
+      <p>"Làm mới" có nghĩa là bảng phải phản ánh server: thêm bài mới, cập nhật bài cũ, bỏ bài server đã gỡ. <code>@Upsert</code> lo hai việc đầu (chèn nếu chưa có, cập nhật nếu đã có khóa). <code>deleteStale</code> lo việc thứ ba nhưng chừa lại bài được yêu thích, và chỉ trong đúng ngôn ngữ vừa tải. <code>@Transaction</code> gói hai câu lệnh thành một: hoặc cả hai thành công, hoặc không có gì đổi, và người quan sát chỉ được báo sau khi xong. Cách "xóa hết rồi chèn lại" ngoài transaction sẽ làm màn hình nháy trắng.</p>
+<div class="code" data-src="course/p2/news/data/local/NewsDatabase.kt#database"><div class="file">news/data/local/NewsDatabase.kt</div><pre><code>
+@Database(entities = [ArticleEntity::class, FavoriteEntity::class], version = 1, exportSchema = false)
+abstract class NewsDatabase : RoomDatabase() {
+    abstract fun newsDao(): NewsDao
+}
+</code></pre></div>
+      <p><code>exportSchema = false</code> để đỡ cấu hình thư mục schema trong dự án học. App phát hành thật nên bật và viết migration (bài 2.4).</p>
+    </li>
+    <li><b>Repository.</b>
+<div class="code" data-src="course/p2/news/data/NewsRepository.kt#contract"><div class="file">news/data/NewsRepository.kt</div><pre><code>
+interface NewsRepository {
+    /** Đọc: luôn từ database, phát lại mỗi khi bảng đổi. */
+    fun observeFeed(language: String): Flow&lt;List&lt;Article&gt;&gt;
+    fun observeFavorites(): Flow&lt;List&lt;Article&gt;&gt;
+    fun observeArticle(id: String): Flow&lt;Article?&gt;
+
+    /** Ghi: tải từ mạng rồi cất vào database. Không trả dữ liệu; lỗi thì ném exception. */
+    suspend fun refresh(language: String)
+    suspend fun setFavorite(id: String, favorite: Boolean)
+}
+</code></pre></div><div class="code" data-src="course/p2/news/data/NewsRepository.kt#offlinefirst"><div class="file">news/data/NewsRepository.kt</div><pre><code>
+class OfflineFirstNewsRepository @Inject constructor(
+    private val remote: HeadlinesRepository, // tầng mạng của bài 2.9, dùng lại nguyên vẹn
+    private val dao: NewsDao,
+) : NewsRepository {
+    override fun observeFeed(language: String): Flow&lt;List&lt;Article&gt;&gt; =
+        dao.observeFeed(language).map { rows -&gt; rows.map(ArticleRow::toArticle) }
+
+    override fun observeFavorites(): Flow&lt;List&lt;Article&gt;&gt; =
+        dao.observeFavorites().map { rows -&gt; rows.map(ArticleRow::toArticle) }
+
+    override fun observeArticle(id: String): Flow&lt;Article?&gt; =
+        dao.observeArticle(id).map { it?.toArticle() }
+
+    override suspend fun refresh(language: String) {
+        // Mạng hỏng thì dòng này ném exception, database chưa bị đụng tới
+        val articles = remote.headlines(language)
+        dao.replaceFeed(language, articles.map { it.toEntity(language) })
+    }
+
+    override suspend fun setFavorite(id: String, favorite: Boolean) {
+        if (favorite) dao.addFavorite(FavoriteEntity(id)) else dao.removeFavorite(id)
+    }
+}
+</code></pre></div>
+      <p>Chữ ký hàm nói lên toàn bộ ý tưởng: hàm đọc trả <code>Flow</code>, hàm ghi trả <code>Unit</code>. <code>refresh</code> không trả danh sách, nên không ai có thể vô tình hiển thị thứ chưa nằm trong database. Thứ tự hai dòng trong nó cũng quan trọng: tải xong hết mới đụng tới database.</p>
+    </li>
+    <li><b>Cài đặt với DataStore.</b> Ba lựa chọn nhỏ, đọc và ghi bất đồng bộ.
+<div class="code" data-src="course/p2/news/data/NewsSettings.kt#model"><div class="file">news/data/NewsSettings.kt</div><pre><code>
+enum class ThemeMode { SYSTEM, LIGHT, DARK }
+
+data class NewsSettings(
+    val theme: ThemeMode = ThemeMode.SYSTEM,
+    val language: String = "vi",
+    val autoRefresh: Boolean = true,
+)
+
+interface NewsSettingsRepository {
+    val settings: Flow&lt;NewsSettings&gt;
+    suspend fun setTheme(theme: ThemeMode)
+    suspend fun setLanguage(language: String)
+    suspend fun setAutoRefresh(enabled: Boolean)
+}
+</code></pre></div><div class="code" data-src="course/p2/news/data/NewsSettings.kt#datastore"><div class="file">news/data/NewsSettings.kt</div><pre><code>
+private val Context.newsSettingsStore by preferencesDataStore(name = "news_settings")
+
+@Singleton
+class DataStoreNewsSettingsRepository @Inject constructor(
+    @param:ApplicationContext private val context: Context,
+) : NewsSettingsRepository {
+    private val themeKey = stringPreferencesKey("theme")
+    private val languageKey = stringPreferencesKey("language")
+    private val autoRefreshKey = booleanPreferencesKey("auto_refresh")
+
+    override val settings: Flow&lt;NewsSettings&gt; = context.newsSettingsStore.data
+        .catch { e -&gt; if (e is IOException) emit(emptyPreferences()) else throw e }
+        .map { it.toSettings() }
+
+    private fun Preferences.toSettings() = NewsSettings(
+        // giá trị lạ (app cũ, file hỏng) thì quay về mặc định thay vì crash
+        theme = ThemeMode.entries.firstOrNull { it.name == this[themeKey] } ?: ThemeMode.SYSTEM,
+        language = this[languageKey] ?: "vi",
+        autoRefresh = this[autoRefreshKey] ?: true,
+    )
+
+    override suspend fun setTheme(theme: ThemeMode) {
+        context.newsSettingsStore.edit { it[themeKey] = theme.name }
+    }
+
+    override suspend fun setLanguage(language: String) {
+        context.newsSettingsStore.edit { it[languageKey] = language }
+    }
+
+    override suspend fun setAutoRefresh(enabled: Boolean) {
+        context.newsSettingsStore.edit { it[autoRefreshKey] = enabled }
+    }
+}
+</code></pre></div>
+      <p>Cách làm giống <a href="05-datastore.html">bài 2.5</a>: <code>preferencesDataStore</code> khai báo ở top-level để cả tiến trình chỉ có một instance cho file <code>news_settings</code>. Lỗi đọc đĩa (<code>IOException</code>) thì phát cài đặt rỗng, tức mặc định; lỗi khác vẫn ném. Lưu enum bằng <code>name</code> và đọc bằng <code>firstOrNull</code>: <code>ThemeMode.valueOf("BLUE")</code> sẽ làm crash app nếu file chứa giá trị cũ. "Ngôn ngữ nguồn" là ngôn ngữ của <b>tin tức</b> (tham số <code>lang</code> gửi server), không phải ngôn ngữ giao diện.</p>
+    </li>
+    <li><b>Hilt cho phần lưu trữ.</b>
+<div class="code" data-src="course/p2/news/di/NewsStorageModule.kt#database"><div class="file">news/di/NewsStorageModule.kt</div><pre><code>
+@Module
+@InstallIn(SingletonComponent::class)
+object NewsDatabaseModule {
+    @Provides
+    @Singleton // hai instance của cùng một file DB sẽ không báo thay đổi cho nhau
+    fun database(@ApplicationContext context: Context): NewsDatabase =
+        Room.databaseBuilder(context, NewsDatabase::class.java, "news.db").build()
+
+    @Provides
+    fun newsDao(database: NewsDatabase): NewsDao = database.newsDao()
+}
+</code></pre></div><div class="code" data-src="course/p2/news/di/NewsStorageModule.kt#binds"><div class="file">news/di/NewsStorageModule.kt</div><pre><code>
+@Module
+@InstallIn(SingletonComponent::class)
+interface NewsBindsModule {
+    @Binds
+    fun newsRepository(impl: OfflineFirstNewsRepository): NewsRepository
+
+    @Binds
+    fun settingsRepository(impl: DataStoreNewsSettingsRepository): NewsSettingsRepository
+
+    @Binds
+    fun refreshScheduler(impl: WorkManagerNewsRefreshScheduler): NewsRefreshScheduler
+}
+</code></pre></div>
+      <p>Bạn có thể bỏ <code>HeadlinesModule</code>? Không: <code>OfflineFirstNewsRepository</code> vẫn xin <code>HeadlinesRepository</code>. Hai interface khác vai trò: một cái nói "lấy từ mạng", cái kia là cửa vào duy nhất của UI.</p>
+    </li>
+    <li><b>ViewModel của danh sách.</b> Đây là nơi ba nguồn thay đổi gặp nhau: database, bộ lọc và trạng thái làm mới.
+<div class="code" data-src="course/p2/news/ui/list/NewsListViewModel.kt#uistate"><div class="file">news/ui/list/NewsListViewModel.kt</div><pre><code>
+/**
+ * Offline-first: "đang tải", "lỗi" và "có dữ liệu" có thể cùng đúng một lúc
+ * (đang hiện tin cũ, làm mới thất bại), nên không còn dùng sealed interface.
+ */
+data class NewsListUiState(
+    val articles: List&lt;Article&gt; = emptyList(),
+    val isLoadingCache: Boolean = true, // chưa đọc xong database
+    val isRefreshing: Boolean = false,
+    val errorMessage: String? = null,
+    val favoritesOnly: Boolean = false,
+)
+
+private data class RefreshStatus(val running: Boolean = false, val error: String? = null)
+</code></pre></div><div class="code" data-src="course/p2/news/ui/list/NewsListViewModel.kt#viewmodel"><div class="file">news/ui/list/NewsListViewModel.kt</div><pre><code>
+@OptIn(ExperimentalCoroutinesApi::class)
+@HiltViewModel
+class NewsListViewModel @Inject constructor(
+    private val repository: NewsRepository,
+    settings: NewsSettingsRepository,
+) : ViewModel() {
+    private val language = settings.settings.map { it.language }.distinctUntilChanged()
+    private val favoritesOnly = MutableStateFlow(false)
+    private val refreshStatus = MutableStateFlow(RefreshStatus())
+    private var currentLanguage: String? = null
+    private var refreshJob: Job? = null
+
+    // Đổi bộ lọc hoặc ngôn ngữ thì bỏ Flow cũ, quan sát Flow mới
+    private val articles = combine(favoritesOnly, language, ::Pair)
+        .flatMapLatest { (onlyFavorites, lang) -&gt;
+            val source =
+                if (onlyFavorites) repository.observeFavorites() else repository.observeFeed(lang)
+            source.map { onlyFavorites to it }
+        }
+
+    val uiState: StateFlow&lt;NewsListUiState&gt; =
+        combine(articles, refreshStatus) { (onlyFavorites, list), status -&gt;
+            NewsListUiState(
+                articles = list,
+                isLoadingCache = false,
+                isRefreshing = status.running,
+                errorMessage = status.error,
+                favoritesOnly = onlyFavorites,
+            )
+        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), NewsListUiState())
+
+    init {
+        // Làm mới khi mở app, và mỗi khi đổi ngôn ngữ nguồn
+        viewModelScope.launch {
+            language.collect { lang -&gt;
+                currentLanguage = lang
+                startRefresh(lang)
+            }
+        }
+    }
+
+    fun refresh() {
+        val lang = currentLanguage ?: return
+        if (refreshJob?.isActive == true) return // đang làm mới rồi
+        startRefresh(lang)
+    }
+
+    private fun startRefresh(lang: String) {
+        refreshJob?.cancel() // đổi ngôn ngữ giữa chừng: bỏ request của ngôn ngữ cũ
+        refreshJob = viewModelScope.launch {
+            refreshStatus.value = RefreshStatus(running = true)
+            refreshStatus.value = try {
+                repository.refresh(lang)
+                RefreshStatus()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                RefreshStatus(error = e.toNewsMessage())
+            }
+        }
+    }
+
+    fun toggleFavorite(article: Article) {
+        viewModelScope.launch { repository.setFavorite(article.id, !article.isFavorite) }
+    }
+
+    fun showFavoritesOnly(only: Boolean) = favoritesOnly.update { only }
+
+    fun errorShown() = refreshStatus.update { it.copy(error = null) }
+}
+</code></pre></div>
+      <p><code>flatMapLatest</code> (<a href="03-flow.html">bài 2.3</a>) đổi Flow đang quan sát mỗi khi bộ lọc hoặc ngôn ngữ đổi, và hủy Flow cũ. <code>combine</code> ghép danh sách với trạng thái làm mới. Chú ý <code>onlyFavorites</code> đi kèm chính danh sách mà nó tạo ra: nếu đưa <code>favoritesOnly</code> vào <code>combine</code> riêng, sẽ có một khoảnh khắc chip đã đổi nhưng danh sách còn là của bộ lọc trước.</p>
+      <p><code>SharingStarted.WhileSubscribed(5_000)</code> ngừng quan sát database 5 giây sau khi không còn ai thu, đủ dài để xoay máy không phải truy vấn lại. Lỗi làm mới được giữ trong state cho tới khi giao diện báo <code>errorShown()</code>.</p>
+    </li>
+    <li><b>Danh sách với kéo để làm mới.</b> Material 3 cung cấp <code>PullToRefreshBox</code>: bọc nội dung cuộn được, đưa vào <code>isRefreshing</code> và <code>onRefresh</code>. Ở Material 3 1.4.0 (bản mà Compose BOM 2026.02.01 kéo về) <code>PullToRefreshBox</code> không còn gắn nhãn thử nghiệm; <code>@OptIn(ExperimentalMaterial3Api::class)</code> trên màn hình này là vì <code>TopAppBar</code>. Nhiều bài viết cũ vẫn ghi là phải opt-in cho kéo để làm mới.
+<div class="code" data-src="course/p2/news/ui/list/NewsListScreen.kt#pulltorefresh"><div class="file">news/ui/list/NewsListScreen.kt</div><pre><code>
+PullToRefreshBox(
+    isRefreshing = state.isRefreshing,
+    onRefresh = onRefresh,
+    modifier = Modifier.fillMaxSize(),
+) {
+    val error = state.errorMessage
+    when {
+        state.articles.isNotEmpty() -&gt; LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            items(state.articles, key = { it.id }) { article -&gt;
+                ArticleCard(
+                    article = article,
+                    onClick = { onArticleClick(article.id) },
+                    onToggleFavorite = { onToggleFavorite(article) },
+                    modifier = Modifier.animateItem(),
+                )
+            }
+        }
+        state.isLoadingCache || (state.isRefreshing &amp;&amp; !state.favoritesOnly) -&gt; LoadingState()
+        error != null &amp;&amp; !state.favoritesOnly -&gt; ErrorState(error, onRefresh)
+        // Phải cuộn được thì cử chỉ kéo xuống mới tới được PullToRefreshBox
+        else -&gt; Column(
+            Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(32.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Text(if (state.favoritesOnly) "Chưa có bài yêu thích." else "Chưa có tin. Kéo xuống để tải.")
+        }
+    }
+}
+</code></pre></div>
+      <p>Box không tự biết khi nào tải xong: bạn phải đưa <code>isRefreshing</code> về <code>false</code>, nếu không vòng xoay quay mãi. Nó nghe cử chỉ kéo qua <b>nested scroll</b> (cơ chế con cuộn chuyển phần cuộn thừa cho cha), vì thế cả trạng thái rỗng cũng được làm cho cuộn được. <code>animateItem()</code> cho thẻ trượt vào vị trí mới khi có bài chèn lên đầu; nó dựa vào <code>key</code> ổn định.</p>
+      <p>Phần báo lỗi dùng Snackbar:</p>
+<div class="code" data-src="course/p2/news/ui/list/NewsListScreen.kt#snackbar"><div class="file">news/ui/list/NewsListScreen.kt</div><pre><code>
+val snackbar = remember { SnackbarHostState() }
+// Có tin cũ để xem thì lỗi chỉ là một dòng Snackbar, không chiếm cả màn hình
+val snackbarMessage = state.errorMessage?.takeIf { state.articles.isNotEmpty() }
+LaunchedEffect(snackbarMessage) {
+    if (snackbarMessage != null) {
+        snackbar.showSnackbar(snackbarMessage)
+        onErrorShown()
+    }
+}
+</code></pre></div>
+      <p><code>LaunchedEffect</code> chạy lại khi thông báo đổi. <code>showSnackbar</code> là hàm <code>suspend</code>, chỉ trả về khi Snackbar đóng, rồi ta mới xóa lỗi. Phần còn lại của file (Scaffold, hai <code>FilterChip</code>) giống những gì bạn đã viết ở Phần 1.</p>
+    </li>
+    <li><b>Màn chi tiết.</b>
+<div class="code" data-src="course/p2/news/ui/detail/NewsDetail.kt#viewmodel"><div class="file">news/ui/detail/NewsDetail.kt</div><pre><code>
+@HiltViewModel
+class NewsDetailViewModel @Inject constructor(
+    savedStateHandle: SavedStateHandle,
+    private val repository: NewsRepository,
+) : ViewModel() {
+    // Chỉ id đi qua navigation; nội dung đọc từ database nên luôn là bản mới nhất
+    private val id = savedStateHandle.toRoute&lt;NewsDetailDestination&gt;().id
+
+    val article: StateFlow&lt;Article?&gt; = repository.observeArticle(id)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+
+    fun toggleFavorite() {
+        val current = article.value ?: return
+        viewModelScope.launch { repository.setFavorite(current.id, !current.isFavorite) }
+    }
+}
+</code></pre></div>
+      <p><code>SavedStateHandle.toRoute()</code> dựng lại object route từ tham số mà Navigation đã cất. Vì <code>SavedStateHandle</code> sống qua process death, id không mất khi hệ thống dọn tiến trình rồi mở lại.</p>
+<div class="code" data-src="course/p2/news/ui/detail/NewsDetail.kt#screen"><div class="file">news/ui/detail/NewsDetail.kt</div><pre><code>
+@Composable
+fun NewsDetailRoute(viewModel: NewsDetailViewModel, onBack: () -&gt; Unit) {
+    val article by viewModel.article.collectAsStateWithLifecycle()
+    NewsDetailScreen(article, onBack, viewModel::toggleFavorite)
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun NewsDetailScreen(article: Article?, onBack: () -&gt; Unit, onToggleFavorite: () -&gt; Unit) {
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text(article?.source.orEmpty()) },
+                navigationIcon = {
+                    IconButton(onClick = onBack) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Quay lại")
+                    }
+                },
+                actions = { article?.let { FavoriteButton(it.isFavorite, onToggleFavorite) } },
+            )
+        },
+    ) { innerPadding -&gt;
+        if (article == null) {
+            LoadingState(Modifier.padding(innerPadding))
+            return@Scaffold
+        }
+        Column(Modifier.fillMaxSize().padding(innerPadding).verticalScroll(rememberScrollState())) {
+            ArticleCover(article)
+            Column(Modifier.padding(20.dp), Arrangement.spacedBy(12.dp)) {
+                Text(article.title, style = MaterialTheme.typography.headlineSmall)
+                Text(
+                    "${article.source} · ${formatTime(article.publishedAt)}",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                if (article.summary.isNotBlank()) {
+                    Text(article.summary, style = MaterialTheme.typography.titleMedium)
+                }
+                Text(article.content, style = MaterialTheme.typography.bodyLarge)
+            }
+        }
+    }
+}
+</code></pre></div>
+      <p><code>article == null</code> là khoảnh khắc ngắn trước khi database trả lời. Nhánh này đơn giản hóa: nó không phân biệt "đang đọc" với "bài không còn nữa" (bài tập Khó).</p>
+    </li>
+    <li><b>Màn cài đặt.</b>
+<div class="code" data-src="course/p2/news/ui/settings/NewsSettings.kt#viewmodel"><div class="file">news/ui/settings/NewsSettings.kt</div><pre><code>
+@HiltViewModel
+class NewsSettingsViewModel @Inject constructor(
+    private val repository: NewsSettingsRepository,
+    private val scheduler: NewsRefreshScheduler,
+    val fakeServer: FakeNewsControls, // chỉ có trong bản học: công tắc của server giả
+) : ViewModel() {
+    val settings = repository.settings
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), NewsSettings())
+
+    fun setTheme(theme: ThemeMode) {
+        viewModelScope.launch { repository.setTheme(theme) }
+    }
+
+    fun setLanguage(language: String) {
+        viewModelScope.launch { repository.setLanguage(language) }
+    }
+
+    fun setAutoRefresh(enabled: Boolean) {
+        viewModelScope.launch {
+            repository.setAutoRefresh(enabled)
+            scheduler.setPeriodic(enabled)
+        }
+    }
+
+    fun refreshWithWorker() = scheduler.refreshNow()
+}
+</code></pre></div><div class="code" data-src="course/p2/news/ui/settings/NewsSettings.kt#screen"><div class="file">news/ui/settings/NewsSettings.kt</div><pre><code>
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun NewsSettingsRoute(viewModel: NewsSettingsViewModel, onBack: () -&gt; Unit) {
+    val settings by viewModel.settings.collectAsStateWithLifecycle()
+    var offline by remember { mutableStateOf(viewModel.fakeServer.offline) }
+    var realNetwork by remember { mutableStateOf(viewModel.fakeServer.useRealNetwork) }
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text("Cài đặt") },
+                navigationIcon = {
+                    IconButton(onClick = onBack) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Quay lại")
+                    }
+                },
+            )
+        },
+    ) { innerPadding -&gt;
+        Column(
+            Modifier.fillMaxSize().padding(innerPadding).verticalScroll(rememberScrollState()).padding(16.dp),
+            Arrangement.spacedBy(12.dp),
+        ) {
+            Text("Giao diện", style = MaterialTheme.typography.titleMedium)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf(ThemeMode.SYSTEM to "Theo máy", ThemeMode.LIGHT to "Sáng", ThemeMode.DARK to "Tối")
+                    .forEach { (mode, label) -&gt;
+                        FilterChip(settings.theme == mode, { viewModel.setTheme(mode) }, { Text(label) })
+                    }
+            }
+            Text("Ngôn ngữ nguồn tin", style = MaterialTheme.typography.titleMedium)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf("vi" to "Tiếng Việt", "en" to "English").forEach { (code, label) -&gt;
+                    FilterChip(settings.language == code, { viewModel.setLanguage(code) }, { Text(label) })
+                }
+            }
+            SwitchRow("Tự làm mới định kỳ (6 giờ)", settings.autoRefresh, viewModel::setAutoRefresh)
+            OutlinedButton(onClick = viewModel::refreshWithWorker) { Text("Chạy worker ngay") }
+
+            HorizontalDivider()
+            Text("Server giả (để thử lỗi)", style = MaterialTheme.typography.titleMedium)
+            SwitchRow("Giả lập mất mạng", offline) {
+                offline = it
+                viewModel.fakeServer.offline = it
+            }
+            SwitchRow("Gửi ra mạng thật (không có server: sẽ lỗi)", realNetwork) {
+                realNetwork = it
+                viewModel.fakeServer.useRealNetwork = it
+            }
+        }
+    }
+}
+
+@Composable
+private fun SwitchRow(label: String, checked: Boolean, onChange: (Boolean) -&gt; Unit) {
+    Row(
+        // toggleable trên cả hàng: vùng bấm lớn và TalkBack đọc nhãn cùng trạng thái
+        Modifier.fillMaxWidth().toggleable(checked, role = Role.Switch, onValueChange = onChange),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(label, Modifier.weight(1f).padding(end = 12.dp))
+        Switch(checked = checked, onCheckedChange = null)
+    }
+}
+</code></pre></div>
+      <p>Chip không tự giữ trạng thái "đã chọn": nó đọc từ <code>settings</code>. Bấm chip, ta ghi DataStore; DataStore phát giá trị mới; chip vẽ lại. Lại là một nguồn sự thật. Ba công tắc "server giả" là ngoại lệ chỉ dành cho bản học, chúng giữ trong bộ nhớ và mất khi tiến trình chết. <code>SwitchRow</code> ở cuối file đặt <code>toggleable</code> lên cả hàng để vùng bấm đủ lớn.</p>
+    </li>
+    <li><b>Đồng bộ nền.</b> Phần WorkManager và Hilt đã học ở <a href="08-workmanager-notification.html">bài 2.8</a>. Worker không có logic riêng: nó gọi đúng hàm <code>refresh</code> mà nút kéo đang gọi.
+<div class="code" data-src="course/p2/news/work/NewsRefresh.kt#worker"><div class="file">news/work/NewsRefresh.kt</div><pre><code>
+@HiltWorker
+class NewsRefreshWorker @AssistedInject constructor(
+    @Assisted context: Context,
+    @Assisted params: WorkerParameters,
+    private val repository: NewsRepository,
+    private val settings: NewsSettingsRepository,
+) : CoroutineWorker(context, params) {
+
+    override suspend fun doWork(): Result {
+        val language = settings.settings.first().language // đọc một lần, không quan sát
+        return try {
+            repository.refresh(language) // ghi vào Room; màn hình đang mở tự cập nhật
+            Log.d(TAG, "Đã làm mới tin ($language)")
+            Result.success()
+        } catch (e: IOException) {
+            Log.w(TAG, "Lỗi mạng, hẹn thử lại", e)
+            Result.retry()
+        } catch (e: HttpException) {
+            if (e.code() &gt;= 500) Result.retry() else Result.failure()
+        } catch (e: SerializationException) {
+            Log.e(TAG, "JSON sai định dạng, thử lại cũng vô ích", e)
+            Result.failure()
+        }
+    }
+}
+</code></pre></div>
+      <p>Giá trị trả về là lời nhắn cho WorkManager. <code>retry()</code> cho lỗi có khả năng tự khỏi (mạng, lỗi 5xx của server), <code>failure()</code> cho lỗi mà thử lại vẫn thế (4xx, JSON sai). Với công việc định kỳ, <code>failure()</code> chỉ kết thúc lượt này; lịch vẫn còn.</p>
+<div class="code" data-src="course/p2/news/work/NewsRefresh.kt#scheduler"><div class="file">news/work/NewsRefresh.kt</div><pre><code>
+interface NewsRefreshScheduler {
+    fun setPeriodic(enabled: Boolean)
+    fun refreshNow()
+}
+
+class WorkManagerNewsRefreshScheduler @Inject constructor(
+    @param:ApplicationContext private val context: Context,
+) : NewsRefreshScheduler {
+    private val workManager get() = WorkManager.getInstance(context)
+
+    private val onlyWhenConnected = Constraints.Builder()
+        .setRequiredNetworkType(NetworkType.CONNECTED)
+        .build()
+
+    override fun setPeriodic(enabled: Boolean) {
+        if (!enabled) {
+            workManager.cancelUniqueWork(PERIODIC_NAME)
+            return
+        }
+        val request = PeriodicWorkRequestBuilder&lt;NewsRefreshWorker&gt;(6, TimeUnit.HOURS)
+            .setConstraints(onlyWhenConnected)
+            // Mở app đã tự làm mới rồi, không cần worker chạy thêm ngay lúc này
+            .setInitialDelay(6, TimeUnit.HOURS)
+            .build()
+        // KEEP: mở app 10 lần vẫn chỉ có một lịch, và chu kỳ không bị tính lại từ đầu
+        workManager.enqueueUniquePeriodicWork(PERIODIC_NAME, ExistingPeriodicWorkPolicy.KEEP, request)
+    }
+
+    override fun refreshNow() {
+        val request = OneTimeWorkRequestBuilder&lt;NewsRefreshWorker&gt;()
+            .setConstraints(onlyWhenConnected)
+            .build()
+        workManager.enqueueUniqueWork(ONCE_NAME, ExistingWorkPolicy.REPLACE, request)
+    }
+
+    private companion object {
+        const val PERIODIC_NAME = "news-periodic-refresh"
+        const val ONCE_NAME = "news-refresh-now"
+    }
+}
+</code></pre></div>
+      <p>Ba quyết định ở đây. <b>Unique</b>: công việc có tên, đặt lịch lại không sinh bản thứ hai. <b>KEEP</b>: đã có lịch thì giữ nguyên, không tính lại chu kỳ (muốn đổi tham số của lịch đã đặt thì dùng <code>UPDATE</code>). <b>CONNECTED</b>: không đánh thức app lúc không có mạng. Chu kỳ tối thiểu của WorkManager là 15 phút, và giờ chạy chỉ gần đúng vì hệ thống gom việc để tiết kiệm pin.</p>
+<figure class="diagram">
+<svg viewBox="0 0 740 265" width="740" role="img" aria-label="WorkManager chạy NewsRefreshWorker, worker gọi Repository ghi Room, UI nhận Flow">
+<defs><marker id="f5-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8a93a6"/></marker></defs>
+<g font-family="sans-serif">
+<rect x="20" y="90" width="150" height="56" rx="9" fill="#eef0f4" stroke="#8a93a6" stroke-width="2"/>
+<text x="95.0" y="112.5" text-anchor="middle" font-size="13" fill="#1d2330" font-weight="700">WorkManager</text>
+<text x="95.0" y="132.5" text-anchor="middle" font-size="13" fill="#1d2330">lịch 6 giờ</text>
+<rect x="230" y="90" width="170" height="56" rx="9" fill="#d6e4fb" stroke="#2f6fd6" stroke-width="2"/>
+<text x="315.0" y="112.5" text-anchor="middle" font-size="13" fill="#1d2330" font-weight="700">NewsRefresh</text>
+<text x="315.0" y="132.5" text-anchor="middle" font-size="13" fill="#1d2330">Worker</text>
+<rect x="460" y="90" width="130" height="56" rx="9" fill="#f8e6c4" stroke="#b7791f" stroke-width="2"/>
+<text x="525.0" y="122.5" text-anchor="middle" font-size="13" fill="#1d2330">Repository</text>
+<rect x="640" y="90" width="90" height="56" rx="9" fill="#cfe9dc" stroke="#2e7d5b" stroke-width="2"/>
+<text x="685.0" y="122.5" text-anchor="middle" font-size="13" fill="#1d2330">Room</text>
+<rect x="230" y="200" width="170" height="44" rx="9" fill="#cfe9dc" stroke="#2e7d5b" stroke-width="2"/>
+<text x="315.0" y="226.5" text-anchor="middle" font-size="13" fill="#1d2330">HiltWorkerFactory</text>
+<rect x="640" y="200" width="90" height="44" rx="9" fill="#d6e4fb" stroke="#2f6fd6" stroke-width="2"/>
+<text x="685.0" y="226.5" text-anchor="middle" font-size="13" fill="#1d2330">UI</text>
+<path d="M170,118 L227,118" fill="none" stroke="#8a93a6" stroke-width="2" marker-end="url(#f5-a)"/>
+<text x="198" y="108" text-anchor="middle" font-size="12" fill="currentColor">đến giờ</text>
+<path d="M400,118 L457,118" fill="none" stroke="#8a93a6" stroke-width="2" marker-end="url(#f5-a)"/>
+<text x="428" y="108" text-anchor="middle" font-size="12" fill="currentColor">refresh</text>
+<path d="M590,118 L637,118" fill="none" stroke="#8a93a6" stroke-width="2" marker-end="url(#f5-a)"/>
+<path d="M315,200 L315,149" fill="none" stroke="#8a93a6" stroke-width="2" marker-end="url(#f5-a)"/>
+<text x="325" y="180" text-anchor="start" font-size="12" fill="currentColor">tạo worker + tiêm</text>
+<path d="M685,146 L685,197" fill="none" stroke="#8a93a6" stroke-width="2" marker-end="url(#f5-a)"/>
+<text x="675" y="180" text-anchor="end" font-size="12" fill="currentColor">Flow (nếu đang mở)</text>
+<text x="95" y="170" text-anchor="middle" font-size="12" fill="#8a93a6">cần: có mạng</text>
+<text x="315" y="40" text-anchor="middle" font-size="12" fill="currentColor">success / retry / failure</text>
+<path d="M315,88 C315,50 100,30 95,87" fill="none" stroke="#8a93a6" stroke-width="2" stroke-dasharray="6 4" marker-end="url(#f5-a)"/>
+</g>
+</svg>
+<figcaption><b>Hình 5.</b> Worker chỉ ghi database. Nếu màn hình đang mở, nó tự thấy tin mới.</figcaption>
+</figure>
+      <p><code>@HiltWorker</code> chỉ hoạt động khi Application đưa <code>HiltWorkerFactory</code> cho WorkManager và manifest đã gỡ bộ khởi tạo mặc định, đúng như bài 2.8.</p>
+    </li>
+    <li><b>Ráp app.</b>
+<div class="code" data-src="course/p2/news/ui/NewsApp.kt#routes"><div class="file">news/ui/NewsApp.kt</div><pre><code>
+@Serializable
+data object NewsListDestination
+
+@Serializable
+data class NewsDetailDestination(val id: String)
+
+@Serializable
+data object NewsSettingsDestination
+</code></pre></div><div class="code" data-src="course/p2/news/ui/NewsApp.kt#appviewmodel"><div class="file">news/ui/NewsApp.kt</div><pre><code>
+/** ViewModel cấp app: những việc không thuộc riêng màn nào. */
+@HiltViewModel
+class NewsAppViewModel @Inject constructor(
+    settings: NewsSettingsRepository,
+    scheduler: NewsRefreshScheduler,
+) : ViewModel() {
+    val theme = settings.settings.map { it.theme }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null) // null: chưa đọc xong
+
+    init {
+        // Đặt lịch mỗi lần mở app là an toàn nhờ unique work + KEEP
+        viewModelScope.launch { scheduler.setPeriodic(settings.settings.first().autoRefresh) }
+    }
+}
+</code></pre></div><div class="code" data-src="course/p2/news/ui/NewsApp.kt#app"><div class="file">news/ui/NewsApp.kt</div><pre><code>
+/** [initialArticleId] chỉ dùng cho demo "mở sẵn màn chi tiết". */
+@Composable
+fun NewsApp(initialArticleId: String? = null) {
+    val appViewModel: NewsAppViewModel = hiltViewModel()
+    val theme by appViewModel.theme.collectAsStateWithLifecycle()
+    // Chưa biết người dùng chọn gì thì chưa vẽ, tránh nháy sai theme.
+    val dark = when (theme ?: return) {
+        ThemeMode.SYSTEM -&gt; isSystemInDarkTheme()
+        ThemeMode.LIGHT -&gt; false
+        ThemeMode.DARK -&gt; true
+    }
+    SystemBarIcons(dark)
+
+    MyApplicationTheme(darkTheme = dark) {
+        val navController = rememberNavController()
+        NavHost(navController, startDestination = NewsListDestination) {
+            composable&lt;NewsListDestination&gt; {
+                NewsListRoute(
+                    viewModel = hiltViewModel(),
+                    onArticleClick = { id -&gt;
+                        // singleTop: bấm đúp không chồng hai màn chi tiết
+                        navController.navigate(NewsDetailDestination(id)) { launchSingleTop = true }
+                    },
+                    onSettingsClick = dropUnlessResumed { navController.navigate(NewsSettingsDestination) },
+                )
+            }
+            composable&lt;NewsDetailDestination&gt; {
+                NewsDetailRoute(hiltViewModel(), onBack = dropUnlessResumed { navController.popBackStack() })
+            }
+            composable&lt;NewsSettingsDestination&gt; {
+                NewsSettingsRoute(hiltViewModel(), onBack = dropUnlessResumed { navController.popBackStack() })
+            }
+        }
+        if (initialArticleId != null) {
+            var opened by rememberSaveable { mutableStateOf(false) }
+            LaunchedEffect(Unit) {
+                if (!opened) {
+                    opened = true
+                    navController.navigate(NewsDetailDestination(initialArticleId))
+                }
+            }
+        }
+    }
+}
+</code></pre></div>
+      <p>Theme đọc từ DataStore được áp ở gốc, nên đổi một chip là mọi màn đổi theo. Giống <a href="05-datastore.html">bài 2.5</a>, giá trị ban đầu của <code>stateIn</code> là <code>null</code> (chưa đọc xong) và chưa vẽ gì trong khoảnh khắc đó, để người chọn "Tối" không thấy app nháy sáng. <code>launchSingleTop</code> và <code>dropUnlessResumed</code> chặn bấm đúp làm chồng màn hoặc pop quá tay (bài 1.8). Hàm <code>SystemBarIcons</code> trong cùng file đổi màu icon thanh trạng thái khi theme của app khác theme của máy. <code>initialArticleId</code> chỉ phục vụ demo <code>0210-detail</code>.</p>
+    </li>
+    <li><b>Test Repository.</b> <code>NewsDao</code> là interface nên test cài đặt được nó bằng hai <code>StateFlow</code>, không cần Android.
+<div class="code" data-src="/app/src/test/java/com/example/myapplication/course/p2/news/FakeNewsDao.kt#fakedao"><div class="file">test/.../FakeNewsDao.kt</div><pre><code>
+/** DAO trong bộ nhớ: hai "bảng" là hai StateFlow. replaceFeed() thì dùng đúng code thật trong NewsDao. */
+class FakeNewsDao : NewsDao {
+    private val articles = MutableStateFlow&lt;Map&lt;String, ArticleEntity&gt;&gt;(emptyMap())
+    private val favorites = MutableStateFlow&lt;Set&lt;String&gt;&gt;(emptySet())
+
+    private val rows = combine(articles, favorites) { byId, favoriteIds -&gt;
+        byId.values.sortedByDescending { it.publishedAt }.map { ArticleRow(it, it.id in favoriteIds) }
+    }
+
+    override fun observeFeed(language: String): Flow&lt;List&lt;ArticleRow&gt;&gt; =
+        rows.map { list -&gt; list.filter { it.article.language == language } }.distinctUntilChanged()
+
+    override fun observeFavorites(): Flow&lt;List&lt;ArticleRow&gt;&gt; =
+        rows.map { list -&gt; list.filter { it.isFavorite } }.distinctUntilChanged()
+
+    override fun observeArticle(id: String): Flow&lt;ArticleRow?&gt; =
+        rows.map { list -&gt; list.firstOrNull { it.article.id == id } }.distinctUntilChanged()
+
+    override suspend fun upsert(articles: List&lt;ArticleEntity&gt;) {
+        this.articles.value += articles.associateBy { it.id }
+    }
+
+    override suspend fun deleteStale(language: String, keepIds: List&lt;String&gt;) {
+        articles.value = articles.value.filterValues {
+            it.language != language || it.id in keepIds || it.id in favorites.value
+        }
+    }
+
+    override suspend fun addFavorite(favorite: FavoriteEntity) {
+        favorites.value += favorite.articleId
+    }
+
+    override suspend fun removeFavorite(articleId: String) {
+        favorites.value -= articleId
+    }
+}
+</code></pre></div>
+      <p>Phía mạng ta dùng Retrofit thật trỏ vào <b>MockWebServer</b>: một server HTTP nhỏ chạy ngay trên máy, bạn xếp sẵn câu trả lời vào hàng đợi.</p>
+<div class="code" data-src="/app/src/test/java/com/example/myapplication/course/p2/news/OfflineFirstNewsRepositoryTest.kt#setup"><div class="file">OfflineFirstNewsRepositoryTest.kt — chuẩn bị</div><pre><code>
+private val server = MockWebServer()
+private lateinit var repository: OfflineFirstNewsRepository
+
+@Before
+fun setUp() {
+    server.start()
+    val json = Json { ignoreUnknownKeys = true }
+    val service = Retrofit.Builder()
+        .baseUrl(server.url("/")) // Retrofit thật, chỉ đổi địa chỉ sang server trên máy
+        .addConverterFactory(json.asConverterFactory("application/json".toMediaType()))
+        .build()
+        .create(NewsService::class.java)
+    repository = OfflineFirstNewsRepository(RemoteHeadlinesRepository(service), FakeNewsDao())
+}
+
+@After
+fun tearDown() = server.close()
+
+private fun enqueueArticles(vararg ids: String) {
+    val items = ids.joinToString { id -&gt;
+        """{"id":"$id","title":"Bài $id","source":"Test","published_at":"2026-12-28T08:00:00Z","extra":1}"""
+    }
+    server.enqueue(MockResponse(body = """{"status":"ok","articles":[$items]}"""))
+}
+</code></pre></div><div class="code" data-src="/app/src/test/java/com/example/myapplication/course/p2/news/OfflineFirstNewsRepositoryTest.kt#turbine"><div class="file">OfflineFirstNewsRepositoryTest.kt — đường đọc và ghi</div><pre><code>
+@Test
+fun refresh_ghiVaoDatabase_nguoiQuanSatNhanDuLieuMoi() = runTest {
+    enqueueArticles("a", "b")
+
+    repository.observeFeed("vi").test {
+        assertTrue(awaitItem().isEmpty()) // database còn trống
+
+        repository.refresh("vi")
+
+        assertEquals(listOf("a", "b"), awaitItem().map { it.id })
+        cancelAndIgnoreRemainingEvents()
+    }
+    assertEquals("vi", server.takeRequest().url.queryParameter("lang"))
+}
+
+@Test
+fun refreshLoi_tinCuVanCon() = runTest {
+    enqueueArticles("a")
+    repository.refresh("vi")
+    server.enqueue(MockResponse(code = 500))
+
+    repository.observeFeed("vi").test {
+        assertEquals(listOf("a"), awaitItem().map { it.id })
+
+        val error = runCatching { repository.refresh("vi") }.exceptionOrNull()
+
+        assertTrue(error is HttpException)
+        expectNoEvents() // không ai ghi gì vào database
+    }
+}
+</code></pre></div><div class="code" data-src="/app/src/test/java/com/example/myapplication/course/p2/news/OfflineFirstNewsRepositoryTest.kt#favorites"><div class="file">OfflineFirstNewsRepositoryTest.kt — yêu thích</div><pre><code>
+@Test
+fun baiYeuThich_khongBiXoaKhiServerBoNo() = runTest {
+    enqueueArticles("a", "b")
+    repository.refresh("vi")
+    repository.setFavorite("a", true)
+    enqueueArticles("c") // server không còn a và b
+
+    repository.refresh("vi")
+
+    repository.observeFeed("vi").test {
+        val feed = awaitItem()
+        assertEquals(setOf("a", "c"), feed.map { it.id }.toSet())
+        assertTrue(feed.first { it.id == "a" }.isFavorite)
+        cancelAndIgnoreRemainingEvents()
+    }
+}
+</code></pre></div>
+      <p>Test thứ hai là lời hứa offline-first viết thành code: server trả 500, người quan sát không nhận thêm gì (<code>expectNoEvents</code>). Giới hạn cần biết: DAO giả không chạy SQL, nên một câu <code>@Query</code> viết sai vẫn qua test này. Muốn kiểm tra SQL và transaction thật, viết instrumented test với <code>Room.inMemoryDatabaseBuilder</code>, như <code>TaskDaoTest</code> ở <a href="04-room.html">bài 2.4</a>.</p>
+<div class="code terminal"><div class="file">Terminal</div><pre><code>
+./gradlew :app:testDebugUnitTest --tests "com.example.myapplication.course.p2.news.*"
+</code></pre></div>
+    </li>
+  </ol>
+
+  <h2>3. Chạy thử</h2>
+<div class="code terminal"><div class="file">Terminal</div><pre><code>
+./gradlew installDebug
+adb shell am start -S -n com.example.myapplication/.MainActivity --es demo 0210-final
+adb shell am start -S -n com.example.myapplication/.MainActivity --es demo 0210-detail
+</code></pre></div>
+  <div class="phones">
+    <figure class="phone-wrap">
+      <div class="phone"><img src="../assets/img/0210-final.png" alt="Danh sách tin với chip Tất cả, Yêu thích và nút tim trên mỗi thẻ"></div>
+      <figcaption><b>Hình 6.</b> Danh sách đọc từ database.<br><code>0210-final</code></figcaption>
+    </figure>
+    <figure class="phone-wrap">
+      <div class="phone"><img src="../assets/img/0210-detail.png" alt="Màn chi tiết với ảnh bìa, tiêu đề, nội dung và nút tim"></div>
+      <figcaption><b>Hình 7.</b> Chi tiết theo id.<br><code>0210-detail</code></figcaption>
+    </figure>
+    <figure class="phone-wrap">
+      <div class="phone"><video src="../assets/video/0210-final.mp4" controls muted loop playsinline></video></div>
+      <figcaption><b>Hình 8.</b> Kéo làm mới, đánh dấu yêu thích, lọc.<br><code>0210-final</code></figcaption>
+    </figure>
+  </div>
+  <p>Kịch bản thử offline-first, làm đúng thứ tự:</p>
+  <ol>
+    <li>Mở <code>0210-final</code>, đợi danh sách hiện.</li>
+    <li>Vào ⚙, bật "Giả lập mất mạng", quay lại, kéo xuống. Vòng xoay quay một lúc, Snackbar "Không có kết nối mạng…" hiện ra, <b>danh sách còn nguyên</b>.</li>
+    <li>Bấm tim một bài, chọn chip "Yêu thích": bài có ở đó dù đang "mất mạng".</li>
+    <li>Tắt hẳn app (vuốt khỏi danh sách gần đây) rồi mở lại: tin hiện ngay, trước khi request nào xong. Đó là database. Công tắc giả lập lúc này đã về tắt vì nó chỉ nằm trong bộ nhớ.</li>
+  </ol>
+  <p><b>Thử nghiệm:</b> kéo làm mới vài lần và nhìn bài "Tin cập nhật số …" đổi số tại chỗ. Nó giữ nguyên id nên <code>@Upsert</code> cập nhật dòng cũ. Vào cài đặt chọn English: danh sách đổi sang tin tiếng Anh; chọn lại tiếng Việt thì tin Việt hiện <b>ngay</b> từ database rồi mới làm mới.</p>
+  <p>Kiểm tra lịch nền: bấm "Chạy worker ngay" rồi xem Logcat với bộ lọc <code>tag:NewsRefresh</code>, bạn sẽ thấy dòng <code>Đã làm mới tin (vi)</code>. Worker định kỳ đợi đủ 6 giờ mới chạy lần đầu vì ta đặt <code>setInitialDelay</code> (mở app đã làm mới rồi). Để xem nó đã được đăng ký, mở App Inspection → Background Task Inspector trong Android Studio (vị trí menu có thể khác theo phiên bản), hoặc:</p>
+<div class="code terminal"><div class="file">Terminal</div><pre><code>
+adb shell dumpsys jobscheduler | grep -A3 com.example.myapplication
+</code></pre></div>
+  <h2>4. Lỗi thường gặp</h2>
+<details class="error"><summary>Bấm tim xong, kéo làm mới thì tim biến mất</summary><p>Cờ yêu thích đang nằm trong bảng tin, và dữ liệu server ghi đè lên nó. Tách bảng như bài này. Một biến thể khó thấy hơn: bảng riêng nhưng có khóa ngoại <code>CASCADE</code> và bạn ghi tin bằng <code>@Insert(onConflict = REPLACE)</code>. <code>REPLACE</code> của SQLite thực chất là xóa dòng cũ rồi chèn dòng mới, nên khóa ngoại có thể kéo theo việc xóa yêu thích. <code>@Upsert</code> cập nhật tại chỗ.</p></details>
+
+<details class="error"><summary>IllegalStateException: Room cannot verify the data integrity</summary><p>Thông báo tiếp: <code>Looks like you've changed schema but forgot to update the version number.</code> Bạn sửa entity trong khi máy vẫn giữ file <code>news.db</code> cũ. Trong lúc đang học: xóa dữ liệu app (<code>adb shell pm clear &lt;package&gt;</code>). App đã phát hành: tăng <code>version</code> và viết <code>Migration</code>.</p></details>
+
+<details class="error"><summary>IllegalStateException: There are multiple DataStores active for the same file</summary><p>Có hai instance trỏ cùng <code>news_settings</code>, thường do gọi <code>preferencesDataStore</code> bên trong class hoặc khai báo hai lần. Giữ đúng một khai báo top-level và để repository là <code>@Singleton</code>.</p></details>
+
+<details class="error"><summary>Logcat: WM-WorkerFactory: Could not instantiate …NewsRefreshWorker</summary><p>WorkManager đang dùng factory mặc định, không biết tiêm dependency. Kiểm tra: class Application cài <code>Configuration.Provider</code> và trả <code>HiltWorkerFactory</code>; manifest đã gỡ <code>WorkManagerInitializer</code>; có đủ <code>ksp(libs.androidx.hilt.compiler)</code> (khác với compiler của Dagger).</p></details>
+
+<details class="error"><summary>Vòng xoay pull-to-refresh quay mãi, hoặc kéo mà không có gì xảy ra</summary><p>Quay mãi: <code>isRefreshing</code> không về <code>false</code> ở nhánh lỗi. Đặt trạng thái kết thúc cho cả thành công lẫn thất bại. Kéo không ăn: nội dung bên trong không cuộn được (một <code>Box</code> hay <code>Column</code> trơn). Cho nó <code>verticalScroll</code> hoặc dùng <code>LazyColumn</code>.</p></details>
+
+<details class="error"><summary>Màn chi tiết không cập nhật tim sau khi bấm</summary><p>Màn đang hiển thị một bản chụp: object truyền qua route, hoặc giá trị đọc một lần bằng <code>first()</code>. Quan sát <code>Flow</code> từ DAO như <code>NewsDetailViewModel</code> và chỉ truyền id.</p></details>
+
+  <h2>5. Bài tập</h2>
+<div class="exercise"><div class="lv">Dễ</div><p>Dưới tiêu đề "Tin tức", hiện số bài yêu thích, ví dụ "2 bài đã lưu".</p>
+<details><summary>Gợi ý / lời giải</summary><p>Thêm <code>savedCount</code> vào <code>NewsListUiState</code>, lấy từ <code>repository.observeFavorites().map { it.size }</code> đưa thêm vào <code>combine</code>. Hiện bằng <code>title = { Column { Text("Tin tức"); Text("${state.savedCount} bài đã lưu", style = MaterialTheme.typography.labelMedium) } }</code>. Kiểm tra: bấm tim, số tăng ngay mà bạn không viết dòng "cập nhật số" nào.</p></details>
+</div>
+
+<div class="exercise"><div class="lv">Trung bình</div><p>Nhớ bộ lọc "Yêu thích" qua các lần mở app.</p>
+<details><summary>Gợi ý / lời giải</summary><p>Thêm <code>favoritesOnly: Boolean</code> vào <code>NewsSettings</code>, một key và hàm ghi trong repository (bài 2.5). Trong ViewModel, bỏ <code>MutableStateFlow</code> và lấy từ <code>settings.settings.map { it.favoritesOnly }.distinctUntilChanged()</code>; <code>showFavoritesOnly</code> thành lời gọi <code>suspend</code> trong <code>viewModelScope</code>. Kiểm tra: chọn chip, tắt app, mở lại. Nhớ cập nhật repository giả trong test nếu có.</p></details>
+</div>
+
+<div class="exercise"><div class="lv">Khó</div><p>Màn chi tiết hiện vòng quay mãi nếu bài bị server gỡ trong lúc bạn đang xem. Hãy phân biệt "đang đọc database" và "không còn bài này", rồi viết test cho phía Repository.</p>
+<details><summary>Gợi ý / lời giải</summary><div class="code"><div class="file">NewsDetail.kt</div><pre><code>
+sealed interface DetailUiState {
+    data object Loading : DetailUiState
+    data object Missing : DetailUiState
+    data class Ready(val article: Article) : DetailUiState
+}
+
+val uiState = repository.observeArticle(id)
+    .map { if (it == null) DetailUiState.Missing else DetailUiState.Ready(it) }
+    .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), DetailUiState.Loading)
+</code></pre></div><p><code>Loading</code> chỉ là giá trị ban đầu của <code>stateIn</code>; <code>null</code> từ database nghĩa là thật sự không có. Lưu ý: với demo mở thẳng chi tiết khi database còn trống, bạn sẽ thấy <code>Missing</code> trong chốc lát, hãy tự quyết định cách xử lý. Test: <code>refresh</code> với bài <code>a</code>, thu <code>observeArticle("a")</code> bằng Turbine, <code>refresh</code> lần hai không còn <code>a</code>, đòi <code>awaitItem()</code> là <code>null</code>.</p></details>
+</div>
+
+  <h2>Tổng kết Phần 2</h2>
+  <p>So với bài 2.9, tầng mạng không đổi một dòng; phần thêm vào nằm phía sau interface Repository. Đó là lợi ích của việc chia lớp mà bạn chỉ thấy khi yêu cầu đổi. Cái giá cũng rõ: ba kiểu cho một bài báo, nhiều file, nhiều chỗ phải sửa khi thêm một trường. Với app chỉ hiện một màn dữ liệu không cần offline, bản 2.9 là đủ. Phần 3 đi tiếp: tách module, phân trang danh sách dài bằng Paging, và test sâu hơn.</p>
+
+  <h2>6. Tự kiểm tra</h2>
+<ul class="checklist">
+  <li><label><input type="checkbox"> Tôi giải thích được vì sao màn hình chỉ đọc từ database và mạng chỉ ghi.</label></li>
+  <li><label><input type="checkbox"> Tôi biết vì sao UiState của bài này là data class chứ không còn là <code>sealed interface</code>.</label></li>
+  <li><label><input type="checkbox"> Tôi nói được vai trò của <code>@Upsert</code>, <code>@Transaction</code> và bảng <code>favorites</code> riêng.</label></li>
+  <li><label><input type="checkbox"> Tôi truyền id qua navigation và giải thích được vì sao không truyền object.</label></li>
+  <li><label><input type="checkbox"> Tôi đặt được công việc định kỳ unique và chọn đúng <code>retry</code> hay <code>failure</code>.</label></li>
+  <li><label><input type="checkbox"> Tôi viết được test cho Repository và biết DAO giả không kiểm tra được gì.</label></li>
+</ul>
+  <div class="pager" id="pager"></div>
+</main>
+<script src="../assets/course.js"></script>
+</body>
+</html>

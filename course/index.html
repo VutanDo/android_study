@@ -1,0 +1,75 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Khóa học Android từ cơ bản đến chuyên sâu</title>
+<link rel="stylesheet" href="assets/style.css">
+</head>
+<body data-root="">
+<nav class="sidebar" id="sidebar"></nav>
+<main>
+  <div class="breadcrumb">Trang chủ</div>
+  <h1>Khóa học Android: từ cơ bản đến chuyên sâu</h1>
+  <p class="lead">Kotlin + Jetpack Compose + kiến trúc Android hiện đại. Mỗi bài đều có hình minh họa, code chạy thật trên emulator và bài tập kèm lời giải.</p>
+  <div class="meta"><span class="tag">Kotlin 2.5</span><span class="tag">Compose · Material 3</span><span class="tag">Android 15+</span></div>
+
+  <h2>Lộ trình</h2>
+  <figure class="diagram">
+    <svg viewBox="0 0 860 150" width="860" role="img" aria-label="Lộ trình 5 phần của khóa học">
+      <defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8a93a6"/></marker></defs>
+      <g font-size="14" text-anchor="middle" font-family="sans-serif">
+        <rect x="10"  y="35" width="140" height="80" rx="12" fill="#cfe9dc" stroke="#2e7d5b" stroke-width="2"/>
+        <text x="80" y="68" font-weight="700" fill="#1d2330">Phần 0</text><text x="80" y="90" fill="#1d2330">Chuẩn bị</text>
+        <rect x="185" y="35" width="140" height="80" rx="12" fill="#cfe9dc" stroke="#2e7d5b" stroke-width="2"/>
+        <text x="255" y="68" font-weight="700" fill="#1d2330">Phần 1</text><text x="255" y="90" fill="#1d2330">Cơ bản</text>
+        <rect x="360" y="35" width="140" height="80" rx="12" fill="#d6e4fb" stroke="#2f6fd6" stroke-width="2"/>
+        <text x="430" y="68" font-weight="700" fill="#1d2330">Phần 2</text><text x="430" y="90" fill="#1d2330">Trung cấp</text>
+        <rect x="535" y="35" width="140" height="80" rx="12" fill="#f8e6c4" stroke="#b7791f" stroke-width="2"/>
+        <text x="605" y="68" font-weight="700" fill="#1d2330">Phần 3</text><text x="605" y="90" fill="#1d2330">Nâng cao</text>
+        <rect x="710" y="35" width="140" height="80" rx="12" fill="#f6d5d0" stroke="#c0392b" stroke-width="2"/>
+        <text x="780" y="68" font-weight="700" fill="#1d2330">Phần 4</text><text x="780" y="90" fill="#1d2330">Chuyên sâu</text>
+      </g>
+      <g stroke="#8a93a6" stroke-width="2" marker-end="url(#a)">
+        <line x1="150" y1="75" x2="183" y2="75"/><line x1="325" y1="75" x2="358" y2="75"/>
+        <line x1="500" y1="75" x2="533" y2="75"/><line x1="675" y1="75" x2="708" y2="75"/>
+      </g>
+      <g font-size="12" text-anchor="middle" fill="#8a93a6" font-family="sans-serif">
+        <text x="255" y="140">🛠 App Notes</text><text x="430" y="140">🛠 App tin tức offline</text><text x="780" y="140">🛠 Capstone</text>
+      </g>
+    </svg>
+    <figcaption><b>Hình 1.</b> Mỗi phần kết thúc bằng một dự án thực chiến dùng lại kiến thức của các phần trước.</figcaption>
+  </figure>
+
+  <h2>Cách học hiệu quả</h2>
+  <ol class="steps">
+    <li><b>Đọc phần Khái niệm</b>, xem kỹ hình minh họa và tự giải thích lại bằng lời của mình.</li>
+    <li><b>Gõ lại code</b> thay vì copy. Chạy trên emulator, rồi sửa thử từng dòng xem kết quả thay đổi thế nào.</li>
+    <li><b>Mở demo có sẵn</b> trong app của project này. Danh sách demo hiện ngay khi mở app, hoặc mở thẳng bằng:
+      <div class="code terminal"><div class="file">Terminal</div><pre><code>
+./gradlew installDebug
+adb shell am start -n com.example.myapplication/.MainActivity --es demo 0104-modifier-order
+      </code></pre></div></li>
+    <li><b>Làm bài tập</b> theo 3 mức Dễ → Trung bình → Khó. Chỉ mở lời giải sau khi đã tự làm thử.</li>
+    <li><b>Tick checklist</b> cuối bài. Trình duyệt sẽ ghi nhớ tiến độ của bạn.</li>
+  </ol>
+
+  <h2>Nội dung</h2>
+  <div id="toc"></div>
+</main>
+<script src="assets/course.js"></script>
+<script>
+  // Thẻ bài học trên trang chủ, sinh từ COURSE trong course.js
+  document.getElementById("toc").innerHTML = COURSE.map(p =>
+    `<h3>${p.part}${p.soon ? " <small style='color:var(--muted)'>· sắp có</small>" : ""}</h3><div class="cards">` +
+    p.lessons.map(l => {
+      const no = `Bài ${+l.id.slice(0, 2)}.${+l.id.slice(2)}`;
+      const done = localStorage.getItem(`done-${l.id}`) === "1";
+      return l.file
+        ? `<a class="card${done ? " done" : ""}" href="${l.file}"><small>${no}</small><br><b>${l.title}</b></a>`
+        : `<div class="card soon"><small>${no}</small><br><b>${l.title}</b></div>`;
+    }).join("") +
+    `</div>`).join("");
+</script>
+</body>
+</html>

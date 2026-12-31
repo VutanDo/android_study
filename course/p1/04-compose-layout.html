@@ -1,0 +1,595 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bài 1.4 · Compose: Composable, Modifier, Layout — Khóa học Android</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body data-root="../" data-lesson="0104">
+<nav class="sidebar" id="sidebar"></nav>
+<main>
+<div class="breadcrumb">Phần 1 · Cơ bản › Bài 4</div>
+<h1>Compose: Composable, Modifier, Layout</h1>
+<p class="lead">Dựng giao diện bằng cách mô tả nó, và hiểu Compose biến lời mô tả đó thành điểm ảnh trên màn hình ra sao.</p>
+<div class="meta"><span class="tag">Cơ bản</span><span class="tag">⏱ 120 phút</span></div>
+<div class="goals"><h3>🎯 Sau bài này bạn sẽ</h3><ul>
+<li>Giải thích được UI declarative khác imperative ở đâu và composable thực sự làm gì khi chạy.</li>
+<li>Kể được ba phase composition, layout, drawing và việc của từng phase.</li>
+<li>Đoán đúng kết quả của một chuỗi Modifier trước khi chạy.</li>
+<li>Giải thích được một phần tử có kích thước đó vì constraints nào.</li>
+<li>Dựng được màn hình bằng Row, Column, Box, weight và Scaffold trong app của chính bạn.</li>
+</ul></div>
+
+<h2>1. Khái niệm</h2>
+
+<h3>Vấn đề: giữ giao diện khớp với dữ liệu</h3>
+<p>Một màn hình giỏ hàng có ba chỗ phụ thuộc vào số món: huy hiệu trên icon giỏ, dòng tổng tiền và nút “Thanh toán” (bị khóa khi giỏ rỗng). Với cách làm cũ của Android (file XML cộng với <code>View</code>), bạn tạo giao diện một lần, rồi mỗi khi dữ liệu đổi thì tự đi tìm từng View để sửa. Đây là kiểu <b>imperative</b> (mệnh lệnh): bạn ra lệnh cho từng thứ phải đổi thế nào.</p>
+<div class="code"><div class="file">Kiểu View cũ</div><pre><code>
+fun addItem(item: Item) {
+    cart.add(item)
+    badge.text = cart.size.toString()
+    total.text = "${cart.sumOf { it.price }}k"
+    // Quên dòng dưới đây: giỏ có hàng mà nút Thanh toán vẫn mờ
+    // payButton.isEnabled = cart.isNotEmpty()
+}
+</code></pre></div>
+<p>Lỗi ở đây không phải do bạn cẩu thả mà do cách tổ chức: số chỗ phải nhớ cập nhật bằng số hàm sửa dữ liệu nhân với số View phụ thuộc. App càng lớn, tích đó càng khó giữ trong đầu.</p>
+<p><b>Jetpack Compose</b> đi theo hướng <b>declarative</b> (khai báo): bạn viết một hàm trả lời câu hỏi “với dữ liệu này thì màn hình trông thế nào?”. Dữ liệu đổi, Compose gọi lại hàm đó và tự tìm ra phần nào cần cập nhật. Bạn không còn viết dòng nào kiểu “đi sửa cái nút”. Hãy nghĩ tới việc gọi món: bạn nói “một đĩa trứng ốp la” chứ không đứng cạnh bếp chỉ từng thao tác. Phép so sánh dừng ở chỗ này: Compose không nấu lại cả đĩa khi bạn chỉ xin thêm muối, nó chỉ làm lại phần có liên quan (bài 1.5 nói kỹ).</p>
+<figure class="diagram"><svg viewBox="0 0 600 290" width="600" role="img" aria-label="Imperative: ra lệnh sửa từng View. Declarative: mô tả giao diện theo dữ liệu."><text x="150" y="22" text-anchor="middle" font-size="15" fill="currentColor" font-weight="700">Imperative (View + XML)</text><text x="450" y="22" text-anchor="middle" font-size="15" fill="currentColor" font-weight="700">Declarative (Compose)</text><rect x="90" y="40" width="120" height="40" rx="8" fill="#fdf3e1" stroke="#b7791f" stroke-width="2"/><text x="150.0" y="64.55" text-anchor="middle" font-size="13" fill="#1d2330" font-weight="700">Dữ liệu đổi</text><line x1="150" y1="80" x2="150" y2="105" stroke="#7b8497" stroke-width="2"/><polygon points="150.0,105.0 154.3,96.0 145.7,96.0" fill="#7b8497"/><rect x="30" y="108" width="240" height="36" rx="8" fill="#eceef3" stroke="#5b6475" stroke-width="2"/><text x="150.0" y="130.2" text-anchor="middle" font-size="12" fill="#1d2330" font-weight="700">findViewById(R.id.title)</text><line x1="150" y1="144" x2="150" y2="160" stroke="#7b8497" stroke-width="2"/><polygon points="150.0,160.0 154.3,151.0 145.7,151.0" fill="#7b8497"/><rect x="30" y="162" width="240" height="36" rx="8" fill="#eceef3" stroke="#5b6475" stroke-width="2"/><text x="150.0" y="184.2" text-anchor="middle" font-size="12" fill="#1d2330" font-weight="700">title.text = "..."</text><line x1="150" y1="198" x2="150" y2="214" stroke="#7b8497" stroke-width="2"/><polygon points="150.0,214.0 154.3,205.0 145.7,205.0" fill="#7b8497"/><rect x="30" y="216" width="240" height="36" rx="8" fill="#eceef3" stroke="#5b6475" stroke-width="2"/><text x="150.0" y="238.2" text-anchor="middle" font-size="12" fill="#1d2330" font-weight="700">button.isEnabled = false</text><text x="150" y="276" text-anchor="middle" font-size="13" fill="currentColor">Bạn tự sửa TỪNG View</text><rect x="390" y="40" width="120" height="40" rx="8" fill="#fdf3e1" stroke="#b7791f" stroke-width="2"/><text x="450.0" y="64.55" text-anchor="middle" font-size="13" fill="#1d2330" font-weight="700">Dữ liệu đổi</text><line x1="450" y1="80" x2="450" y2="120" stroke="#7b8497" stroke-width="2"/><polygon points="450.0,120.0 454.3,111.0 445.7,111.0" fill="#7b8497"/><rect x="360" y="123" width="180" height="54" rx="8" fill="#e3f3ea" stroke="#2e7d5b" stroke-width="2"/><text x="450.0" y="146.25" text-anchor="middle" font-size="15" fill="#1d2330" font-weight="700">UI = f(dữ liệu)</text><text x="450.0" y="164.25" text-anchor="middle" font-size="12" fill="#1d2330">gọi lại hàm Composable</text><line x1="450" y1="177" x2="450" y2="213" stroke="#7b8497" stroke-width="2"/><polygon points="450.0,213.0 454.3,204.0 445.7,204.0" fill="#7b8497"/><rect x="390" y="216" width="120" height="36" rx="8" fill="#e8f0fd" stroke="#2f6fd6" stroke-width="2"/><text x="450.0" y="238.55" text-anchor="middle" font-size="13" fill="#1d2330" font-weight="700">UI mới</text><text x="450" y="276" text-anchor="middle" font-size="13" fill="currentColor">Compose tự cập nhật</text><line x1="300" y1="10" x2="300" y2="285" stroke="#7b8497" stroke-width="2" stroke-dasharray="5 4"/></svg><figcaption><b>Hình 1.</b> Imperative: tự sửa từng View. Declarative: mô tả giao diện theo dữ liệu, Compose lo việc cập nhật.</figcaption></figure>
+
+<h3>@Composable thực sự làm gì?</h3>
+<p><code>@Composable</code> là annotation (nhãn đánh dấu) báo cho trình biên dịch Compose xử lý hàm này khác hàm thường. Một composable thường không trả về gì. Khi được gọi, nó <b>ghi nhận một mảnh giao diện</b> vào cây mà Compose đang dựng. Vì thế thứ tự gọi chính là thứ tự xuất hiện:</p>
+<div class="code"><div class="file">Kotlin</div><pre><code>
+@Composable
+fun Greeting(name: String) {          // tên viết hoa như danh từ
+    Column {
+        Text("Xin chào $name")        // nút thứ nhất trong Column
+        if (name.isBlank()) {
+            Text("Bạn chưa nhập tên") // chỉ có mặt khi điều kiện đúng
+        }
+    }
+}
+</code></pre></div>
+<p>Để ý câu <code>if</code>: trong Compose không có lệnh “ẩn View”. Muốn một thứ biến mất thì đơn giản là đừng gọi nó. Vòng <code>for</code>, <code>when</code> cũng dùng được như Kotlin bình thường.</p>
+<p>Đằng sau, trình biên dịch thêm cho mỗi composable một tham số ẩn (<code>Composer</code>) để ghi lại “hàm này được gọi ở vị trí nào, với tham số gì”. Đó là lý do composable <b>chỉ gọi được từ một composable khác</b>: hàm thường không có Composer để truyền xuống. Toàn bộ các lời gọi lồng nhau tạo thành <b>composition tree</b> (cây thành phần), giống cây thư mục: cha chứa con.</p>
+<figure class="diagram"><svg viewBox="0 0 600 370" width="600" role="img" aria-label="Cây composition của một thẻ hồ sơ: mỗi nút là một composable."><rect x="230" y="10" width="140" height="38" rx="8" fill="#e3f3ea" stroke="#2e7d5b" stroke-width="2"/><text x="300.0" y="33.55" text-anchor="middle" font-size="13" fill="#1d2330" font-weight="700">ProfileScreen</text><line x1="300" y1="48" x2="300" y2="68" stroke="#7b8497" stroke-width="2"/><polygon points="300.0,68.0 304.3,59.0 295.7,59.0" fill="#7b8497"/><rect x="245" y="70" width="110" height="38" rx="8" fill="#e8f0fd" stroke="#2f6fd6" stroke-width="2"/><text x="300.0" y="93.55" text-anchor="middle" font-size="13" fill="#1d2330" font-weight="700">Card</text><line x1="300" y1="108" x2="300" y2="128" stroke="#7b8497" stroke-width="2"/><polygon points="300.0,128.0 304.3,119.0 295.7,119.0" fill="#7b8497"/><rect x="245" y="130" width="110" height="38" rx="8" fill="#fdf3e1" stroke="#b7791f" stroke-width="2"/><text x="300.0" y="153.55" text-anchor="middle" font-size="13" fill="#1d2330" font-weight="700">Column</text><line x1="300" y1="168" x2="120" y2="198" stroke="#7b8497" stroke-width="2"/><polygon points="120.0,198.0 129.6,200.8 128.2,192.2" fill="#7b8497"/><line x1="300" y1="168" x2="300" y2="198" stroke="#7b8497" stroke-width="2"/><polygon points="300.0,198.0 304.3,189.0 295.7,189.0" fill="#7b8497"/><line x1="300" y1="168" x2="480" y2="198" stroke="#7b8497" stroke-width="2"/><polygon points="480.0,198.0 471.8,192.2 470.4,200.8" fill="#7b8497"/><rect x="70" y="200" width="100" height="36" rx="8" fill="#fdf3e1" stroke="#b7791f" stroke-width="2"/><text x="120.0" y="222.55" text-anchor="middle" font-size="13" fill="#1d2330" font-weight="700">Row</text><rect x="250" y="200" width="100" height="36" rx="8" fill="#eceef3" stroke="#5b6475" stroke-width="2"/><text x="300.0" y="222.55" text-anchor="middle" font-size="13" fill="#1d2330" font-weight="700">Spacer</text><rect x="430" y="200" width="100" height="36" rx="8" fill="#fdf3e1" stroke="#b7791f" stroke-width="2"/><text x="480.0" y="222.55" text-anchor="middle" font-size="13" fill="#1d2330" font-weight="700">Row</text><line x1="120" y1="236" x2="55" y2="268" stroke="#7b8497" stroke-width="2"/><polygon points="55.0,268.0 65.0,267.9 61.2,260.1" fill="#7b8497"/><line x1="120" y1="236" x2="175" y2="268" stroke="#7b8497" stroke-width="2"/><polygon points="175.0,268.0 169.4,259.7 165.0,267.2" fill="#7b8497"/><line x1="480" y1="236" x2="425" y2="268" stroke="#7b8497" stroke-width="2"/><polygon points="425.0,268.0 435.0,267.2 430.6,259.7" fill="#7b8497"/><line x1="480" y1="236" x2="545" y2="268" stroke="#7b8497" stroke-width="2"/><polygon points="545.0,268.0 538.8,260.1 535.0,267.9" fill="#7b8497"/><rect x="10" y="270" width="90" height="34" rx="8" fill="#eceef3" stroke="#5b6475" stroke-width="2"/><text x="55.0" y="291.2" text-anchor="middle" font-size="12" fill="#1d2330" font-weight="700">Image</text><rect x="130" y="270" width="90" height="34" rx="8" fill="#fdf3e1" stroke="#b7791f" stroke-width="2"/><text x="175.0" y="291.2" text-anchor="middle" font-size="12" fill="#1d2330" font-weight="700">Column</text><rect x="380" y="270" width="90" height="34" rx="8" fill="#eceef3" stroke="#5b6475" stroke-width="2"/><text x="425.0" y="291.2" text-anchor="middle" font-size="12" fill="#1d2330" font-weight="700">Button</text><rect x="498" y="270" width="96" height="34" rx="8" fill="#eceef3" stroke="#5b6475" stroke-width="2"/><text x="546.0" y="291.2" text-anchor="middle" font-size="12" fill="#1d2330" font-weight="700">Outlined…</text><line x1="175" y1="304" x2="135" y2="328" stroke="#7b8497" stroke-width="2"/><polygon points="135.0,328.0 145.0,327.1 140.5,319.6" fill="#7b8497"/><line x1="175" y1="304" x2="215" y2="328" stroke="#7b8497" stroke-width="2"/><polygon points="215.0,328.0 209.5,319.6 205.0,327.1" fill="#7b8497"/><rect x="95" y="330" width="80" height="30" rx="8" fill="#eceef3" stroke="#5b6475" stroke-width="2"/><text x="135.0" y="349.2" text-anchor="middle" font-size="12" fill="#1d2330" font-weight="700">Text</text><rect x="185" y="330" width="80" height="30" rx="8" fill="#eceef3" stroke="#5b6475" stroke-width="2"/><text x="225.0" y="349.2" text-anchor="middle" font-size="12" fill="#1d2330" font-weight="700">Text</text></svg><figcaption><b>Hình 2.</b> Cây composition của một thẻ hồ sơ: mỗi nút là một lời gọi composable.</figcaption></figure>
+<p>Hệ quả quan trọng: Compose có thể gọi một composable nhiều lần, ở bất kỳ lúc nào, hoặc bỏ qua nó. Thân composable chỉ nên mô tả giao diện. Đừng ghi file, gọi mạng hay tăng một biến đếm toàn cục ở đó, vì bạn không kiểm soát được số lần chạy.</p>
+
+<h3>Từ hàm đến điểm ảnh: ba phase</h3>
+<p>Gọi hàm xong chưa có gì hiện lên màn hình. Mỗi khung hình (frame), Compose đi qua ba <b>phase</b> (giai đoạn) theo đúng thứ tự:</p>
+<ol>
+<li><b>Composition</b> — <i>vẽ cái gì?</i> Compose chạy các composable và dựng ra cây node: có một Column, trong đó có hai Text.</li>
+<li><b>Layout</b> — <i>to bao nhiêu, đặt ở đâu?</i> Mỗi node đo các con, quyết định kích thước của mình, rồi đặt con vào tọa độ.</li>
+<li><b>Drawing</b> — <i>tô thế nào?</i> Từng node vẽ nền, viền, chữ, ảnh lên canvas.</li>
+</ol>
+<figure class="diagram"><svg viewBox="0 0 660 210" width="660" role="img" aria-label="Ba phase composition, layout, drawing nối tiếp nhau, mỗi phase có đầu vào và đầu ra"><defs><marker id="m04f1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8a93a6"/></marker></defs><g font-family="sans-serif"><rect x="10" y="60" width="120" height="60" rx="8" fill="#eef0f4" stroke="#8a93a6" stroke-width="2"/><text x="70" y="85" text-anchor="middle" font-size="14" fill="#1d2330" font-weight="700">Dữ liệu</text><text x="70" y="105" text-anchor="middle" font-size="12" fill="#1d2330">state, tham số</text><rect x="180" y="60" width="130" height="60" rx="8" fill="#d6e4fb" stroke="#2f6fd6" stroke-width="2"/><text x="245" y="85" text-anchor="middle" font-size="14" fill="#1d2330" font-weight="700">Composition</text><text x="245" y="105" text-anchor="middle" font-size="12" fill="#1d2330">vẽ cái gì?</text><rect x="350" y="60" width="130" height="60" rx="8" fill="#f8e6c4" stroke="#b7791f" stroke-width="2"/><text x="415" y="85" text-anchor="middle" font-size="14" fill="#1d2330" font-weight="700">Layout</text><text x="415" y="105" text-anchor="middle" font-size="12" fill="#1d2330">to và ở đâu?</text><rect x="520" y="60" width="130" height="60" rx="8" fill="#cfe9dc" stroke="#2e7d5b" stroke-width="2"/><text x="585" y="85" text-anchor="middle" font-size="14" fill="#1d2330" font-weight="700">Drawing</text><text x="585" y="105" text-anchor="middle" font-size="12" fill="#1d2330">tô thế nào?</text><line x1="130" y1="90" x2="178" y2="90" stroke="#8a93a6" stroke-width="2" marker-end="url(#m04f1)"/><line x1="310" y1="90" x2="348" y2="90" stroke="#8a93a6" stroke-width="2" marker-end="url(#m04f1)"/><line x1="480" y1="90" x2="518" y2="90" stroke="#8a93a6" stroke-width="2" marker-end="url(#m04f1)"/><text x="245" y="145" text-anchor="middle" font-size="13" fill="currentColor">kết quả: cây node</text><text x="415" y="145" text-anchor="middle" font-size="13" fill="currentColor">kết quả: kích thước, vị trí</text><text x="585" y="145" text-anchor="middle" font-size="13" fill="currentColor">kết quả: điểm ảnh</text><text x="330" y="190" text-anchor="middle" font-size="13" fill="currentColor">Phase trước đổi thì phase sau phải làm lại; chiều ngược thì không</text></g></svg><figcaption><b>Hình 3.</b> Mỗi frame đi qua ba phase. Đổi dữ liệu chỉ ảnh hưởng tới phase đã đọc dữ liệu đó và các phase sau nó.</figcaption></figure>
+<p>Tách ba phase ra để làm gì? Để tiết kiệm. Nếu chỉ có <i>màu nền</i> thay đổi liên tục (ví dụ hiệu ứng nhấp nháy), về nguyên tắc chỉ cần vẽ lại, không cần chạy lại composable hay đo lại. Compose làm được điều đó khi giá trị đổi được đọc <b>bên trong</b> một lambda thuộc phase sau, ví dụ <code>drawBehind { … }</code> (drawing) hay <code>offset { … }</code> (layout):</p>
+<div class="code"><div class="file">Kotlin</div><pre><code>
+// Đọc trong composition: mỗi lần color đổi, composable chạy lại
+Box(Modifier.background(color))
+
+// Đọc trong drawing: color đổi chỉ làm vẽ lại
+Box(Modifier.drawBehind { drawRect(color) })
+</code></pre></div>
+<p>Ở giai đoạn này bạn chỉ cần nhớ mô hình; chuyện đo và tối ưu nằm ở bài 3.7. Đừng vội viết mọi thứ bằng <code>drawBehind</code>: <code>background</code> đọc dễ hơn và đủ tốt cho giá trị ít đổi.</p>
+
+<h3>Constraints: cha ra giới hạn, con chọn kích thước</h3>
+<p>Đây là quy tắc giải thích gần hết các câu hỏi “vì sao nó to thế / bé thế”. Trong phase layout, cha đưa cho mỗi con một <b>constraints</b> (ràng buộc) gồm bốn số: rộng tối thiểu, rộng tối đa, cao tối thiểu, cao tối đa. Con chọn một kích thước trong khoảng đó và báo lại. Sau đó cha quyết định đặt con ở đâu.</p>
+<figure class="diagram"><svg viewBox="0 0 640 270" width="640" role="img" aria-label="Cha gửi constraints xuống, con trả kích thước lên, cha đặt vị trí"><defs><marker id="m04f2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8a93a6"/></marker></defs><g font-family="sans-serif"><rect x="220" y="15" width="200" height="60" rx="8" fill="#d6e4fb" stroke="#2f6fd6" stroke-width="2"/><text x="320" y="40" text-anchor="middle" font-size="14" fill="#1d2330" font-weight="700">Cha: Column</text><text x="320" y="60" text-anchor="middle" font-size="12" fill="#1d2330">rộng 0..360, cao 0..800</text><rect x="40" y="180" width="200" height="60" rx="8" fill="#cfe9dc" stroke="#2e7d5b" stroke-width="2"/><text x="140" y="205" text-anchor="middle" font-size="14" fill="#1d2330" font-weight="700">Con 1: Text</text><text x="140" y="225" text-anchor="middle" font-size="12" fill="#1d2330">chọn 120 × 24</text><rect x="400" y="180" width="200" height="60" rx="8" fill="#cfe9dc" stroke="#2e7d5b" stroke-width="2"/><text x="500" y="205" text-anchor="middle" font-size="14" fill="#1d2330" font-weight="700">Con 2: Button</text><text x="500" y="225" text-anchor="middle" font-size="12" fill="#1d2330">chọn 100 × 48</text><line x1="250" y1="75" x2="120" y2="178" stroke="#8a93a6" stroke-width="2" marker-end="url(#m04f2)"/><line x1="170" y1="178" x2="290" y2="78" stroke="#8a93a6" stroke-width="2" marker-end="url(#m04f2)"/><line x1="390" y1="75" x2="500" y2="178" stroke="#8a93a6" stroke-width="2" marker-end="url(#m04f2)"/><line x1="450" y1="178" x2="340" y2="78" stroke="#8a93a6" stroke-width="2" marker-end="url(#m04f2)"/><text x="120" y="110" text-anchor="middle" font-size="13" fill="currentColor">1. constraints ↓</text><text x="235" y="160" text-anchor="middle" font-size="13" fill="currentColor">2. kích thước ↑</text><text x="320" y="262" text-anchor="middle" font-size="13" fill="currentColor">3. Column đặt Text ở y=0, Button ở y=24</text></g></svg><figcaption><b>Hình 4.</b> Constraints đi xuống, kích thước đi lên, vị trí do cha quyết định. Mỗi con chỉ được đo một lần trong một lượt layout.</figcaption></figure>
+<p>Hai đặc điểm nên nhớ. Thứ nhất, Compose <b>đo mỗi con đúng một lần</b> trong một lượt; gọi đo lần hai trong một custom layout sẽ ném lỗi. Nhờ vậy cây sâu bao nhiêu thì chi phí đo cũng chỉ tăng tuyến tính (khi một layout cần biết trước cỡ con, Compose có cơ chế riêng gọi là intrinsic measurement, hiếm khi bạn cần). Thứ hai, constraints có thể là <b>vô hạn</b>: bên trong một Column cuộn dọc, chiều cao tối đa là vô cực, vì nội dung được phép dài tùy ý.</p>
+<p>Các Modifier kích thước thực chất là phép sửa constraints trước khi chuyển tiếp xuống dưới:</p>
+<table><tr><th>Modifier</th><th>Làm gì với constraints</th></tr>
+<tr><td><code>fillMaxWidth()</code></td><td>Đặt min rộng = max rộng (nếu max hữu hạn): chiếm trọn bề ngang cha cho phép.</td></tr>
+<tr><td><code>size(200.dp)</code></td><td><i>Mong muốn</i> min = max = 200dp, nhưng bị ép vào khoảng cha cho.</td></tr>
+<tr><td><code>requiredSize(200.dp)</code></td><td>Ép đúng 200dp dù cha cho ít hơn; phần thừa tràn ra ngoài.</td></tr>
+<tr><td><code>widthIn(max = 480.dp)</code></td><td>Chỉ chặn trên, còn lại để nội dung tự quyết.</td></tr>
+<tr><td>(không gì cả)</td><td>Phần lớn thành phần “wrap content”: to vừa đủ nội dung.</td></tr></table>
+<p>Vì <code>size</code> chỉ là mong muốn trong khuôn khổ cha, viết <code>Modifier.size(50.dp).size(100.dp)</code> cho ra 50dp: modifier đứng trước đã chốt min = max = 50, modifier sau không vượt ra được.</p>
+
+<h3>Modifier: một chuỗi lớp bọc, thứ tự là nghĩa</h3>
+<p><code>Modifier</code> (bộ điều chỉnh) quyết định kích thước, khoảng đệm, nền, viền, hành vi bấm của một thành phần. Nó là một <b>danh sách có thứ tự</b>. Mỗi mắt xích bọc quanh những mắt xích phía sau, như gói quà nhiều lớp: lớp viết trước nằm ngoài. Constraints đi từ ngoài vào trong, kích thước trả từ trong ra ngoài, và mỗi modifier vẽ trên đúng vùng của lớp nó.</p>
+<figure class="diagram"><svg viewBox="0 0 600 185" width="600" role="img" aria-label="Cùng hai lệnh, đổi thứ tự là ra hai kết quả khác nhau."><text x="150" y="22" text-anchor="middle" font-size="13" fill="currentColor" font-weight="700">.background().padding(24.dp)</text><text x="450" y="22" text-anchor="middle" font-size="13" fill="currentColor" font-weight="700">.padding(24.dp).background()</text><rect x="60" y="40" width="180" height="110" rx="0" fill="#81c784" stroke="#2e7d32" stroke-width="2"/><rect x="100" y="70" width="100" height="50" rx="0" fill="#ffffff" stroke="#5b6475" stroke-width="2"/><text x="150.0" y="99.55" text-anchor="middle" font-size="13" fill="#1d2330" font-weight="700">Xin chào</text><text x="150" y="172" text-anchor="middle" font-size="13" fill="currentColor">Nền phủ cả vùng đệm</text><rect x="360" y="40" width="180" height="110" rx="0" fill="#eceef3" stroke="#5b6475" stroke-width="2" stroke-dasharray="5 4"/><rect x="400" y="70" width="100" height="50" rx="0" fill="#81c784" stroke="#2e7d32" stroke-width="2"/><text x="450.0" y="99.55" text-anchor="middle" font-size="13" fill="#1d2330" font-weight="700">Xin chào</text><text x="450" y="172" text-anchor="middle" font-size="13" fill="currentColor">Vùng đệm trong suốt (giống margin)</text></svg><figcaption><b>Hình 5.</b> Cùng hai lệnh, đổi thứ tự là ra hai kết quả: nền phủ lên phần đệm hoặc không.</figcaption></figure>
+<p>Lần theo ví dụ <code>background(green).padding(24.dp)</code>: background bọc ngoài nên vùng của nó gồm cả 24dp đệm, tô xanh hết. Đảo lại, <code>padding(24.dp).background(green)</code>: padding ăn mất 24dp trước, background nhận vùng nhỏ hơn.</p>
+<div class="callout info"><span class="title">💡 Ghi nhớ</span>Compose không có <code>margin</code>. “Lề ngoài” chỉ là <code>padding</code> đặt <b>trước</b> <code>background</code>; “đệm trong” là <code>padding</code> đặt <b>sau</b>.</div>
+<p><code>clickable</code> theo cùng luật. Đặt trước <code>padding</code> thì cả vùng đệm nhận chạm và hiệu ứng gợn (ripple) lan khắp vùng đó; đặt sau thì người dùng chạm vào đệm sẽ không có gì xảy ra. Vì ngón tay cần mục tiêu đủ lớn (Material khuyến nghị tối thiểu 48dp), bạn thường muốn <code>clickable</code> đứng trước phần đệm trong.</p>
+<figure class="diagram"><svg viewBox="0 0 640 250" width="640" role="img" aria-label="So sánh vùng bấm khi clickable đứng trước và sau padding"><defs><marker id="m04f3" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8a93a6"/></marker></defs><g font-family="sans-serif"><text x="30" y="24" text-anchor="start" font-size="13" fill="currentColor" font-weight="700">clickable → padding</text><rect x="30" y="40" width="250" height="150" rx="8" fill="#f6d5d0" stroke="#c0392b" stroke-width="2"/><rect x="90" y="80" width="130" height="70" rx="8" fill="#cfe9dc" stroke="#2e7d5b" stroke-width="2"/><text x="155" y="120" text-anchor="middle" font-size="13" fill="currentColor">nội dung</text><text x="155" y="215" text-anchor="middle" font-size="13" fill="currentColor">cả khung đỏ bấm được</text><text x="360" y="24" text-anchor="start" font-size="13" fill="currentColor" font-weight="700">padding → clickable</text><rect x="360" y="40" width="250" height="150" rx="8" fill="#eef0f4" stroke="#8a93a6" stroke-width="2"/><rect x="420" y="80" width="130" height="70" rx="8" fill="#f6d5d0" stroke="#c0392b" stroke-width="2"/><text x="485" y="120" text-anchor="middle" font-size="13" fill="currentColor">nội dung</text><text x="485" y="215" text-anchor="middle" font-size="13" fill="currentColor">chỉ khung đỏ bên trong bấm được</text></g></svg><figcaption><b>Hình 6.</b> Vùng đỏ là phần nhận chạm. Đặt clickable trước padding cho mục tiêu bấm lớn hơn.</figcaption></figure>
+<p>Quy ước khi tự viết composable: nhận tham số <code>modifier: Modifier = Modifier</code> và gắn nó vào phần tử ngoài cùng. Nhờ vậy nơi gọi quyết định được lề, weight, kích thước, còn composable chỉ lo bên trong.</p>
+
+<h3>Row, Column, Box</h3>
+<p>Nếu bạn gọi hai <code>Text</code> liền nhau mà không có layout cha nào sắp chỗ, chúng có thể chồng lên nhau. Ba layout nền tảng trả lời ba câu hỏi khác nhau: <code>Column</code> xếp <b>dọc</b>, <code>Row</code> xếp <b>ngang</b>, <code>Box</code> <b>chồng lớp</b> (con viết sau nằm trên).</p>
+<figure class="diagram"><svg viewBox="0 0 600 185" width="600" role="img" aria-label="Column xếp dọc, Row xếp ngang, Box chồng lớp (cái viết sau nằm trên)."><text x="100" y="20" text-anchor="middle" font-size="14" fill="currentColor" font-weight="700">Column (dọc)</text><text x="300" y="20" text-anchor="middle" font-size="14" fill="currentColor" font-weight="700">Row (ngang)</text><text x="500" y="20" text-anchor="middle" font-size="14" fill="currentColor" font-weight="700">Box (chồng lên nhau)</text><rect x="50" y="35" width="100" height="140" rx="8" fill="#eceef3" stroke="#5b6475" stroke-width="2" stroke-dasharray="5 4"/><rect x="60" y="45" width="80" height="34" rx="8" fill="#e3f3ea" stroke="#2e7d5b" stroke-width="2"/><text x="100.0" y="66.9" text-anchor="middle" font-size="14" fill="#1d2330" font-weight="700">1</text><rect x="60" y="88" width="80" height="34" rx="8" fill="#e3f3ea" stroke="#2e7d5b" stroke-width="2"/><text x="100.0" y="109.9" text-anchor="middle" font-size="14" fill="#1d2330" font-weight="700">2</text><rect x="60" y="131" width="80" height="34" rx="8" fill="#e3f3ea" stroke="#2e7d5b" stroke-width="2"/><text x="100.0" y="152.9" text-anchor="middle" font-size="14" fill="#1d2330" font-weight="700">3</text><rect x="225" y="80" width="150" height="54" rx="8" fill="#eceef3" stroke="#5b6475" stroke-width="2" stroke-dasharray="5 4"/><rect x="235" y="90" width="40" height="34" rx="8" fill="#e8f0fd" stroke="#2f6fd6" stroke-width="2"/><text x="255.0" y="111.9" text-anchor="middle" font-size="14" fill="#1d2330" font-weight="700">1</text><rect x="280" y="90" width="40" height="34" rx="8" fill="#e8f0fd" stroke="#2f6fd6" stroke-width="2"/><text x="300.0" y="111.9" text-anchor="middle" font-size="14" fill="#1d2330" font-weight="700">2</text><rect x="325" y="90" width="40" height="34" rx="8" fill="#e8f0fd" stroke="#2f6fd6" stroke-width="2"/><text x="345.0" y="111.9" text-anchor="middle" font-size="14" fill="#1d2330" font-weight="700">3</text><rect x="440" y="40" width="130" height="130" rx="8" fill="#fdf3e1" stroke="#b7791f" stroke-width="2"/><rect x="465" y="65" width="95" height="90" rx="8" fill="#e8f0fd" stroke="#2f6fd6" stroke-width="2"/><rect x="495" y="100" width="55" height="45" rx="8" fill="#e3f3ea" stroke="#2e7d5b" stroke-width="2"/><text x="522.5" y="127.4" text-anchor="middle" font-size="14" fill="#1d2330" font-weight="700">3</text><text x="455" y="58" text-anchor="middle" font-size="14" fill="#1d2330" font-weight="700">1</text><text x="480" y="90" text-anchor="middle" font-size="14" fill="#1d2330" font-weight="700">2</text></svg><figcaption><b>Hình 7.</b> Ba cách xếp: Column theo chiều dọc, Row theo chiều ngang, Box chồng lớp (con viết sau nằm trên).</figcaption></figure>
+<p><b>Arrangement</b> chia khoảng trống theo <i>trục chính</i> (Row: ngang, Column: dọc). <b>Alignment</b> canh theo <i>trục phụ</i>. Tên tham số nói luôn chiều:</p>
+<table><tr><th></th><th>Trục chính</th><th>Trục phụ</th></tr><tr><td><code>Row</code></td><td><code>horizontalArrangement</code></td><td><code>verticalAlignment</code></td></tr><tr><td><code>Column</code></td><td><code>verticalArrangement</code></td><td><code>horizontalAlignment</code></td></tr></table>
+<figure class="diagram"><svg viewBox="0 0 600 230" width="600" role="img" aria-label="Sáu kiểu Arrangement trên cùng một Row có 3 phần tử."><text x="10" y="26" text-anchor="start" font-size="13" fill="currentColor">Start</text><rect x="140" y="8" width="450" height="26" rx="4" fill="#eceef3" stroke="#5b6475" stroke-width="2"/><rect x="140" y="10" width="44" height="22" rx="3" fill="#e3f3ea" stroke="#2e7d5b" stroke-width="2"/><text x="162.0" y="25.2" text-anchor="middle" font-size="12" fill="#1d2330" font-weight="700">1</text><rect x="184" y="10" width="44" height="22" rx="3" fill="#e3f3ea" stroke="#2e7d5b" stroke-width="2"/><text x="206.0" y="25.2" text-anchor="middle" font-size="12" fill="#1d2330" font-weight="700">2</text><rect x="228" y="10" width="44" height="22" rx="3" fill="#e3f3ea" stroke="#2e7d5b" stroke-width="2"/><text x="250.0" y="25.2" text-anchor="middle" font-size="12" fill="#1d2330" font-weight="700">3</text><text x="10" y="62" text-anchor="start" font-size="13" fill="currentColor">Center</text><rect x="140" y="44" width="450" height="26" rx="4" fill="#eceef3" stroke="#5b6475" stroke-width="2"/><rect x="299" y="46" width="44" height="22" rx="3" fill="#e3f3ea" stroke="#2e7d5b" stroke-width="2"/><text x="321.0" y="61.2" text-anchor="middle" font-size="12" fill="#1d2330" font-weight="700">1</text><rect x="343" y="46" width="44" height="22" rx="3" fill="#e3f3ea" stroke="#2e7d5b" stroke-width="2"/><text x="365.0" y="61.2" text-anchor="middle" font-size="12" fill="#1d2330" font-weight="700">2</text><rect x="387" y="46" width="44" height="22" rx="3" fill="#e3f3ea" stroke="#2e7d5b" stroke-width="2"/><text x="409.0" y="61.2" text-anchor="middle" font-size="12" fill="#1d2330" font-weight="700">3</text><text x="10" y="98" text-anchor="start" font-size="13" fill="currentColor">End</text><rect x="140" y="80" width="450" height="26" rx="4" fill="#eceef3" stroke="#5b6475" stroke-width="2"/><rect x="458" y="82" width="44" height="22" rx="3" fill="#e3f3ea" stroke="#2e7d5b" stroke-width="2"/><text x="480.0" y="97.2" text-anchor="middle" font-size="12" fill="#1d2330" font-weight="700">1</text><rect x="502" y="82" width="44" height="22" rx="3" fill="#e3f3ea" stroke="#2e7d5b" stroke-width="2"/><text x="524.0" y="97.2" text-anchor="middle" font-size="12" fill="#1d2330" font-weight="700">2</text><rect x="546" y="82" width="44" height="22" rx="3" fill="#e3f3ea" stroke="#2e7d5b" stroke-width="2"/><text x="568.0" y="97.2" text-anchor="middle" font-size="12" fill="#1d2330" font-weight="700">3</text><text x="10" y="134" text-anchor="start" font-size="13" fill="currentColor">SpaceBetween</text><rect x="140" y="116" width="450" height="26" rx="4" fill="#eceef3" stroke="#5b6475" stroke-width="2"/><rect x="140" y="118" width="44" height="22" rx="3" fill="#e3f3ea" stroke="#2e7d5b" stroke-width="2"/><text x="162.0" y="133.2" text-anchor="middle" font-size="12" fill="#1d2330" font-weight="700">1</text><rect x="343" y="118" width="44" height="22" rx="3" fill="#e3f3ea" stroke="#2e7d5b" stroke-width="2"/><text x="365.0" y="133.2" text-anchor="middle" font-size="12" fill="#1d2330" font-weight="700">2</text><rect x="546" y="118" width="44" height="22" rx="3" fill="#e3f3ea" stroke="#2e7d5b" stroke-width="2"/><text x="568.0" y="133.2" text-anchor="middle" font-size="12" fill="#1d2330" font-weight="700">3</text><text x="10" y="170" text-anchor="start" font-size="13" fill="currentColor">SpaceAround</text><rect x="140" y="152" width="450" height="26" rx="4" fill="#eceef3" stroke="#5b6475" stroke-width="2"/><rect x="193" y="154" width="44" height="22" rx="3" fill="#e3f3ea" stroke="#2e7d5b" stroke-width="2"/><text x="215.0" y="169.2" text-anchor="middle" font-size="12" fill="#1d2330" font-weight="700">1</text><rect x="343" y="154" width="44" height="22" rx="3" fill="#e3f3ea" stroke="#2e7d5b" stroke-width="2"/><text x="365.0" y="169.2" text-anchor="middle" font-size="12" fill="#1d2330" font-weight="700">2</text><rect x="493" y="154" width="44" height="22" rx="3" fill="#e3f3ea" stroke="#2e7d5b" stroke-width="2"/><text x="515.0" y="169.2" text-anchor="middle" font-size="12" fill="#1d2330" font-weight="700">3</text><text x="10" y="206" text-anchor="start" font-size="13" fill="currentColor">SpaceEvenly</text><rect x="140" y="188" width="450" height="26" rx="4" fill="#eceef3" stroke="#5b6475" stroke-width="2"/><rect x="220" y="190" width="44" height="22" rx="3" fill="#e3f3ea" stroke="#2e7d5b" stroke-width="2"/><text x="242.0" y="205.2" text-anchor="middle" font-size="12" fill="#1d2330" font-weight="700">1</text><rect x="343" y="190" width="44" height="22" rx="3" fill="#e3f3ea" stroke="#2e7d5b" stroke-width="2"/><text x="365.0" y="205.2" text-anchor="middle" font-size="12" fill="#1d2330" font-weight="700">2</text><rect x="466" y="190" width="44" height="22" rx="3" fill="#e3f3ea" stroke="#2e7d5b" stroke-width="2"/><text x="488.0" y="205.2" text-anchor="middle" font-size="12" fill="#1d2330" font-weight="700">3</text></svg><figcaption><b>Hình 8.</b> Sáu kiểu Arrangement trên cùng một Row có ba phần tử: chỉ khác cách chia khoảng trống.</figcaption></figure>
+<p>Arrangement chỉ có tác dụng khi <b>có khoảng trống để chia</b>. Một <code>Row</code> không có <code>fillMaxWidth()</code> chỉ rộng vừa đủ các con, nên <code>SpaceBetween</code> trông y hệt <code>Start</code>. Đây là lỗi người mới gặp rất nhiều. <code>Arrangement.spacedBy(8.dp)</code> là lựa chọn hay dùng nhất: chèn khe đều giữa các con mà không cần <code>Spacer</code>.</p>
+<p>Trong <code>Box</code>, mỗi con tự chọn chỗ bằng <code>Modifier.align(...)</code>, hoặc bạn đặt mặc định cho tất cả bằng <code>contentAlignment</code>.</p>
+
+<h3>weight: chia phần còn lại</h3>
+<p>Giả sử một hàng có ảnh, tên sản phẩm và nút tim. Tên dài quá thì <code>Row</code> đo lần lượt từ trái: Text lấy gần hết bề ngang, nút tim được đo với phần còn lại có thể là 0 và biến mất. <code>Modifier.weight()</code> sửa đúng chuyện này. Row đo các con <b>không có weight</b> trước, lấy phần còn thừa, rồi chia cho các con có weight theo tỉ lệ. Weight 1 : 2 : 1 nghĩa là phần giữa được một nửa phần thừa.</p>
+<figure class="diagram"><svg viewBox="0 0 640 190" width="640" role="img" aria-label="Row đo con không có weight trước, rồi chia phần còn lại theo tỉ lệ 1 : 2 : 1"><defs><marker id="m04w" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8a93a6"/></marker></defs><g font-family="sans-serif" font-size="13" text-anchor="middle"><text x="320" y="22" fill="currentColor" >① Đo con không có weight (ảnh, nút tim)</text><rect x="20" y="35" width="100" height="44" rx="8" fill="#eef0f4" stroke="#8a93a6" stroke-width="2"/><text x="70" y="62" fill="#1d2330" font-weight="700">Ảnh</text><rect x="540" y="35" width="80" height="44" rx="8" fill="#eef0f4" stroke="#8a93a6" stroke-width="2"/><text x="580" y="62" fill="#1d2330" font-weight="700">Nút ♥</text><rect x="120" y="35" width="420" height="44" fill="none" stroke="#8a93a6" stroke-dasharray="6 4"/><text x="330" y="62" fill="currentColor" >phần còn lại</text><text x="320" y="112" fill="currentColor" >② Chia phần còn lại theo weight 1 : 2 : 1</text><rect x="20" y="125" width="100" height="44" rx="8" fill="#eef0f4" stroke="#8a93a6" stroke-width="2"/><text x="70" y="152" fill="#1d2330" font-weight="700">Ảnh</text><rect x="120" y="125" width="105" height="44" rx="8" fill="#d6e4fb" stroke="#2f6fd6" stroke-width="2"/><text x="172" y="152" fill="#1d2330" font-weight="700">1f</text><rect x="225" y="125" width="210" height="44" rx="8" fill="#d6e4fb" stroke="#2f6fd6" stroke-width="2"/><text x="330" y="152" fill="#1d2330" font-weight="700">2f</text><rect x="435" y="125" width="105" height="44" rx="8" fill="#d6e4fb" stroke="#2f6fd6" stroke-width="2"/><text x="487" y="152" fill="#1d2330" font-weight="700">1f</text><rect x="540" y="125" width="80" height="44" rx="8" fill="#eef0f4" stroke="#8a93a6" stroke-width="2"/><text x="580" y="152" fill="#1d2330" font-weight="700">Nút ♥</text></g></svg><figcaption><b>Hình 9.</b> weight chỉ chia phần còn thừa: con không có weight luôn được đo và lấy chỗ trước.</figcaption></figure>
+<p>Mặc định con có weight bị ép lấp đầy phần được chia. Nếu chỉ muốn “tối đa chừng đó, ít hơn cũng được”, dùng <code>weight(1f, fill = false)</code>. Lưu ý <code>weight</code> chỉ tồn tại bên trong <code>RowScope</code>/<code>ColumnScope</code>, tức là ngay trong dấu ngoặc nhọn của Row hoặc Column.</p>
+
+<h3>Scaffold và edge-to-edge</h3>
+<p><code>Scaffold</code> (giàn giáo) là khung màn hình Material, có sẵn chỗ cho thanh trên, thanh dưới, nút nổi. App Compose hiện đại vẽ <b>edge-to-edge</b>: nội dung trải cả xuống dưới thanh trạng thái và thanh điều hướng. Từ Android 15, app nhắm <code>targetSdk</code> 35 trở lên bị hệ thống ép vẽ kiểu này. Phần bị hệ thống che gọi là <b>inset</b>. Scaffold tính giúp và đưa vào tham số <code>innerPadding</code> của <code>content</code>; bạn <b>phải</b> áp nó, nếu không dòng đầu nằm dưới đồng hồ. Bài 1.6 đi sâu hơn vào insets.</p>
+<figure class="diagram"><svg viewBox="0 0 640 330" width="640" role="img" aria-label="Scaffold trên màn hình edge-to-edge và vùng innerPadding che phía trên, phía dưới"><defs><marker id="m04s" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8a93a6"/></marker></defs><g font-family="sans-serif" font-size="13" text-anchor="middle"><rect x="180" y="15" width="220" height="300" rx="14" fill="#eef0f4" stroke="#8a93a6" stroke-width="2"/><rect x="190" y="25" width="200" height="30" rx="8" fill="#eef0f4" stroke="#8a93a6" stroke-width="2"/><text x="290" y="45" fill="#1d2330" font-weight="700">12:00 · thanh trạng thái</text><rect x="190" y="57" width="200" height="42" rx="8" fill="#d6e4fb" stroke="#2f6fd6" stroke-width="2"/><text x="290" y="83" fill="#1d2330" font-weight="700">TopAppBar</text><rect x="190" y="103" width="200" height="158" rx="8" fill="#cfe9dc" stroke="#2e7d5b" stroke-width="2"/><text x="290" y="177" fill="#1d2330" font-weight="700">content</text><text x="290" y="197" fill="#1d2330">đã áp innerPadding</text><rect x="190" y="265" width="200" height="40" rx="8" fill="#eef0f4" stroke="#8a93a6" stroke-width="2"/><text x="290" y="290" fill="#1d2330" font-weight="700">thanh điều hướng</text><line x1="470" y1="25" x2="470" y2="101" stroke="#8a93a6" stroke-width="2" marker-end="url(#m04s)"/><line x1="470" y1="305" x2="470" y2="263" stroke="#8a93a6" stroke-width="2" marker-end="url(#m04s)"/><text x="540" y="58" fill="currentColor" >phần che trên:</text><text x="540" y="78" fill="currentColor" >innerPadding.top</text><text x="540" y="278" fill="currentColor" >phần che dưới:</text><text x="540" y="298" fill="currentColor" >innerPadding.bottom</text></g></svg><figcaption><b>Hình 10.</b> Scaffold vẽ khắp màn hình và đưa cho content số đo phần bị che; content phải tự áp nó.</figcaption></figure>
+
+<h2>2. Thực hành từng bước</h2>
+<p>Bạn viết trong <b>app của chính bạn</b> (project tạo ở bài 0.1). Template của Android Studio đã có <code>MainActivity</code> gọi <code>setContent { … }</code> (bài 1.3): mọi thứ bạn muốn thấy đều bắt đầu từ đó.</p>
+<ol class="steps">
+<li><b>Tạo file</b> <code>Profile.kt</code> cạnh <code>MainActivity.kt</code> và viết composable đầu tiên.
+<div class="code"><div class="file">Profile.kt</div><pre><code>
+@Composable
+fun Hello(modifier: Modifier = Modifier) {
+    Column(modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text("Xin chào", style = MaterialTheme.typography.headlineMedium)
+        Button(onClick = { }) { Text("Bắt đầu") }
+    }
+}
+</code></pre></div>
+</li>
+<li><b>Gọi nó từ Activity.</b> Theme của project tên theo tên app (ở đây là <code>MyApplicationTheme</code>). Chạy bằng nút ▶.
+<div class="code"><div class="file">MainActivity.kt</div><pre><code>
+setContent {
+    MyApplicationTheme {
+        Scaffold(modifier = Modifier.fillMaxSize()) { innerPadding -&gt;
+            Hello(Modifier.padding(innerPadding))
+        }
+    }
+}
+</code></pre></div>
+</li>
+<li><b>Khung dùng chung cho các thí nghiệm.</b> Các khối code dưới đây lấy từ demo của khóa học. Chép khung này vào file của bạn, rồi từng demo, bỏ chữ <code>private</code> nếu gọi từ file khác, và đổi <code>Hello(...)</code> thành tên demo, ví dụ <code>setContent { MyApplicationTheme { ModifierOrderDemo0104() } }</code>. (Import: để Android Studio gợi ý bằng <kbd>Option</kbd>+<kbd>Enter</kbd>.) Khung này có sẵn cuộn dọc và xử lý <code>innerPadding</code>.
+<div class="code" data-src="course/p1/Lesson0104.kt#screen0104"><div class="file">Lesson0104.kt</div><pre><code>
+/** Khung chung: TopAppBar + nội dung cuộn được, đã trừ insets (status bar, navigation bar). */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun Screen0104(title: String, content: @Composable ColumnScope.() -&gt; Unit) {
+    Scaffold(
+        modifier = Modifier.fillMaxSize(),
+        topBar = { TopAppBar(title = { Text(title) }) },
+    ) { innerPadding -&gt;
+        Column(
+            modifier = Modifier
+                .padding(innerPadding) // tránh bị thanh hệ thống và TopAppBar che
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+            content = content,
+        )
+    }
+}
+</code></pre></div></li>
+<li><b>Text, Image, Icon, Button.</b> <code>Image</code> vẽ ảnh, <code>Icon</code> vẽ biểu tượng một màu theo màu chữ hiện hành. <code>contentDescription</code> là câu trình đọc màn hình sẽ đọc; ảnh thuần trang trí thì để <code>null</code>. Bộ <code>Icons</code> không đi kèm material3, nên trong app của bạn cần thêm <code>implementation("androidx.compose.material:material-icons-core")</code> (phiên bản do Compose BOM quản lý). Thư viện icon này không còn được Google cập nhật hay khuyến nghị; với app thật, hãy tải Material Symbols dạng vector drawable. Khóa học vẫn dùng vì tiện khi học.
+<div class="code" data-src="course/p1/Lesson0104.kt#basic-components-demo0104"><div class="file">Lesson0104.kt</div><pre><code>
+@Composable
+private fun BasicComponentsDemo0104() = Screen0104("Thành phần cơ bản") {
+    Text("Tiêu đề lớn", style = MaterialTheme.typography.headlineMedium)
+    Text("Chữ đậm, màu primary", fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+    Text("Chữ nghiêng cỡ 20sp", fontStyle = FontStyle.Italic, fontSize = 20.sp)
+    Text(
+        text = "Một đoạn văn rất dài sẽ bị cắt và thêm dấu ba chấm khi vượt quá số dòng tối đa cho phép.",
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+    )
+
+    // Image: hiển thị ảnh trong res/drawable
+    Image(
+        painter = painterResource(R.drawable.ic_launcher_foreground),
+        contentDescription = "Logo Android",
+        modifier = Modifier
+            .size(120.dp)
+            .clip(CircleShape)
+            .background(Color(0xFF3DDC84)),
+    )
+
+    // Icon: hình một màu, tự ăn theo màu chữ của theme
+    Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+        Icon(Icons.Default.Home, contentDescription = "Trang chủ")
+        Icon(Icons.Default.Favorite, contentDescription = "Yêu thích", tint = Color(0xFFE53935))
+        Icon(Icons.Default.Star, contentDescription = "Đánh giá", tint = Color(0xFFF9A825))
+    }
+
+    Button(onClick = { }) { Text("Button (nút chính)") }
+    FilledTonalButton(onClick = { }) { Text("FilledTonalButton") }
+    OutlinedButton(onClick = { }) { Text("OutlinedButton") }
+    TextButton(onClick = { }) { Text("TextButton") }
+    Button(onClick = { }) {
+        Icon(Icons.AutoMirrored.Filled.Send, contentDescription = null)
+        Spacer(Modifier.width(8.dp))
+        Text("Gửi")
+    }
+    IconButton(onClick = { }) {
+        Icon(Icons.Default.Favorite, contentDescription = "Thích")
+    }
+}
+</code></pre></div></li>
+<li><b>Thí nghiệm thứ tự Modifier.</b> Trước khi chạy, hãy đoán từng ô A–E trông thế nào. Viền xám đánh dấu ranh giới ngoài cùng.
+<div class="code" data-src="course/p1/Lesson0104.kt#modifier-order-demo0104"><div class="file">Lesson0104.kt</div><pre><code>
+@Composable
+private fun ModifierOrderDemo0104() = Screen0104("Thứ tự Modifier") {
+    val green = Color(0xFF81C784)
+
+    Text("A. background → padding", fontWeight = FontWeight.Bold)
+    Box(Modifier.border(2.dp, Color.Gray)) {
+        Text(
+            "Xin chào",
+            color = Color.Black,
+            modifier = Modifier
+                .background(green) // tô trước: tô cả vùng đệm
+                .padding(24.dp),
+        )
+    }
+
+    Text("B. padding → background", fontWeight = FontWeight.Bold)
+    Box(Modifier.border(2.dp, Color.Gray)) {
+        Text(
+            "Xin chào",
+            color = Color.Black,
+            modifier = Modifier
+                .padding(24.dp)    // chừa lề trước
+                .background(green), // chỉ tô phần còn lại
+        )
+    }
+
+    Text("C. padding → background → padding", fontWeight = FontWeight.Bold)
+    Box(Modifier.border(2.dp, Color.Gray)) {
+        Text(
+            "Xin chào",
+            color = Color.Black,
+            modifier = Modifier
+                .padding(16.dp)     // lề ngoài (giống margin)
+                .background(green)
+                .padding(16.dp),    // đệm trong
+        )
+    }
+
+    Text("D. size → clip → background", fontWeight = FontWeight.Bold)
+    Box(
+        Modifier
+            .size(72.dp)
+            .clip(CircleShape)      // cắt trước
+            .background(green),     // nền bị cắt theo hình tròn
+    )
+    Text("E. size → background → clip", fontWeight = FontWeight.Bold)
+    Box(
+        Modifier
+            .size(72.dp)
+            .background(green)      // nền đã vẽ xong: vẫn vuông
+            .clip(CircleShape),
+    )
+}
+</code></pre></div></li>
+<li><b>Vùng bấm.</b> <code>rememberSaveable</code> giữ số lần bấm (bài 1.5 giải thích).
+<div class="code" data-src="course/p1/Lesson0104.kt#click-area-demo0104"><div class="file">Lesson0104.kt</div><pre><code>
+@Composable
+private fun ClickAreaDemo0104() = Screen0104("Vùng bấm") {
+    var outer by rememberSaveable { mutableIntStateOf(0) }
+    var inner by rememberSaveable { mutableIntStateOf(0) }
+    val color = MaterialTheme.colorScheme.primaryContainer
+
+    Text("A. clickable → padding: cả vùng đệm bấm được")
+    Box(Modifier.border(2.dp, Color.Gray)) {
+        Text(
+            "A đã bấm $outer lần",
+            color = MaterialTheme.colorScheme.onPrimaryContainer,
+            modifier = Modifier
+                .clickable { outer++ } // đứng trước: bọc cả phần đệm
+                .padding(40.dp)
+                .background(color),
+        )
+    }
+
+    Text("B. padding → clickable: chỉ phần có màu bấm được")
+    Box(Modifier.border(2.dp, Color.Gray)) {
+        Text(
+            "B đã bấm $inner lần",
+            color = MaterialTheme.colorScheme.onPrimaryContainer,
+            modifier = Modifier
+                .padding(40.dp) // lề ngoài, không bấm được
+                .clickable { inner++ }
+                .background(color),
+        )
+    }
+}
+</code></pre></div></li>
+<li><b>Nhìn tận mắt constraints.</b> <code>BoxWithConstraints</code> là một Box cho phép đọc constraints nó nhận được. Đo lường thuộc phase layout, nên nó phải hoãn việc compose nội dung tới lúc đó; chỉ dùng khi giao diện thực sự phụ thuộc kích thước.
+<div class="code" data-src="course/p1/Lesson0104.kt#constraints-demo0104"><div class="file">Lesson0104.kt</div><pre><code>
+/** Đọc constraints mà cha đưa xuống và đổi sang dp để in ra màn hình. */
+@Composable
+private fun ConstraintsLabel0104(modifier: Modifier = Modifier) {
+    BoxWithConstraints(modifier.background(MaterialTheme.colorScheme.primaryContainer)) {
+        fun show(value: Dp) = if (value == Dp.Infinity) "∞" else "${value.value.roundToInt()}"
+        Text(
+            "rộng ${show(minWidth)}..${show(maxWidth)}\ncao ${show(minHeight)}..${show(maxHeight)}",
+            color = MaterialTheme.colorScheme.onPrimaryContainer,
+            style = MaterialTheme.typography.bodyMedium,
+            modifier = Modifier.padding(8.dp),
+        )
+    }
+}
+
+@Composable
+private fun ConstraintsDemo0104() = Screen0104("Constraints") {
+    Text("1. Trong Column cuộn dọc (chiều cao vô hạn)")
+    ConstraintsLabel0104()
+
+    Text("2. Thêm fillMaxWidth(): min rộng = max rộng")
+    ConstraintsLabel0104(Modifier.fillMaxWidth())
+
+    Text("3. Thêm size(200.dp, 80.dp): min = max ở cả hai chiều")
+    ConstraintsLabel0104(Modifier.size(width = 200.dp, height = 80.dp))
+
+    Text("4. Hai con weight(1f) và weight(2f) trong Row")
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        ConstraintsLabel0104(Modifier.weight(1f))
+        ConstraintsLabel0104(Modifier.weight(2f))
+    }
+
+    Text("5. Cha rộng 120dp, con đòi size(180.dp): bị ép còn 120")
+    Box(Modifier.width(120.dp).border(2.dp, MaterialTheme.colorScheme.outline)) {
+        Box(Modifier.size(width = 180.dp, height = 32.dp).background(MaterialTheme.colorScheme.tertiary))
+    }
+
+    Text("6. requiredSize(180.dp): phớt lờ giới hạn, tràn ra ngoài cha")
+    Box(Modifier.padding(start = 40.dp).width(120.dp).border(2.dp, MaterialTheme.colorScheme.outline)) {
+        Box(Modifier.requiredSize(width = 180.dp, height = 32.dp).background(MaterialTheme.colorScheme.error))
+    }
+}
+</code></pre></div></li>
+<li><b>Arrangement, Alignment, weight.</b>
+<div class="code" data-src="course/p1/Lesson0104.kt#block0104"><div class="file">Lesson0104.kt</div><pre><code>
+@Composable
+private fun Block0104(label: String, modifier: Modifier = Modifier) {
+    Box(
+        modifier = modifier
+            .size(width = 48.dp, height = 36.dp)
+            .background(MaterialTheme.colorScheme.primary),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(label, color = MaterialTheme.colorScheme.onPrimary)
+    }
+}
+
+@Composable
+private fun ArrangementDemo0104() = Screen0104("Arrangement &amp; Alignment") {
+    val options = listOf(
+        "Start" to Arrangement.Start,
+        "Center" to Arrangement.Center,
+        "End" to Arrangement.End,
+        "SpaceBetween" to Arrangement.SpaceBetween,
+        "SpaceAround" to Arrangement.SpaceAround,
+        "SpaceEvenly" to Arrangement.SpaceEvenly,
+    )
+    options.forEach { (name, arrangement) -&gt;
+        Column {
+            Text(name, style = MaterialTheme.typography.labelLarge)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(MaterialTheme.colorScheme.surfaceVariant),
+                horizontalArrangement = arrangement,
+            ) {
+                Block0104("1")
+                Block0104("2")
+                Block0104("3")
+            }
+        }
+    }
+
+    Text("Box: 9 vị trí của Alignment", style = MaterialTheme.typography.labelLarge)
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .height(150.dp)
+            .background(MaterialTheme.colorScheme.surfaceVariant),
+    ) {
+        Block0104("TS", Modifier.align(Alignment.TopStart))
+        Block0104("TC", Modifier.align(Alignment.TopCenter))
+        Block0104("TE", Modifier.align(Alignment.TopEnd))
+        Block0104("CS", Modifier.align(Alignment.CenterStart))
+        Block0104("C", Modifier.align(Alignment.Center))
+        Block0104("CE", Modifier.align(Alignment.CenterEnd))
+        Block0104("BS", Modifier.align(Alignment.BottomStart))
+        Block0104("BC", Modifier.align(Alignment.BottomCenter))
+        Block0104("BE", Modifier.align(Alignment.BottomEnd))
+    }
+
+    Text("weight 1 : 2 : 1", style = MaterialTheme.typography.labelLarge)
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        Block0104("1", Modifier.weight(1f))
+        Block0104("2", Modifier.weight(2f))
+        Block0104("1", Modifier.weight(1f))
+    }
+}
+</code></pre></div></li>
+<li><b>Ghép thành thẻ hồ sơ.</b> Chú ý cách chia thành <code>ProfileCard0104</code> và <code>Stat0104</code>, và cột giữa dùng <code>weight(1f)</code> để tên dài không đẩy ngôi sao ra ngoài. Ảnh đại diện dùng vector <code>ic_launcher_foreground</code> có sẵn trong template.
+<div class="code" data-src="course/p1/Lesson0104.kt#profile-card0104"><div class="file">Lesson0104.kt</div><pre><code>
+@Composable
+private fun ProfileCard0104(name: String, job: String, modifier: Modifier = Modifier) {
+    Card(modifier = modifier.fillMaxWidth()) {
+        Column(Modifier.padding(16.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Image(
+                    painter = painterResource(R.drawable.ic_launcher_foreground),
+                    contentDescription = "Ảnh đại diện",
+                    modifier = Modifier
+                        .size(72.dp)
+                        .clip(CircleShape)
+                        .background(Color(0xFF3DDC84)),
+                )
+                Spacer(Modifier.width(16.dp))
+                Column(Modifier.weight(1f)) { // chiếm hết phần còn lại của Row
+                    Text(name, style = MaterialTheme.typography.titleLarge)
+                    Text(job, style = MaterialTheme.typography.bodyMedium)
+                }
+                Icon(Icons.Default.Star, contentDescription = "Nổi bật", tint = Color(0xFFF9A825))
+            }
+            Spacer(Modifier.height(16.dp))
+            Row(Modifier.fillMaxWidth()) {
+                Stat0104("128", "Bài viết", Modifier.weight(1f))
+                Stat0104("5.4K", "Theo dõi", Modifier.weight(1f))
+                Stat0104("310", "Đang theo", Modifier.weight(1f))
+            }
+            Spacer(Modifier.height(16.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(onClick = { }, modifier = Modifier.weight(1f)) { Text("Theo dõi") }
+                OutlinedButton(onClick = { }, modifier = Modifier.weight(1f)) { Text("Nhắn tin") }
+            }
+        }
+    }
+}
+
+@Composable
+private fun Stat0104(value: String, label: String, modifier: Modifier = Modifier) {
+    Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
+        Text(value, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+        Text(label, style = MaterialTheme.typography.bodySmall)
+    }
+}
+
+@Composable
+private fun ProfileDemo0104() = Screen0104("Thẻ hồ sơ") {
+    ProfileCard0104(name = "Nguyễn Minh Anh", job = "Android Developer")
+    ProfileCard0104(name = "Trần Quốc Bảo", job = "UI/UX Designer")
+}
+</code></pre></div></li>
+<li><b>Xem trước không cần thiết bị</b> bằng <code>@Preview</code> (chế độ Split trong Android Studio). Hàm preview không nhận tham số bắt buộc, và nên bọc trong theme của app để màu đúng.
+<div class="code" data-src="course/p1/Lesson0104.kt#profile-card-preview0104"><div class="file">Lesson0104.kt</div><pre><code>
+@Preview(showBackground = true)
+@Composable
+private fun ProfileCardPreview0104() {
+    MyApplicationTheme {
+        ProfileCard0104(name = "Xem trước", job = "Không cần chạy app")
+    }
+}
+</code></pre></div></li>
+</ol>
+
+<h2>3. Chạy thử</h2>
+<p>Nếu bạn chạy project của khóa học thay vì app của mình, mở thẳng từng demo bằng tham số <code>--es demo &lt;id&gt;</code> (<code>-S</code> tắt app cũ trước):</p>
+<div class="code terminal"><div class="file">Terminal</div><pre><code>
+./gradlew installDebug
+adb shell am start -S -n com.example.myapplication/.MainActivity --es demo 0104-modifier-order
+# id khác của bài: 0104-basic-components, 0104-click-area, 0104-constraints,
+#                  0104-arrangement, 0104-profile-card
+</code></pre></div>
+<div class="phones"><figure class="phone-wrap"><div class="phone"><img src="../assets/img/0104-basic-components.png" alt="Text, Image, Icon và các loại Button."></div><figcaption><b>Hình 11.</b> Text, Image, Icon và các loại Button.<br><code>0104-basic-components</code></figcaption></figure><figure class="phone-wrap"><div class="phone"><img src="../assets/img/0104-modifier-order.png" alt="A tô cả đệm, B chừa lề, D tròn còn E vuông."></div><figcaption><b>Hình 12.</b> A tô cả đệm, B chừa lề, D tròn còn E vuông.<br><code>0104-modifier-order</code></figcaption></figure></div>
+<p>Ở ô E, <code>background</code> đứng trước <code>clip</code> nên nền đã vẽ xong trên vùng vuông; phép cắt tròn đến sau không thể thu hồi nó.</p>
+<div class="phones"><figure class="phone-wrap"><div class="phone"><img src="../assets/img/0104-constraints.png" alt="Mỗi ô in ra khoảng rộng và cao mà nó được phép chọn, tính bằng dp."></div><figcaption><b>Hình 13.</b> Mỗi ô in ra khoảng rộng và cao mà nó được phép chọn, tính bằng dp.<br><code>0104-constraints</code></figcaption></figure><figure class="phone-wrap"><div class="phone"><video src="../assets/video/0104-click-area.mp4" controls muted loop playsinline></video></div><figcaption><b>Hình 14.</b> Bấm A và B: ripple của A phủ cả vùng đệm, của B chỉ phần có màu.<br><code>0104-click-area</code></figcaption></figure></div>
+<p>Đọc màn Constraints từ trên xuống: ô 1 có cao tối đa ∞ vì khung màn hình cuộn được; ô 2 có min rộng bằng max rộng; ô 3 bị chốt cứng; hai ô weight có bề rộng tỉ lệ 1 : 2. Thanh ở mục 5 chỉ rộng bằng cha dù đòi 180dp, còn thanh ở mục 6 lòi ra hai bên viền.</p>
+<div class="phones"><figure class="phone-wrap"><div class="phone"><img src="../assets/img/0104-arrangement.png" alt="Sáu kiểu Arrangement, chín vị trí Alignment và weight."></div><figcaption><b>Hình 15.</b> Sáu kiểu Arrangement, chín vị trí Alignment và weight.<br><code>0104-arrangement</code></figcaption></figure><figure class="phone-wrap"><div class="phone"><img src="../assets/img/0104-profile-card.png" alt="Thẻ hồ sơ ghép từ Row, Column, weight."></div><figcaption><b>Hình 16.</b> Thẻ hồ sơ ghép từ Row, Column, weight.<br><code>0104-profile-card</code></figcaption></figure></div>
+<div class="callout tip"><span class="title">✅ Thử ngay</span>Trong demo Arrangement, xóa <code>.fillMaxWidth()</code> khỏi Row rồi chạy lại. Sáu hàng sẽ giống hệt nhau vì Row không còn khoảng trống để chia. Trong thẻ hồ sơ, đổi tên thành một chuỗi rất dài, rồi thử bỏ <code>Modifier.weight(1f)</code> của cột giữa để thấy ngôi sao biến mất.</div>
+
+<h2>4. Lỗi thường gặp</h2>
+<details class="error"><summary>@Composable invocations can only happen from the context of a @Composable function</summary><p>Bạn gọi composable từ hàm thường hoặc từ <code>onClick</code>. Lambda <code>onClick</code> chạy khi có sự kiện, lúc đó không có composition nào để ghi giao diện vào. Trong <code>onClick</code> chỉ đổi dữ liệu; giao diện tự đổi theo. Nếu là hàm của bạn thì thêm <code>@Composable</code>.</p></details>
+<details class="error"><summary>Expression 'weight' of type 'Float' cannot be invoked as a function (hoặc Unresolved reference 'weight')</summary><p>Bạn gọi <code>weight</code> bên ngoài Row/Column, thường sau khi tách một phần giao diện ra hàm riêng. Truyền <code>Modifier.weight(1f)</code> từ cha xuống qua tham số <code>modifier</code>. Nếu Android Studio đã tự thêm <code>import androidx.compose.foundation.layout.weight</code> thì xóa dòng đó.</p></details>
+<details class="error"><summary>Nội dung nằm dưới đồng hồ hoặc bị TopAppBar che</summary><p>Bạn bỏ qua <code>innerPadding</code> của Scaffold (Android Studio gạch cảnh báo tham số không được dùng). Thêm <code>Modifier.padding(innerPadding)</code> vào nội dung.</p></details>
+<details class="error"><summary>Các thành phần đè chồng lên nhau</summary><p>Bạn đặt nhiều composable trực tiếp trong <code>Box</code> hoặc trong <code>content</code> của Scaffold. Bọc chúng trong <code>Column</code> hoặc <code>Row</code>.</p></details>
+<details class="error"><summary>Arrangement.Center / SpaceBetween không có tác dụng</summary><p>Row hay Column đang co vừa nội dung nên không có khoảng trống. Thêm <code>fillMaxWidth()</code>, <code>fillMaxHeight()</code> hoặc <code>fillMaxSize()</code>. Trong Column cuộn được, chiều cao là vô hạn nên canh giữa theo chiều dọc cũng không có ý nghĩa.</p></details>
+<details class="error"><summary>IllegalArgumentException: Only VectorDrawables and rasterized asset types are supported ex. PNG, JPG, WEBP</summary><p>App crash khi <code>painterResource</code> nhận một drawable XML loại khác, điển hình là <code>R.mipmap.ic_launcher</code> (adaptive icon nhiều lớp). Dùng vector drawable hoặc ảnh PNG/WebP.</p></details>
+<div class="compare"><div class="bad-side"><div class="label">❌ Sai</div>
+<div class="code"><pre><code>
+@Composable
+fun Tag(text: String) {
+    Text(text, Modifier.padding(8.dp)
+        .fillMaxWidth())
+}
+</code></pre></div>
+<p>Nơi gọi không chỉnh được vị trí, kích thước.</p></div><div class="good-side"><div class="label">✅ Đúng</div>
+<div class="code"><pre><code>
+@Composable
+fun Tag(
+    text: String,
+    modifier: Modifier = Modifier,
+) {
+    Text(text, modifier.padding(8.dp))
+}
+</code></pre></div>
+<p>Nhận modifier và để cha quyết định.</p></div></div>
+
+<h2>5. Bài tập</h2>
+<div class="exercise"><div class="lv">Dễ</div><p>Một <code>Column</code> canh giữa theo chiều ngang gồm avatar tròn 96dp, tên bạn và nút “Liên hệ”. Kiểm tra: ba phần tử thẳng một trục ở giữa màn hình.</p><details><summary>Gợi ý</summary><p><code>Column</code> cần <code>fillMaxWidth()</code> thì <code>horizontalAlignment</code> mới có nghĩa.</p></details><details><summary>Lời giải</summary>
+<div class="code"><pre><code>
+Column(
+    modifier = Modifier.fillMaxWidth().padding(16.dp),
+    horizontalAlignment = Alignment.CenterHorizontally,
+    verticalArrangement = Arrangement.spacedBy(8.dp),
+) {
+    Image(
+        painter = painterResource(R.drawable.ic_launcher_foreground),
+        contentDescription = "Ảnh đại diện",
+        modifier = Modifier.size(96.dp).clip(CircleShape).background(Color(0xFF3DDC84)),
+    )
+    Text("Tên của bạn", style = MaterialTheme.typography.titleLarge)
+    Button(onClick = { }) { Text("Liên hệ") }
+}
+</code></pre></div>
+</details></div>
+<div class="exercise"><div class="lv">Trung bình</div><p>Viết <code>ProductRow(name, price, modifier)</code>: ô màu vuông 64dp bên trái, tên và giá ở giữa (tên một dòng, có dấu …), nút “Mua” bên phải. Dùng data class <code>Product</code> (bài 1.1) và <code>forEach</code> (bài 1.2) để hiện ba sản phẩm, trong đó một tên rất dài. Kiểm tra: cả ba nút “Mua” thẳng cột và không nút nào bị đẩy mất.</p><details><summary>Gợi ý</summary><p>Phần tử nào được phép co giãn thì gắn weight cho phần tử đó.</p></details><details><summary>Lời giải</summary>
+<div class="code"><pre><code>
+data class Product(val name: String, val price: Int)
+
+@Composable
+fun ProductRow(name: String, price: String, modifier: Modifier = Modifier) {
+    Row(
+        modifier.fillMaxWidth().padding(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Box(Modifier.size(64.dp).background(MaterialTheme.colorScheme.primaryContainer))
+        Column(Modifier.weight(1f)) {
+            Text(name, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(price, style = MaterialTheme.typography.bodySmall)
+        }
+        Button(onClick = { }) { Text("Mua") }
+    }
+}
+
+@Composable
+fun ProductList(modifier: Modifier = Modifier) {
+    val products = listOf(
+        Product("Bút bi", 5),
+        Product("Sổ tay bìa da khổ A5 kèm dây đánh dấu trang", 89),
+        Product("Balo", 350),
+    )
+    Column(modifier) { products.forEach { ProductRow(it.name, "${it.price}k") } }
+}
+</code></pre></div>
+</details></div>
+<div class="exercise"><div class="lv">Khó</div><p>Huy hiệu thông báo: ô vuông 64dp bo góc, chấm đỏ 24dp ghi số 3 <b>lòi ra ngoài</b> góc trên phải một nửa, và cả vùng (kể cả chấm) bấm được. Giải thích vì sao <code>clip</code> đặt sai chỗ sẽ cắt mất chấm đỏ.</p><details><summary>Gợi ý</summary><p><code>Modifier.offset</code> dịch chỗ vẽ mà không đổi kích thước đã báo cho cha. Để ripple và vùng bấm gồm cả phần lòi, hãy cho Box ngoài lớn hơn bằng padding.</p></details><details><summary>Lời giải</summary>
+<div class="code"><pre><code>
+Box(Modifier.clickable { }.padding(12.dp)) {   // vùng bấm rộng hơn ô 12dp mỗi phía
+    Box(
+        Modifier.size(64.dp)
+            .background(MaterialTheme.colorScheme.primary, RoundedCornerShape(16.dp))
+    )
+    Box(
+        modifier = Modifier
+            .align(Alignment.TopEnd)
+            .offset(x = 12.dp, y = (-12).dp)
+            .size(24.dp)
+            .background(Color.Red, CircleShape),
+        contentAlignment = Alignment.Center,
+    ) { Text("3", color = Color.White, fontSize = 12.sp) }
+}
+</code></pre></div>
+<p>Nếu gắn <code>Modifier.clip(...)</code> lên Box cha, mọi thứ con vẽ ngoài hình cắt bị mất, kể cả nửa chấm đỏ. <code>background(color, shape)</code> chỉ bo nền mà không cắt con.</p></details></div>
+
+<h2>6. Tự kiểm tra</h2>
+<ul class="checklist">
+<li><label><input type="checkbox"> Tôi giải thích được declarative khác imperative bằng một ví dụ cụ thể</label></li>
+<li><label><input type="checkbox"> Tôi kể được ba phase và mỗi phase trả lời câu hỏi gì</label></li>
+<li><label><input type="checkbox"> Tôi đoán được kết quả khi đổi chỗ padding với background hoặc clickable</label></li>
+<li><label><input type="checkbox"> Tôi giải thích được vì sao <code>size</code> đôi khi không ra đúng kích thước đã ghi</label></li>
+<li><label><input type="checkbox"> Tôi phân biệt được Arrangement với Alignment và biết khi nào Arrangement vô tác dụng</label></li>
+<li><label><input type="checkbox"> Tôi dùng weight để giữ một nút không bị chữ dài đẩy ra ngoài</label></li>
+<li><label><input type="checkbox"> Tôi gọi được composable của mình từ <code>setContent</code> và áp đúng innerPadding</label></li>
+</ul>
+
+<div class="pager" id="pager"></div>
+</main>
+<script src="../assets/course.js"></script>
+</body>
+</html>

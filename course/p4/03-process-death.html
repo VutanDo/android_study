@@ -1,0 +1,448 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bài 4.3 · Process death &amp; SavedState — Khóa học Android</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body data-root="../" data-lesson="0403">
+<nav class="sidebar" id="sidebar"></nav>
+<main>
+<div class="breadcrumb">Phần 4 · Chuyên sâu › Bài 3</div>
+<h1>Process death &amp; SavedState</h1>
+<p class="lead">Ai giết process của bạn, theo thứ tự nào, thứ gì đi theo nó và thứ gì được cất hộ ở bên ngoài. Kèm cách tự tái hiện và đo, không phải đoán.</p>
+<div class="meta"><span class="tag">Chuyên sâu</span><span class="tag">⏱ 120 phút</span></div>
+
+<div class="goals"><h3>🎯 Sau bài này bạn sẽ</h3><ul>
+<li>Giải thích được Android chọn process nào để giết, dựa trên process state và <code>oom_score_adj</code>.</li>
+<li>Chỉ ra từng loại state nằm ở đâu (heap của app, <code>system_server</code>, đĩa) và suy ra nó sống qua chuyện gì.</li>
+<li>Nói đúng về giới hạn Binder và tránh được <code>TransactionTooLargeException</code>.</li>
+<li>Tái hiện process death bằng <code>adb</code> và phân biệt nó với “Don't keep activities”.</li>
+<li>Thiết kế khôi phục: lưu id, dựng lại object từ nguồn bền.</li>
+</ul></div>
+
+<h2>1. Khái niệm</h2>
+
+<p>Bạn đã biết từ <a href="../p1/03-activity-lifecycle.html">bài 1.3</a> rằng hệ thống có thể giết process khi app ở nền, và từ <a href="../p2/01-viewmodel-udf.html">bài 2.1</a> rằng <code>SavedStateHandle</code> sống qua chuyện đó còn ViewModel thì không. Bài này không nhắc lại cách dùng. Nó trả lời ba câu hỏi nằm bên dưới: ai quyết định giết, cái Bundle thật ra được cất ở đâu, và làm sao chứng minh app của bạn khôi phục đúng.</p>
+
+<h3>Vì sao phải giết cả process</h3>
+<p>Điện thoại không đủ RAM để giữ mọi app người dùng từng mở. Trên máy tính, hệ điều hành đẩy bớt bộ nhớ ra ổ đĩa (swap). Android dùng <b>zRAM</b>: nén các trang bộ nhớ ít dùng ngay trong RAM, chứ thường không ghi ra bộ nhớ flash. Nén chỉ kéo dài được thời gian. Khi vẫn thiếu, cách duy nhất là kết thúc hẳn một process và thu lại toàn bộ trang của nó.</p>
+<p>Đơn vị bị giết là <b>process</b>, không phải Activity. Kernel không biết Activity là gì. Nó chỉ thấy một tiến trình Linux với một vùng nhớ. Giết tiến trình thì mọi thứ trong vùng nhớ đó mất cùng lúc: heap Java, heap native, mọi thread, mọi coroutine. Không có <code>onDestroy</code>, không có <code>finally</code>, không có cơ hội “lưu lần cuối”.</p>
+<p>Khi thiếu RAM, người ra tay là <b>lmkd</b> (low memory killer daemon, tiến trình nền của hệ thống). Nó theo dõi áp lực bộ nhớ qua PSI (pressure stall information: phần thời gian các tác vụ phải đứng chờ vì thiếu bộ nhớ) rồi chọn nạn nhân. Tiêu chí chọn là một con số do hệ thống gán cho từng process.</p>
+
+<h3>Thang ưu tiên: process state và oom_score_adj</h3>
+<p><code>system_server</code> (process chứa các dịch vụ lõi của Android, trong đó có ActivityManager) biết app nào đang hiện trên màn hình, app nào có service, app nào chỉ còn nằm trong danh sách gần đây. Từ đó nó tính cho mỗi process một <b>process state</b> và ghi một giá trị <code>oom_score_adj</code> xuống kernel. Số càng lớn thì càng bị giết sớm. Tài liệu gom thành bốn nhóm: foreground (người dùng đang thao tác), visible (còn nhìn thấy, ví dụ nằm sau một hộp thoại của app khác, hoặc đang chạy foreground service), service (có service đã <code>startService</code>), và cached (không còn việc gì, giữ lại để mở lại cho nhanh).</p>
+<p>Các hằng số thật nằm trong <code>ProcessList.java</code> của AOSP (mã nguồn Android, tag android-15.0.0_r1):</p>
+<figure class="diagram">
+<svg viewBox="0 0 720 370" width="720" role="img" aria-label="Thang oom_score_adj từ foreground 0 đến cached 999, số cao bị giết trước">
+<defs><marker id="f1-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#c0392b"/></marker></defs>
+<g font-family="sans-serif" font-size="14">
+<g fill="#cfe9dc" stroke="#2e7d5b" stroke-width="2"><rect x="110" y="14" width="500" height="40" rx="8"/><rect x="110" y="60" width="500" height="40" rx="8"/><rect x="110" y="106" width="500" height="40" rx="8"/></g>
+<g fill="#f8e6c4" stroke="#b7791f" stroke-width="2"><rect x="110" y="152" width="500" height="40" rx="8"/><rect x="110" y="198" width="500" height="40" rx="8"/><rect x="110" y="244" width="500" height="40" rx="8"/></g>
+<rect x="110" y="290" width="500" height="62" rx="8" fill="#f6d5d0" stroke="#c0392b" stroke-width="2"/>
+<g fill="#1d2330">
+<text x="124" y="39">0 · FOREGROUND: Activity đang được thao tác</text>
+<text x="124" y="85">100 · VISIBLE: còn nhìn thấy trên màn hình</text>
+<text x="124" y="131">200 · PERCEPTIBLE: không thấy nhưng cảm nhận được (phát nhạc)</text>
+<text x="124" y="177">500 · SERVICE: có service đã start</text>
+<text x="124" y="223">600 · HOME: launcher</text>
+<text x="124" y="269">700 · PREVIOUS: app vừa rời đi</text>
+<text x="124" y="317">900–999 · CACHED: chỉ còn Activity đã stop, service đã xong</text>
+<text x="124" y="339">bị giết trước tiên, và có thể bị “đóng băng” CPU</text>
+</g>
+<line x1="660" y1="20" x2="660" y2="346" stroke="#c0392b" stroke-width="2" marker-end="url(#f1-a)"/>
+<text x="650" y="190" transform="rotate(-90 650 190)" text-anchor="middle" fill="currentColor">bị giết sớm hơn</text>
+<text x="96" y="39" text-anchor="end" fill="#8a93a6">giữ lâu</text>
+</g>
+</svg>
+<figcaption><b>Hình 1.</b> Một process được xếp theo thành phần quan trọng nhất đang chạy trong nó. Rời app là tụt xuống nhóm có thể bị giết.</figcaption>
+</figure>
+<p>Ba điều rút ra từ thang này. <b>Một</b>, app đang ở trước mặt người dùng gần như không bị giết vì thiếu RAM; process death là chuyện của app ở nền. <b>Hai</b>, vị trí phụ thuộc vào thành phần, không phụ thuộc vào việc bạn đang “bận”: một coroutine hay thread đang chạy không nâng ưu tiên của process. Muốn làm việc đáng tin cậy ở nền, phải nói cho hệ thống biết bằng WorkManager hoặc foreground service (bài 2.8). <b>Ba</b>, từ Android 11 còn có <b>cached apps freezer</b>: process ở nhóm cached có thể bị đóng băng, vẫn chiếm RAM nhưng không được cấp CPU. Coroutine của bạn không bị hủy, nó đứng yên, rồi chạy tiếp khi app được mở lại, hoặc không bao giờ nếu process bị giết.</p>
+<p>Bạn tự đọc được con số này của app mình:</p>
+<div class="code terminal"><div class="file">Terminal</div><pre><code>
+adb shell 'cat /proc/$(pidof com.example.myapplication)/oom_score_adj'
+</code></pre></div>
+<p>Kết quả mong đợi: <code>0</code> khi app đang mở, khoảng <code>700</code> ngay sau khi bấm Home, và cao hơn sau khi bạn mở thêm vài app khác. Con số chính xác phụ thuộc phiên bản và hãng máy, đừng viết logic dựa vào nó.</p>
+
+<h3>Bundle được cất ở đâu</h3>
+<p>Nếu process chết là mất hết bộ nhớ, thì dữ liệu khôi phục phải nằm <i>ngoài</i> process. Nó nằm trong <code>system_server</code>. Trình tự như sau.</p>
+<p>Khi Activity dừng, framework gọi <code>onStop</code> rồi <code>onSaveInstanceState</code> (thứ tự này áp dụng cho app nhắm API 28 trở lên). Các thư viện gom state của chúng vào một <code>Bundle</code>: View, Fragment, và qua <code>SavedStateRegistry</code> là <code>rememberSaveable</code> cùng <code>SavedStateHandle</code>. Sau đó <code>ActivityThread</code> gửi Bundle đó sang <code>system_server</code> trong lời gọi <code>activityStopped</code>. Lời gọi đi qua <b>Binder</b>, cơ chế gọi hàm giữa các process của Android: dữ liệu được đóng gói thành <code>Parcel</code>, chép sang process kia, bên kia mở ra.</p>
+<p><code>system_server</code> giữ Bundle trong bản ghi của Activity (trường <code>mIcicle</code> của <code>ActivityRecord</code>). Bản ghi đó thuộc một <b>task</b>, tức chồng Activity mà bạn thấy như một thẻ trong danh sách gần đây. Task và back stack các Activity do <code>system_server</code> quản lý, nên chúng còn nguyên khi process của bạn chết. Người dùng chạm vào thẻ, hệ thống khởi động process mới, chạy <code>Application.onCreate</code>, rồi tạo Activity trên cùng và đưa lại Bundle của nó. Các Activity bên dưới được tạo dần khi người dùng Back về.</p>
+<figure class="diagram">
+<svg viewBox="0 0 760 340" width="760" role="img" aria-label="Trình tự: app gửi Bundle sang system_server khi dừng, process chết, process mới nhận lại Bundle">
+<defs><marker id="f2-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8a93a6"/></marker></defs>
+<g font-family="sans-serif" font-size="13">
+<g stroke-width="2">
+<rect x="30" y="10" width="190" height="36" rx="8" fill="#d6e4fb" stroke="#2f6fd6"/>
+<rect x="330" y="10" width="190" height="36" rx="8" fill="#cfe9dc" stroke="#2e7d5b"/>
+<rect x="560" y="10" width="190" height="36" rx="8" fill="#d6e4fb" stroke="#2f6fd6"/>
+</g>
+<g fill="#1d2330" text-anchor="middle"><text x="125" y="33">Process app (pid cũ)</text><text x="425" y="33">system_server</text><text x="655" y="33">Process app (pid mới)</text></g>
+<g stroke="#8a93a6" stroke-dasharray="4 4"><line x1="125" y1="46" x2="125" y2="165"/><line x1="425" y1="46" x2="425" y2="330"/><line x1="655" y1="262" x2="655" y2="275"/></g>
+<text x="135" y="72" fill="currentColor">onStop → onSaveInstanceState</text>
+<line x1="125" y1="105" x2="422" y2="105" stroke="#8a93a6" stroke-width="2" marker-end="url(#f2-a)"/>
+<text x="274" y="97" text-anchor="middle" fill="currentColor">activityStopped(token, Bundle)</text>
+<text x="435" y="130" fill="currentColor">cất Bundle vào ActivityRecord</text>
+<rect x="45" y="165" width="160" height="34" rx="8" fill="#f6d5d0" stroke="#c0392b" stroke-width="2"/>
+<text x="125" y="187" text-anchor="middle" fill="#1d2330">✖ lmkd giết</text>
+<text x="435" y="188" fill="currentColor">task + Bundle vẫn còn</text>
+<text x="435" y="232" fill="currentColor">người dùng mở lại từ Recents</text>
+<line x1="425" y1="262" x2="652" y2="262" stroke="#8a93a6" stroke-width="2" marker-end="url(#f2-a)"/>
+<text x="540" y="254" text-anchor="middle" fill="currentColor">tạo process, gửi Bundle</text>
+<text x="645" y="292" text-anchor="end" fill="currentColor">Application.onCreate</text>
+<text x="645" y="316" text-anchor="end" fill="currentColor">Activity.onCreate(Bundle)</text>
+</g>
+</svg>
+<figcaption><b>Hình 2.</b> Bundle rời process của bạn ngay lúc Activity dừng, nên cái chết đến sau đó không làm mất nó.</figcaption>
+</figure>
+<p>Từ trình tự này suy ra bốn hệ quả mà người ta hay nói gọn quá mức:</p>
+<ul>
+<li>Thay đổi <code>SavedStateHandle</code> <i>sau khi</i> Activity đã dừng không tới được <code>system_server</code> ngay. Tài liệu ghi rõ: nó chỉ được lưu nếu Activity được start rồi stop thêm lần nữa. Kết quả mạng về lúc app ở nền, ghi vào handle, rồi process chết: mất.</li>
+<li>Bundle ở trong RAM của <code>system_server</code>, đừng coi nó là dữ liệu trên đĩa. Khởi động lại máy là mất.</li>
+<li>Người dùng chủ động đóng (vuốt khỏi Recents, Buộc dừng, hoặc thao tác khiến Activity <code>finish</code>) thì bản ghi bị bỏ, Bundle bị bỏ theo.</li>
+<li>App crash không phải process death bình thường. Lần dừng gần nhất có thể đã cũ hoặc chưa hề có, đừng dựa vào nó để cứu dữ liệu.</li>
+</ul>
+
+<h3>Cái gì sống, cái gì chết</h3>
+<p>Quy tắc chỉ có một: <b>hỏi xem dữ liệu nằm ở đâu</b>. Tên gọi như “singleton”, “scoped”, “saved” không thay đổi được vị trí vật lý của nó.</p>
+<figure class="diagram">
+<svg viewBox="0 0 760 320" width="760" role="img" aria-label="Ba nơi chứa state: heap của app, system_server và đĩa">
+<g font-family="sans-serif" font-size="14">
+<g stroke-width="2">
+<rect x="10" y="10" width="240" height="300" rx="12" fill="#f6d5d0" stroke="#c0392b"/>
+<rect x="260" y="10" width="240" height="300" rx="12" fill="#f8e6c4" stroke="#b7791f"/>
+<rect x="510" y="10" width="240" height="300" rx="12" fill="#cfe9dc" stroke="#2e7d5b"/>
+</g>
+<g fill="#1d2330" text-anchor="middle">
+<text x="130" y="38" font-weight="bold">Heap của app</text><text x="130" y="60" font-size="12">chết theo process</text>
+<text x="130" y="100">biến top-level, object</text><text x="130" y="126">Hilt @Singleton</text><text x="130" y="152">ViewModel và field</text><text x="130" y="178">remember</text><text x="130" y="204">cache ảnh, cache mạng</text><text x="130" y="230">coroutine đang chạy</text>
+<text x="380" y="38" font-weight="bold">system_server</text><text x="380" y="60" font-size="12">tới khi người dùng đóng / reboot</text>
+<text x="380" y="100">SavedStateHandle</text><text x="380" y="126">rememberSaveable</text><text x="380" y="152">back stack Navigation</text><text x="380" y="178">state của View, Fragment</text><text x="380" y="204">Intent extras</text><text x="380" y="230">task, back stack Activity</text>
+<text x="630" y="38" font-weight="bold">Đĩa</text><text x="630" y="60" font-size="12">tới khi gỡ app / xóa dữ liệu</text>
+<text x="630" y="100">Room</text><text x="630" y="126">DataStore</text><text x="630" y="152">file trong filesDir</text><text x="630" y="178">hàng đợi WorkManager</text>
+</g>
+<g fill="#1d2330" font-size="12" text-anchor="middle"><text x="130" y="290">nhanh, lớn tùy ý</text><text x="380" y="290">nhỏ, phải tuần tự hóa</text><text x="630" y="290">bền, chậm hơn, bất đồng bộ</text></g>
+</g>
+</svg>
+<figcaption><b>Hình 3.</b> Vị trí vật lý quyết định tuổi thọ. Cột giữa trông như thuộc app nhưng thật ra được giữ hộ ở process khác.</figcaption>
+</figure>
+<p>Cái bẫy lớn nhất là cột trái. <b>Hilt <code>@Singleton</code></b> (bài 2.7) nghĩa là “một bản duy nhất trong đồ thị của Application”. Process mới có Application mới, đồ thị mới, singleton mới với giá trị khởi đầu. Một biến <code>var currentUser</code> trong repository singleton được gán ở màn đăng nhập sẽ là <code>null</code> khi người dùng được đưa thẳng vào màn hình thứ ba sau process death, vì màn đăng nhập không hề chạy lại.</p>
+<p><b>Navigation Compose</b> (bài 1.8) sống được nhờ cột giữa. <code>rememberNavController</code> cất trạng thái của <code>NavController</code> vào saved state: các đích trên back stack cùng tham số của chúng. Mỗi <code>NavBackStackEntry</code> còn giữ riêng <code>SavedStateHandle</code> và các giá trị <code>rememberSaveable</code> của màn đó. Sau process death, bạn mở lại đúng màn chi tiết, Back vẫn về danh sách. Nhưng ViewModel của từng entry được tạo mới, tức là chạy lại phần tải dữ liệu.</p>
+
+<h3>Giới hạn Binder: con số thật sự là bao nhiêu</h3>
+<p>Câu thường nghe là “Bundle tối đa 1 MB”. Câu đó thiếu hai ý. Tài liệu <code>TransactionTooLargeException</code> viết: vùng đệm giao dịch Binder có kích thước cố định, hiện là 1 MB, <b>dùng chung cho mọi giao dịch đang diễn ra của process</b>. Nó không phải hạn mức cho mỗi Activity hay mỗi Bundle. Và tài liệu về Parcelable khuyên giữ saved state <b>dưới 50 KB</b>, vì <code>system_server</code> phải ôm dữ liệu đó chừng nào người dùng còn có thể quay lại màn hình.</p>
+<p>Đào xuống mã nguồn còn thấy thêm một chi tiết. <code>activityStopped</code> được khai báo <code>oneway</code> (gọi một chiều, không chờ trả lời) trong <code>IActivityClientController.aidl</code>. Driver Binder trong kernel chỉ cho các giao dịch oneway dùng <b>một nửa</b> vùng đệm của process nhận (<code>free_async_space = buffer_size / 2</code> trong <code>binder_alloc.c</code>), còn libbinder cấp vùng đệm 1 MB trừ hai trang. Nghĩa là trên lý thuyết, ngưỡng cho một lần gửi saved state chỉ khoảng 500 KB, lại còn chia với các lời gọi oneway khác đang chờ ở phía <code>system_server</code>. Đây là suy luận từ mã nguồn, không phải cam kết của API (tài liệu chỉ nói con số 1 MB dùng chung); demo <code>0403-bundle-size</code> cho bạn tự thử với 200 KB, 700 KB và 2 MB.</p>
+<figure class="diagram">
+<svg viewBox="0 0 720 190" width="720" role="img" aria-label="Vùng đệm Binder 1 MB, giao dịch oneway chỉ dùng được một nửa">
+<g font-family="sans-serif" font-size="14">
+<rect x="20" y="40" width="340" height="60" fill="#d6e4fb" stroke="#2f6fd6" stroke-width="2"/>
+<rect x="360" y="40" width="340" height="60" fill="#f8e6c4" stroke="#b7791f" stroke-width="2"/>
+<g fill="#1d2330" text-anchor="middle"><text x="190" y="75">giao dịch đồng bộ</text><text x="530" y="75">oneway: tối đa khoảng 508 KB</text></g>
+<text x="360" y="26" text-anchor="middle" fill="currentColor">vùng đệm nhận: 1 MB − 2 trang</text>
+<rect x="360" y="120" width="135" height="34" fill="#cfe9dc" stroke="#2e7d5b" stroke-width="2"/>
+<rect x="505" y="120" width="205" height="34" fill="#f6d5d0" stroke="#c0392b" stroke-width="2"/>
+<g fill="#1d2330" text-anchor="middle"><text x="427" y="142">200 KB</text><text x="607" y="142">700 KB: tràn</text></g>
+<text x="350" y="142" text-anchor="end" fill="currentColor">saved state đi ở nửa này</text>
+<text x="360" y="182" text-anchor="middle" font-size="12" fill="#8a93a6">mọi giao dịch đang bay cùng chia sẻ một vùng đệm</text>
+</g>
+</svg>
+<figcaption><b>Hình 4.</b> “1 MB” là cả vùng đệm của mọi giao dịch. Phần dành cho saved state nhỏ hơn thế, và khuyến nghị 50 KB còn nhỏ hơn nhiều.</figcaption>
+</figure>
+<p>Khi vượt, ngoại lệ không xảy ra ở dòng <code>rememberSaveable</code> của bạn mà ở lúc Activity dừng, trong code framework. Đoạn cuối của đường đi trong <code>PendingTransactionActions.StopInfo</code> (Android 15, rút gọn):</p>
+<div class="code"><div class="file">PendingTransactionActions.java (AOSP, rút gọn)</div><pre><code>
+try {
+    ActivityClient.getInstance().activityStopped(token, mState, mPersistentState, mDescription);
+} catch (RuntimeException ex) {
+    if (ex.getCause() instanceof TransactionTooLargeException) {
+        // gắn "Bundle stats:" (kích thước các key) vào message rồi ném tiếp
+        ...
+    }
+    throw ex;
+}
+</code></pre></div>
+<p>Vì vậy stack trace không có dòng nào của bạn, nhưng phần <b>Bundle stats</b> đi kèm liệt kê kích thước theo key: đó là chỗ tìm thủ phạm.</p>
+
+<div class="callout info"><span class="title">💡 Ghi nhớ</span>Saved state là tấm <i>bản đồ để quay lại</i> (id, chữ đang gõ, tab đang mở), không phải nhà kho dữ liệu.</div>
+
+<h3>Thiết kế khôi phục: hai tầng</h3>
+<p>Một màn hình khôi phục tốt ghép hai nguồn. Tầng một là saved state: những gì chỉ tồn tại trong đầu người dùng và nhỏ, như đang xem mục nào, đang gõ gì, đang lọc theo gì. Tầng hai là nguồn bền (Room, DataStore, server): những gì có thể đọc lại nếu biết id. Sau process death, ViewModel mới lấy id từ tầng một rồi hỏi tầng hai.</p>
+<p>Lưu cả object thay vì id gây hai lỗi. Bundle phình theo dữ liệu. Và bản sao trong Bundle cũ đi: ghi chú được đồng bộ đổi nội dung trong lúc app ở nền, bạn lại hiện bản cũ. Lưu id còn buộc bạn xử lý một tình huống thật: id trỏ tới thứ đã bị xóa. Trạng thái đó phải hiện được, không được crash.</p>
+<p>Còn công việc đang chạy thì sao? Không tầng nào lưu được một coroutine. Việc phải hoàn thành (gửi đơn, tải file) cần giao cho WorkManager, thứ ghi hàng đợi xuống đĩa và chạy lại trong process mới (bài 2.8).</p>
+
+<h2>2. Thực hành từng bước</h2>
+<ol class="steps">
+<li><b>Hai kiểu “sống lâu” chỉ nằm trên heap.</b> Một <code>object</code> Kotlin và một class Hilt <code>@Singleton</code>.
+<div class="code" data-src="course/p4/processdeath/SurvivorStores.kt#memory"><div class="file">SurvivorStores.kt</div><pre><code>
+// "static": một object Kotlin, sống đúng bằng process chứa class này.
+object StaticCounter {
+    var value by mutableIntStateOf(0)
+}
+
+// Hilt @Singleton: một object duy nhất trong đồ thị của Application.
+// "Singleton" nói về SỐ LƯỢNG bản, không nói gì về việc ghi nó đi đâu.
+@Singleton
+class SingletonCounter @Inject constructor() {
+    val value = MutableStateFlow(0)
+}
+</code></pre></div></li>
+<li><b>Phần ghi đĩa.</b> Tách một interface <code>DiskCounter</code> để ViewModel không phụ thuộc <code>Context</code> và test được trên máy tính. Một module Hilt nhỏ (<code>@Binds</code>, bài 2.7) nối interface với class này.
+<div class="code" data-src="course/p4/processdeath/SurvivorStores.kt#disk"><div class="file">SurvivorStores.kt</div><pre><code>
+/** Phần duy nhất được ghi xuống đĩa. Tách interface để ViewModel test được trên máy tính. */
+interface DiskCounter {
+    val value: Flow&lt;Int&gt;
+    suspend fun increment()
+}
+
+private val Context.lesson0403Store by preferencesDataStore(name = "lesson0403")
+private val COUNT = intPreferencesKey("count")
+
+class DataStoreDiskCounter @Inject constructor(
+    @ApplicationContext private val context: Context,
+) : DiskCounter {
+    override val value: Flow&lt;Int&gt; = context.lesson0403Store.data.map { it[COUNT] ?: 0 }
+
+    override suspend fun increment() {
+        context.lesson0403Store.edit { it[COUNT] = (it[COUNT] ?: 0) + 1 }
+    }
+}
+</code></pre></div></li>
+<li><b>ViewModel cộng mọi nơi cùng lúc.</b> Một nút bấm tăng tất cả, nên khi một con số khác đi sau khôi phục, nguyên nhân duy nhất là nơi chứa.
+<div class="code" data-src="course/p4/processdeath/SurvivorsViewModel.kt#viewmodel"><div class="file">SurvivorsViewModel.kt</div><pre><code>
+@HiltViewModel
+class SurvivorsViewModel @Inject constructor(
+    private val handle: SavedStateHandle,
+    private val singleton: SingletonCounter,
+    private val disk: DiskCounter,
+) : ViewModel() {
+    // 1. Field thường của ViewModel: chỉ nằm trên heap.
+    private val _plain = MutableStateFlow(0)
+    val plain: StateFlow&lt;Int&gt; = _plain.asStateFlow()
+
+    // 2. SavedStateHandle: được chép vào Bundle khi Activity dừng.
+    val saved: StateFlow&lt;Int&gt; = handle.getStateFlow(KEY, 0)
+
+    val inSingleton: StateFlow&lt;Int&gt; = singleton.value.asStateFlow()
+    val onDisk: StateFlow&lt;Int&gt; =
+        disk.value.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), 0)
+
+    fun incrementAll() {
+        StaticCounter.value++
+        singleton.value.update { it + 1 }
+        _plain.update { it + 1 }
+        handle[KEY] = saved.value + 1
+        viewModelScope.launch { disk.increment() }
+    }
+}
+</code></pre></div></li>
+<li><b>Để app tự biết mình vừa sống lại.</b> Framework không có callback “vừa bị process death”. Nhưng suy ra được: saved state chứa pid cũ, còn pid hiện tại đã khác.
+<div class="code" data-src="course/p4/processdeath/RestoreInfo.kt#detect"><div class="file">RestoreInfo.kt</div><pre><code>
+enum class ScreenOrigin { FRESH, SAME_PROCESS, AFTER_PROCESS_DEATH }
+
+/**
+ * [savedPid] là pid đọc lại từ saved state (null nếu không có gì được khôi phục).
+ * Saved state còn mà pid đã khác: process cũ đã chết, Bundle thì vẫn sống.
+ */
+fun screenOrigin(savedPid: Int?, currentPid: Int): ScreenOrigin = when (savedPid) {
+    null -&gt; ScreenOrigin.FRESH
+    currentPid -&gt; ScreenOrigin.SAME_PROCESS
+    else -&gt; ScreenOrigin.AFTER_PROCESS_DEATH
+}
+</code></pre></div>
+<div class="code" data-src="course/p4/processdeath/SurvivorsScreen.kt#screen-state"><div class="file">SurvivorsScreen.kt</div><pre><code>
+var inRemember by remember { mutableIntStateOf(0) }
+var inSaveable by rememberSaveable { mutableIntStateOf(0) }
+
+// Nhớ pid của lần trước qua saved state, so với pid bây giờ.
+var savedPid by rememberSaveable { mutableStateOf&lt;Int?&gt;(null) }
+val origin = remember { screenOrigin(savedPid, Process.myPid()) }
+LaunchedEffect(Unit) {
+    Log.d("Lesson0403", "origin=$origin pid=${Process.myPid()} savedPid=$savedPid handle=${viewModel.saved.value}")
+    savedPid = Process.myPid()
+}
+</code></pre></div>
+<p><code>origin</code> được tính trong <code>remember</code> <i>trước khi</i> effect ghi pid mới, nên nó phản ánh đúng giá trị vừa khôi phục.</p></li>
+<li><b>Lưu id, dựng lại object.</b> <code>NoteSource</code> đóng vai Room. ViewModel chỉ cất một số và một chuỗi có chặn trên.
+<div class="code" data-src="course/p4/processdeath/RestoreViewModel.kt#restore-vm"><div class="file">RestoreViewModel.kt</div><pre><code>
+data class RestoreUiState(val selected: Note?, val draft: String)
+
+class RestoreViewModel(private val handle: SavedStateHandle) : ViewModel() {
+    // Chỉ hai thứ nhỏ đi vào Bundle: id đang chọn và chữ người dùng đang gõ.
+    private val selectedId = handle.getStateFlow(KEY_ID, 3)
+    private val draft = handle.getStateFlow(KEY_DRAFT, "")
+
+    // Object Note được DỰNG LẠI từ id, không được lưu.
+    val state: StateFlow&lt;RestoreUiState&gt; =
+        combine(selectedId, draft) { id, text -&gt; RestoreUiState(NoteSource.byId(id), text) }
+            .stateIn(
+                viewModelScope,
+                SharingStarted.WhileSubscribed(5_000),
+                RestoreUiState(NoteSource.byId(selectedId.value), draft.value),
+            )
+
+    fun select(id: Int) {
+        handle[KEY_ID] = id
+    }
+
+    fun onDraftChange(text: String) {
+        handle[KEY_DRAFT] = text.take(MAX_DRAFT) // chặn trên để Bundle không phình vô hạn
+    }
+
+    companion object {
+        const val KEY_ID = "selectedId"
+        const val KEY_DRAFT = "draft"
+        const val MAX_DRAFT = 2_000
+    }
+}
+</code></pre></div></li>
+<li><b>Đo thay vì đoán.</b> Ghi Bundle vào một <code>Parcel</code> rồi đọc <code>dataSize()</code>: đó là dạng dữ liệu đi qua Binder. Hàm thứ hai cố ý nhét mảng lớn để tìm ngưỡng.
+<div class="code" data-src="course/p4/processdeath/BundleSizeScreen.kt#measure"><div class="file">BundleSizeScreen.kt</div><pre><code>
+/** Số byte mà [bundle] chiếm khi được ghi vào Parcel, tức là thứ đi qua Binder. */
+fun parcelSizeBytes(bundle: Bundle): Int {
+    val parcel = Parcel.obtain()
+    return try {
+        parcel.writeBundle(bundle)
+        parcel.dataSize()
+    } finally {
+        parcel.recycle()
+    }
+}
+
+private fun wholeList(count: Int) = Bundle().apply {
+    // Mỗi ghi chú 500 ký tự; String nằm trong Parcel dạng UTF-16, 2 byte một ký tự.
+    putStringArrayList("notes", ArrayList(List(count) { "x".repeat(500) }))
+}
+
+private fun idsOnly(count: Int) = Bundle().apply {
+    putIntArray("ids", IntArray(count) { it })
+}
+</code></pre></div>
+<div class="code" data-src="course/p4/processdeath/BundleSizeScreen.kt#heavy"><div class="file">BundleSizeScreen.kt</div><pre><code>
+@Composable
+private fun HeavyState(sizeKb: Int) {
+    // Cố ý nhét mảng lớn vào Bundle để tìm ngưỡng thật.
+    val heavy = rememberSaveable { ByteArray(sizeKb * 1024) }
+    Text("Đang giữ ${heavy.size / 1024} KB trong rememberSaveable.")
+}
+</code></pre></div></li>
+<li><b>Test “process mới” trên JVM.</b> Giữ lại đúng những gì sống sót (giá trị trong handle, đĩa), tạo mới mọi thứ còn lại. Test này không chứng minh được Android làm đúng, nó chứng minh code của bạn không dựa vào thứ sẽ mất.
+<div class="code" data-src="/app/src/test/java/com/example/myapplication/course/p4/Lesson0403Test.kt#test-death"><div class="file">Lesson0403Test.kt</div><pre><code>
+@Test
+fun `process moi chi nhan lai nhung gi nam trong handle va tren dia`() {
+    val disk = FakeDisk()
+    val handle = SavedStateHandle()
+    SurvivorsViewModel(handle, SingletonCounter(), disk).incrementAll()
+
+    // Mô phỏng process mới: handle dựng từ dữ liệu đã lưu, mọi object khác tạo lại.
+    val restoredHandle = SavedStateHandle(mapOf("count" to handle.get&lt;Int&gt;("count")))
+    val restored = SurvivorsViewModel(restoredHandle, SingletonCounter(), disk)
+
+    assertEquals(1, restored.saved.value)
+    assertEquals(0, restored.plain.value)
+    assertEquals(0, restored.inSingleton.value)
+    assertEquals(1, disk.value.value)
+}
+</code></pre></div>
+<div class="code terminal"><div class="file">Terminal</div><pre><code>
+./gradlew :app:testDebugUnitTest --tests "com.example.myapplication.course.p4.Lesson0403Test"
+</code></pre></div></li>
+</ol>
+
+<h2>3. Chạy thử</h2>
+<div class="phones">
+<figure class="phone-wrap"><div class="phone"><img src="../assets/img/0403-survivors.png" alt="Bảng bảy nơi chứa state, tất cả bằng 0, kèm pid"></div><figcaption><b>Hình 5.</b> Bảy bộ đếm và pid của process.</figcaption></figure>
+<figure class="phone-wrap"><div class="phone"><img src="../assets/img/0403-restore.png" alt="Danh sách ghi chú, mục Sách cần đọc đang chọn"></div><figcaption><b>Hình 6.</b> Chỉ id và chữ đang gõ nằm trong Bundle.</figcaption></figure>
+<figure class="phone-wrap"><div class="phone"><img src="../assets/img/0403-bundle-size.png" alt="Bảng so kích thước Bundle khi lưu cả danh sách và chỉ lưu id"></div><figcaption><b>Hình 7.</b> Kích thước đo ngay trên máy.</figcaption></figure>
+</div>
+
+<h3>Thí nghiệm chính: am kill</h3>
+<p>Mở demo, bấm “+1 tất cả” ba lần để bảy số đều là 3, rồi chạy từng lệnh:</p>
+<div class="code terminal"><div class="file">Terminal</div><pre><code>
+adb shell am start -n com.example.myapplication/.MainActivity --es demo 0403-survivors
+# bấm "+1 tất cả" 3 lần
+adb shell pidof com.example.myapplication
+adb shell input keyevent KEYCODE_HOME
+sleep 3
+adb shell am kill com.example.myapplication
+adb shell pidof com.example.myapplication        # không in gì: process đã chết
+# mở lại thẻ của app từ màn Recents
+adb logcat -d -s Lesson0403
+</code></pre></div>
+<p>Kết quả mong đợi: thẻ trên cùng ghi <b>Khôi phục sau process death</b> và một pid mới. “SavedStateHandle”, “rememberSaveable”, “DataStore (đĩa)” vẫn là <b>3</b>; “static (object)”, “Hilt @Singleton”, “field của ViewModel”, “remember” về <b>0</b>. Logcat có dòng dạng <code>origin=AFTER_PROCESS_DEATH pid=… savedPid=… handle=3</code>.</p>
+<p>Vì sao phải bấm Home và chờ? <code>am kill</code> chỉ giết process mà việc giết được coi là an toàn. Trong mã Android 15, nó chỉ đụng process có <code>oom_score_adj</code> từ 500 (SERVICE) trở lên. Chạy lúc app đang mở thì không có gì xảy ra, và đó không phải lỗi.</p>
+<p>Android còn ghi lại lý do chết của process (<code>ApplicationExitInfo</code>, API 30 trở lên). Đây là cách kiểm tra thí nghiệm của bạn đã giết đúng kiểu, và cũng là cách tìm hiểu vì sao app của người dùng thật bị tắt:</p>
+<div class="code terminal"><div class="file">Terminal</div><pre><code>
+adb shell dumpsys activity exit-info com.example.myapplication
+</code></pre></div>
+<p>Kết quả mong đợi: bản ghi mới nhất có lý do “user requested” với lý do phụ “kill background” (dấu vết của <code>am kill</code>). Trong app, đọc bằng <code>ActivityManager.getHistoricalProcessExitReasons</code>; process bị giết vì thiếu RAM hiện là <code>REASON_LOW_MEMORY</code> trên máy có hỗ trợ báo cáo này, máy khác có thể chỉ báo bị giết bằng tín hiệu.</p>
+
+<h3>Bốn cách “làm app mất trí nhớ”, không giống nhau</h3>
+<table>
+<tr><th>Thao tác</th><th>static, @Singleton</th><th>ViewModel</th><th>remember</th><th>SavedState</th><th>Đĩa</th></tr>
+<tr><td>Xoay máy</td><td>còn</td><td>còn</td><td>mất</td><td>còn</td><td>còn</td></tr>
+<tr><td>Don't keep activities</td><td>còn</td><td>mất</td><td>mất</td><td>còn</td><td>còn</td></tr>
+<tr><td><code>am kill</code> (process death)</td><td>mất</td><td>mất</td><td>mất</td><td>còn</td><td>còn</td></tr>
+<tr><td><code>am force-stop</code></td><td>mất</td><td>mất</td><td>mất</td><td>mất</td><td>còn</td></tr>
+</table>
+<p>Hàng thứ hai là chỗ hay hiểu lầm. <b>Don't keep activities</b> (Developer options) hủy Activity ngay khi bạn rời đi nhưng để process sống. Activity bị hủy không phải do đổi cấu hình, nên <code>ViewModelStore</code> bị xóa và ViewModel nhận <code>onCleared</code>; còn static và singleton vẫn nguyên. Công tắc này bắt được lỗi “quên lưu state của màn hình”, nhưng <b>không bao giờ</b> bắt được lỗi “dựa vào singleton được màn trước gán”. Loại sau chỉ lộ ra khi process chết thật.</p>
+<p>Thử: bật công tắc đó, mở demo, bấm “+1 tất cả” ba lần, bấm Home rồi quay lại. Bạn sẽ mong thấy “static” và “@Singleton” vẫn là 3, “field của ViewModel” và “remember” là 0, thẻ trên cùng ghi “Dựng lại từ saved state, process cũ”. Nhớ tắt công tắc sau khi thử.</p>
+<p>Còn hàng cuối: nút Stop trong Android Studio, “Buộc dừng” trong Cài đặt và <code>am force-stop</code> đều coi như người dùng muốn đóng app. Vuốt thẻ khỏi Recents cũng bỏ saved state; riêng việc process có chết ngay hay không tùy máy, nên static có thể còn sống thêm một lúc.</p>
+
+<h3>Thí nghiệm phụ: làm tràn Binder</h3>
+<p>Mở <code>0403-bundle-size</code>. Bảng cho thấy lưu cả 1000 ghi chú tốn cỡ 1 MB, còn 1000 id chỉ vài KB. Chọn lần lượt 200 KB, 700 KB, 2048 KB (2 MB) rồi bấm Home sau mỗi lần chọn, xem <code>adb logcat -d | grep -A12 TransactionTooLarge</code>.</p>
+<p>Kết quả mong đợi: 200 KB không sao; 2 MB làm app crash với <code>java.lang.RuntimeException: android.os.TransactionTooLargeException: data parcel size … bytes</code>, kèm “Bundle stats”. Mức 700 KB là phép thử cho suy luận ở mục “Giới hạn Binder”: nó nhỏ hơn 1 MB nhưng vượt nửa vùng đệm, nên nếu suy luận đúng thì cũng crash. Ngưỡng này không được API cam kết và có thể khác trên máy của bạn. Sau đó thử chọn 2 MB rồi <i>xoay máy</i> thay vì bấm Home: không crash, vì khi đổi cấu hình Bundle được giữ ngay trong process và không đi qua Binder.</p>
+
+<h2>4. Lỗi thường gặp</h2>
+<details class="error"><summary><code>NullPointerException</code> hoặc <code>UninitializedPropertyAccessException</code> chỉ xảy ra với người dùng, máy dev không tái hiện được</summary><p>Màn B đọc dữ liệu mà màn A gán vào một object hay singleton. Sau process death, người dùng được đưa thẳng vào B. Sửa: truyền id qua tham số điều hướng, B tự đọc từ nguồn bền; nếu là phiên đăng nhập thì lưu xuống đĩa và đọc lại lúc khởi động. Tái hiện: mở tới B, Home, <code>am kill</code>, mở lại.</p></details>
+<details class="error"><summary>“Tôi đã thử rồi, SavedStateHandle không hoạt động”</summary><p>Bạn đã thử bằng nút Stop, <code>am force-stop</code> hoặc vuốt khỏi Recents. Đó là đóng hẳn, Bundle bị bỏ đúng thiết kế. Dùng Home rồi <code>am kill</code>.</p></details>
+<details class="error"><summary>Sau khi khôi phục, vòng tròn “đang tải” quay mãi</summary><p>Bạn đưa <code>isLoading = true</code> vào saved state. Cờ sống lại, còn coroutine sẽ tắt cờ thì đã chết cùng process. Sửa: không lưu trạng thái của <i>công việc</i>. Lưu đầu vào (id, câu truy vấn), để ViewModel mới tự khởi động lại việc tải và tự suy ra <code>isLoading</code>.</p></details>
+<details class="error"><summary><code>TransactionTooLargeException: data parcel size …</code> khi bấm Home</summary><p>Một key trong saved state quá lớn (danh sách, ảnh, chuỗi JSON của cả response), hoặc nhiều màn trong back stack cùng lưu nhiều. Đọc “Bundle stats” để tìm key, thay bằng id. <code>android:largeHeap</code> không liên quan: đây không phải giới hạn heap.</p></details>
+<details class="error"><summary>Kết quả tải về lúc app ở nền biến mất sau khi quay lại</summary><p>Bạn ghi kết quả vào <code>SavedStateHandle</code> sau khi Activity đã dừng, giá trị chưa được gửi đi. Kết quả đáng giữ thì ghi vào Room hoặc DataStore, nơi bạn kiểm soát thời điểm ghi.</p></details>
+
+<h2>5. Bài tập</h2>
+<div class="exercise"><div class="lv">Dễ</div><p>Trước khi chạy, dự đoán bảy con số của <code>0403-survivors</code> sau khi bấm +1 ba lần rồi xoay máy. Rồi chạy và giải thích từng chỗ sai.</p>
+<details><summary>Gợi ý / lời giải</summary><p>Chỉ “remember” về 0, sáu số còn lại giữ nguyên: process và <code>ViewModelStore</code> không đổi, <code>rememberSaveable</code> đi qua Bundle trong process, còn composition bị dựng lại. Thẻ trên cùng ghi “Dựng lại từ saved state, process cũ”. Kiểm tra bằng cách xoay emulator.</p></details></div>
+<div class="exercise"><div class="lv">Trung bình</div><p>Thêm ô tìm kiếm vào <code>0403-restore</code>, lọc danh sách theo tiêu đề. Câu truy vấn phải sống qua <code>am kill</code>, danh sách kết quả thì không được lưu.</p>
+<details><summary>Gợi ý / lời giải</summary><div class="code"><pre><code>
+private val query = handle.getStateFlow("query", "")
+
+val results: StateFlow&lt;List&lt;Note&gt;&gt; = query
+    .map { q -> NoteSource.notes.filter { it.title.contains(q, ignoreCase = true) } }
+    .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), NoteSource.notes)
+
+fun onQueryChange(text: String) {
+    handle["query"] = text.take(100)
+}
+</code></pre></div><p>Kiểm tra: test dựng ViewModel bằng <code>SavedStateHandle(mapOf("query" to "sách"))</code>, thu <code>results</code> trong <code>backgroundScope</code> (bài 2.3) và chờ còn đúng một ghi chú. Trên máy: gõ, Home, <code>am kill</code>, mở lại.</p></details></div>
+<div class="exercise"><div class="lv">Khó</div><p>Người dùng bấm “Gửi bình luận”, việc gửi mất 10 giây, process chết ở giây thứ 3. Thiết kế sao cho bình luận vẫn được gửi và server chỉ nhận một bản, còn màn hình sau khôi phục hiện đúng “đang gửi” rồi “đã gửi”.</p>
+<details><summary>Gợi ý / lời giải</summary><p>Việc phải sống qua process death thì giao cho WorkManager, trạng thái đọc từ WorkManager chứ không từ biến của bạn. Saved state chỉ giữ khóa để tìm lại công việc:</p>
+<div class="code"><pre><code>
+fun send(text: String) {
+    val requestId = UUID.randomUUID().toString()
+    handle["requestId"] = requestId
+    val request = OneTimeWorkRequestBuilder&lt;SendCommentWorker&gt;()
+        .setInputData(workDataOf("requestId" to requestId, "text" to text))
+        .build()
+    workManager.enqueueUniqueWork("lesson0403-send-$requestId", ExistingWorkPolicy.KEEP, request)
+}
+
+val sendState = handle.getStateFlow&lt;String?&gt;("requestId", null)
+    .filterNotNull()
+    .flatMapLatest { workManager.getWorkInfosForUniqueWorkFlow("lesson0403-send-$it") }
+</code></pre></div><p>Nút gửi bị khóa khi công việc chưa xong để không bấm đúp. “Chỉ một bản” còn cần server nhận <code>requestId</code> làm khóa chống trùng, vì worker có thể bị chạy lại sau khi request đã tới server. Nếu process chết trước khi Activity kịp dừng lần nào, handle chưa được lưu; muốn chắc hơn thì ghi <code>requestId</code> xuống DataStore. Kiểm tra: để worker <code>delay(10_000)</code> và ghi log, <code>am kill</code> giữa chừng, xem log worker chạy lại trong pid mới.</p></details></div>
+
+<h2>6. Tự kiểm tra</h2>
+<ul class="checklist">
+<li><label><input type="checkbox"> Tôi giải thích được vì sao app ở nền bị giết còn app trước mặt thì hầu như không.</label></li>
+<li><label><input type="checkbox"> Tôi vẽ lại được đường đi của Bundle: từ app sang <code>system_server</code> và quay về process mới.</label></li>
+<li><label><input type="checkbox"> Với một biến bất kỳ, tôi nói được nó nằm ở đâu và sống qua chuyện gì.</label></li>
+<li><label><input type="checkbox"> Tôi nói được vì sao “tối đa 1 MB mỗi Bundle” là sai.</label></li>
+<li><label><input type="checkbox"> Tôi tự tái hiện được process death và đọc được exit-info.</label></li>
+<li><label><input type="checkbox"> Tôi biết lỗi nào “Don't keep activities” không bao giờ bắt được.</label></li>
+</ul>
+
+<div class="pager" id="pager"></div>
+</main>
+<script src="../assets/course.js"></script>
+</body>
+</html>

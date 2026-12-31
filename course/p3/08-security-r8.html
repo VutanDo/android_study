@@ -1,0 +1,377 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bài 3.8 · Bảo mật &amp; R8 — Khóa học Android</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body data-root="../" data-lesson="0308">
+<nav class="sidebar" id="sidebar"></nav>
+<main>
+<div class="breadcrumb">Phần 3 · Nâng cao › Bài 8</div>
+<h1>Bảo mật &amp; R8</h1>
+<p class="lead">Cho R8 thu gọn app mà không làm hỏng nó, và đóng những cánh cửa để ngỏ: khóa bí mật, mạng, component, WebView.</p>
+<div class="meta"><span class="tag">Nâng cao</span><span class="tag">⏱ 90 phút</span></div>
+
+<div class="goals"><h3>🎯 Sau bài này bạn sẽ</h3><ul><li>Giải thích được R8 làm gì và vì sao reflection cần keep rules.</li><li>Viết được keep rule hẹp trong <code>keepRules/</code> và dịch stack trace bằng <code>retrace</code>.</li><li>Nói được vì sao client không giữ được bí mật, và dùng Keystore đúng việc.</li><li>Cấu hình network security config, biết cái giá của pinning.</li><li>Rà được exported component, Intent, PendingIntent và WebView.</li></ul></div>
+
+
+<h2>1. Khái niệm</h2>
+<h3>Hai câu hỏi khác nhau</h3>
+<p>Bài này gom hai việc hay bị lẫn. <b>R8</b> làm app nhỏ và nhanh hơn, tiện thể làm code khó đọc hơn. <b>Bảo mật</b> là chuyện bảo vệ dữ liệu người dùng và không để app khác lợi dụng app của bạn. R8 <i>không</i> phải công cụ bảo mật: đổi tên class không giấu được chuỗi bí mật, URL hay luồng xử lý trước người chịu bỏ công.</p>
+
+<h3>R8: shrink, optimize, obfuscate</h3>
+<p><b>Shrink</b> (thu gọn): đi từ các điểm vào (Activity, Service khai trong manifest, những gì keep rules chỉ ra), đánh dấu mọi thứ đi tới được, bỏ phần còn lại. <b>Optimize</b> (tối ưu): viết lại code, ví dụ <b>inline</b> (chép thân hàm nhỏ vào chỗ gọi), gộp class, bỏ nhánh không bao giờ chạy. <b>Obfuscate</b> (làm rối): đổi tên class, hàm, field thành tên ngắn như <code>a</code>, <code>b0</code>, vừa nhỏ file vừa khó đọc. Một bước liên quan là <b>resource shrinking</b>, bỏ tài nguyên không ai dùng.</p>
+<figure class="diagram">
+<svg viewBox="0 0 740 220" width="740" role="img" aria-label="R8 làm ba việc: thu gọn, làm rối tên, tối ưu; đầu ra gồm DEX và mapping.txt" font-family="sans-serif">
+<defs><marker id="f1-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8a93a6"/></marker></defs>
+<rect x="10" y="60" width="130" height="70" rx="9" fill="#eef0f4" stroke="#8a93a6" stroke-width="2"/><text x="75.0" y="90.0" text-anchor="middle" font-size="13" fill="#1d2330" font-weight="700">Bytecode</text><text x="75.0" y="110.0" text-anchor="middle" font-size="13" fill="#1d2330">app + thư viện</text><rect x="10" y="145" width="130" height="44" rx="9" fill="#f8e6c4" stroke="#b7791f" stroke-width="2"/><text x="75.0" y="172.0" text-anchor="middle" font-size="13" fill="#1d2330">keep rules</text><line x1="140" y1="95" x2="172" y2="95" stroke="#8a93a6" stroke-width="2" marker-end="url(#f1-a)"/><line x1="140" y1="167" x2="215" y2="135" stroke="#8a93a6" stroke-width="2" marker-end="url(#f1-a)"/><rect x="174" y="60" width="120" height="70" rx="9" fill="#d6e4fb" stroke="#2f6fd6" stroke-width="2"/><text x="234.0" y="90.0" text-anchor="middle" font-size="13" fill="#1d2330" font-weight="700">Shrink</text><text x="234.0" y="110.0" text-anchor="middle" font-size="13" fill="#1d2330">bỏ code chết</text><line x1="294" y1="95" x2="312" y2="95" stroke="#8a93a6" stroke-width="2" marker-end="url(#f1-a)"/><rect x="314" y="60" width="120" height="70" rx="9" fill="#d6e4fb" stroke="#2f6fd6" stroke-width="2"/><text x="374.0" y="90.0" text-anchor="middle" font-size="13" fill="#1d2330" font-weight="700">Optimize</text><text x="374.0" y="110.0" text-anchor="middle" font-size="13" fill="#1d2330">inline, gộp</text><line x1="434" y1="95" x2="452" y2="95" stroke="#8a93a6" stroke-width="2" marker-end="url(#f1-a)"/><rect x="454" y="60" width="120" height="70" rx="9" fill="#d6e4fb" stroke="#2f6fd6" stroke-width="2"/><text x="514.0" y="90.0" text-anchor="middle" font-size="13" fill="#1d2330" font-weight="700">Obfuscate</text><text x="514.0" y="110.0" text-anchor="middle" font-size="13" fill="#1d2330">đổi tên ngắn</text><line x1="574" y1="95" x2="606" y2="80" stroke="#8a93a6" stroke-width="2" marker-end="url(#f1-a)"/><rect x="608" y="45" width="120" height="50" rx="9" fill="#cfe9dc" stroke="#2e7d5b" stroke-width="2"/><text x="668.0" y="75.0" text-anchor="middle" font-size="13" fill="#1d2330">DEX nhỏ</text><line x1="574" y1="105" x2="606" y2="145" stroke="#8a93a6" stroke-width="2" marker-end="url(#f1-a)"/><rect x="608" y="125" width="120" height="50" rx="9" fill="#f8e6c4" stroke="#b7791f" stroke-width="2"/><text x="668.0" y="145.0" text-anchor="middle" font-size="12" fill="#1d2330" font-weight="700">mapping.txt</text><text x="668.0" y="165.0" text-anchor="middle" font-size="12" fill="#1d2330">tên cũ ↔ mới</text><text x="370" y="30" text-anchor="middle" font-size="14" fill="currentColor" font-weight="700">Lúc build release, R8 đọc cả chương trình một lượt</text><text x="370" y="210" text-anchor="middle" font-size="12" fill="#8a93a6">keep rules nói phần nào không được xóa hay đổi tên</text>
+</svg>
+<figcaption><b>Hình 1.</b> R8 chỉ giữ những gì nó thấy đường dẫn tới; phần còn lại bạn phải nói bằng keep rules.</figcaption>
+</figure>
+<p>Từ AGP 8, R8 chạy ở <b>full mode</b> theo mặc định: nó được phép suy luận mạnh tay hơn ProGuard ngày xưa. Keep rules sao chép từ bài viết cũ có thể không còn đủ.</p>
+
+<h3>Cấu hình trong dự án này (AGP 9)</h3>
+<div class="code"><div class="file">app/build.gradle.kts</div><pre><code>
+buildTypes {
+    release {
+        optimization {
+            enable = true
+            packageScope = setOf("androidx.**", "kotlin.**", "kotlinx.**")
+        }
+    }
+}
+</code></pre></div>
+<p><code>enable = true</code> bật R8 (tương đương <code>isMinifyEnabled</code> và <code>isShrinkResources</code> của DSL cũ). Dòng <code>packageScope</code> đáng chú ý: nó giới hạn việc tối ưu vào các package được liệt kê. Code <code>com.example.**</code> của bạn và các thư viện khác (OkHttp, Retrofit, Dagger…) được giữ nguyên, không thu gọn, không đổi tên. Đây là tính năng còn thử nghiệm, hợp để bật R8 dần dần trên dự án lớn. Với app thật sắp phát hành, đích đến là bỏ <code>packageScope</code> để R8 thấy toàn bộ, rồi test kỹ.</p>
+<p>Keep rules nằm trong <code>app/src/main/keepRules/</code>, file đuôi <code>.keep</code>; AGP gộp tất cả lại. Cú pháp rule vẫn là cú pháp ProGuard. <code>proguard-rules.pro</code> mà bạn thấy trong bài cũ là cách khai của DSL cũ.</p>
+
+<h3>Keep rules</h3>
+<table>
+<tr><th>Rule</th><th>Nghĩa</th></tr>
+<tr><td><code>-keep class a.B { *; }</code></td><td>Giữ class và mọi thành viên, không xóa, không đổi tên</td></tr>
+<tr><td><code>-keep class a.B { &lt;init&gt;(); }</code></td><td>Giữ class và constructor không tham số</td></tr>
+<tr><td><code>-keepclassmembers class a.B { … }</code></td><td>Nếu class còn sống thì giữ các thành viên này</td></tr>
+<tr><td><code>-keepnames class a.B</code></td><td>Được xóa nếu không dùng, nhưng không đổi tên</td></tr>
+<tr><td><code>-keepattributes SourceFile,LineNumberTable</code></td><td>Giữ thông tin dòng cho stack trace</td></tr>
+</table>
+<p>Nguyên tắc: hẹp nhất mà vẫn đúng. <code>-keep class com.example.** { *; }</code> làm mọi thứ chạy được, bằng cách tắt R8 cho chính app của bạn. Nếu code là của bạn, annotation <code>@Keep</code> (<code>androidx.annotation</code>) đặt ngay cạnh thứ cần giữ còn dễ bảo trì hơn.</p>
+
+<h3>Lỗi kinh điển: reflection</h3>
+<p><b>Reflection</b> là tìm class, hàm, field <i>theo tên</i> lúc chạy: <code>Class.forName("…")</code>, nhiều thư viện JSON kiểu cũ như Gson, hàm được JavaScript gọi trong WebView. R8 phân tích code lúc build và không biết chuỗi đó sẽ là gì.</p>
+<figure class="diagram">
+<svg viewBox="0 0 740 240" width="740" role="img" aria-label="R8 đi từ điểm vào theo lời gọi trực tiếp; class chỉ được gọi bằng tên chuỗi thì bị xóa" font-family="sans-serif">
+<defs><marker id="f2-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8a93a6"/></marker></defs>
+<rect x="20" y="80" width="150" height="56" rx="9" fill="#cfe9dc" stroke="#2e7d5b" stroke-width="2"/><text x="95.0" y="103.0" text-anchor="middle" font-size="13" fill="#1d2330" font-weight="700">Main.main</text><text x="95.0" y="123.0" text-anchor="middle" font-size="13" fill="#1d2330">điểm vào (keep)</text><line x1="170" y1="95" x2="268" y2="55" stroke="#8a93a6" stroke-width="2" marker-end="url(#f2-a)"/><rect x="270" y="30" width="180" height="50" rx="9" fill="#cfe9dc" stroke="#2e7d5b" stroke-width="2"/><text x="360.0" y="50.0" text-anchor="middle" font-size="13" fill="#1d2330" font-weight="700">ThanhToan</text><text x="360.0" y="70.0" text-anchor="middle" font-size="13" fill="#1d2330">được gọi trực tiếp</text><rect x="270" y="150" width="180" height="56" rx="9" fill="#f6d5d0" stroke="#c0392b" stroke-width="2"/><text x="360.0" y="173.0" text-anchor="middle" font-size="13" fill="#1d2330" font-weight="700">BaoCao</text><text x="360.0" y="193.0" text-anchor="middle" font-size="13" fill="#1d2330">chỉ có trong chuỗi</text><line x1="170" y1="120" x2="268" y2="175" stroke="#8a93a6" stroke-width="2" marker-end="url(#f2-a)" stroke-dasharray="5 4"/><text x="200" y="202" text-anchor="middle" font-size="12" fill="currentColor">Class.forName(ten)</text><line x1="450" y1="55" x2="518" y2="55" stroke="#8a93a6" stroke-width="2" marker-end="url(#f2-a)"/><rect x="520" y="30" width="200" height="50" rx="9" fill="#d6e4fb" stroke="#2f6fd6" stroke-width="2"/><text x="620.0" y="60.0" text-anchor="middle" font-size="13" fill="#1d2330">được giữ (hoặc inline)</text><line x1="450" y1="178" x2="518" y2="178" stroke="#8a93a6" stroke-width="2" marker-end="url(#f2-a)"/><rect x="520" y="153" width="200" height="50" rx="9" fill="#f6d5d0" stroke="#c0392b" stroke-width="2"/><text x="620.0" y="173.0" text-anchor="middle" font-size="13" fill="#1d2330" font-weight="700">bị xóa → crash</text><text x="620.0" y="193.0" text-anchor="middle" font-size="13" fill="#1d2330">ClassNotFoundException</text><text x="370" y="232" text-anchor="middle" font-size="12" fill="#8a93a6">Chuỗi ghép lúc chạy không phải là một tham chiếu mà R8 theo được</text>
+</svg>
+<figcaption><b>Hình 2.</b> Reflection là lời gọi “vô hình” với công cụ phân tích tĩnh.</figcaption>
+</figure>
+
+<h3>kotlinx-serialization có cần rule không?</h3>
+<p>Thư viện này (bài 2.6) sinh serializer lúc biên dịch, không dò field bằng reflection. Nó còn mang theo <b>consumer rules</b>: keep rules đóng sẵn trong file <code>.jar</code>/<code>.aar</code>, R8 tự đọc. Với bản 1.9.0 của dự án, mở file jar <code>kotlinx-serialization-core-jvm</code> ra sẽ thấy:</p>
+<div class="code"><div class="file">trong kotlinx-serialization-core-jvm-1.9.0.jar</div><pre><code class="no-hl">
+META-INF/com.android.tools/r8/kotlinx-serialization-common.pro
+META-INF/com.android.tools/r8/kotlinx-serialization-r8.pro
+</code></pre></div>
+<p>Vì vậy trường hợp thông thường (<code>@Serializable</code> và <code>json.decodeFromString&lt;PostDto&gt;()</code>) không cần bạn viết gì. Ngoại lệ thường gặp là tự tra serializer theo tên class lúc chạy. Muốn biết R8 thực sự nhận những rule nào, từ app và từ từng thư viện, đọc <code>app/build/outputs/mapping/release/configuration.txt</code>: mỗi đoạn ghi rõ nguồn.</p>
+
+<h3>mapping.txt và retrace</h3>
+<p>Sau khi đổi tên và inline, stack trace từ máy người dùng gần như vô nghĩa. <code>mapping.txt</code> là từ điển dịch ngược, sinh ra ở mỗi lần build release và <b>chỉ đúng cho đúng bản build đó</b>. Lưu nó cùng từng bản phát hành. Tải lên Play dạng App Bundle thì file mapping đi kèm trong bundle, Play Console tự dịch crash; dịch vụ crash khác thì bạn phải tải lên cho họ. Tự dịch bằng công cụ <code>retrace</code> của Android SDK.</p>
+
+<h3>Không có bí mật tuyệt đối trên máy người dùng</h3>
+<p>Mọi thứ nằm trong APK đều lấy ra được (bài 0.4 đã tìm thấy API key bằng <code>strings</code>). Mọi thứ app giải mã được thì người đủ quyền trên chiếc máy đó, kể cả chủ máy đã root, cũng ép app giải mã được. Vì vậy:</p>
+<ul>
+<li><b>Khóa của bạn</b> (thanh toán, quản trị, API trả phí): để trên server. App đăng nhập người dùng rồi gọi server của bạn, server mới gọi dịch vụ kia.</li>
+<li><b>Bí mật của người dùng</b> (token phiên): lưu trong bộ nhớ riêng của app, mã hóa bằng khóa trong Keystore, có hạn ngắn và thu hồi được từ server.</li>
+<li><b>Mật khẩu</b>: đừng lưu. Đổi nó lấy token.</li>
+</ul>
+
+<h3>Android Keystore</h3>
+<p>Bộ nhớ riêng của app (file, DataStore, Room) đã được hệ điều hành cách ly khỏi app khác và ổ đĩa được mã hóa. Thêm một lớp mã hóa giúp khi file bị sao chép ra ngoài (backup, máy root). Câu hỏi là cất khóa ở đâu; cất cạnh dữ liệu thì như để chìa trên ổ. <b>Android Keystore</b> sinh và giữ khóa, thường trong phần cứng cách ly (TEE, hoặc chip StrongBox nếu máy có); app chỉ yêu cầu “mã hóa/giải mã hộ” bằng tên khóa.</p>
+<figure class="diagram">
+<svg viewBox="0 0 740 250" width="740" role="img" aria-label="Khóa trong Android Keystore không ra khỏi vùng được bảo vệ; app gửi dữ liệu vào và nhận bản mã" font-family="sans-serif">
+<defs><marker id="f3-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8a93a6"/></marker></defs>
+<rect x="20" y="50" width="250" height="160" rx="9" fill="#eef0f4" stroke="#8a93a6" stroke-width="2"/><text x="145.0" y="135.0" text-anchor="middle" font-size="13" fill="#1d2330"></text><text x="145" y="75" text-anchor="middle" font-size="12" fill="#1d2330" font-weight="700">Process của app</text><rect x="45" y="95" width="200" height="44" rx="9" fill="#d6e4fb" stroke="#2f6fd6" stroke-width="2"/><text x="145.0" y="122.0" text-anchor="middle" font-size="13" fill="#1d2330">chữ gốc</text><rect x="45" y="155" width="200" height="44" rx="9" fill="#f8e6c4" stroke="#b7791f" stroke-width="2"/><text x="145.0" y="182.0" text-anchor="middle" font-size="13" fill="#1d2330">iv + bản mã → lưu đĩa</text><rect x="470" y="50" width="250" height="160" rx="9" fill="#cfe9dc" stroke="#2e7d5b" stroke-width="2"/><text x="595.0" y="135.0" text-anchor="middle" font-size="13" fill="#1d2330"></text><text x="595" y="75" text-anchor="middle" font-size="12" fill="#1d2330" font-weight="700">Keystore (TEE / StrongBox)</text><rect x="495" y="115" width="200" height="56" rx="9" fill="#cfe9dc" stroke="#2e7d5b" stroke-width="2"/><text x="595.0" y="138.0" text-anchor="middle" font-size="13" fill="#1d2330" font-weight="700">khóa AES</text><text x="595.0" y="158.0" text-anchor="middle" font-size="13" fill="#1d2330">không xuất ra được</text><line x1="245" y1="115" x2="492" y2="130" stroke="#8a93a6" stroke-width="2" marker-end="url(#f3-a)"/><line x1="492" y1="155" x2="247" y2="175" stroke="#8a93a6" stroke-width="2" marker-end="url(#f3-a)"/><text x="370" y="108" text-anchor="middle" font-size="12" fill="#8a93a6">“mã hóa cái này”</text><text x="370" y="190" text-anchor="middle" font-size="12" fill="#8a93a6">trả bản mã</text><text x="370" y="30" text-anchor="middle" font-size="14" fill="currentColor" font-weight="700">App chỉ giữ tên khóa, không giữ byte khóa</text><text x="370" y="238" text-anchor="middle" font-size="12" fill="#8a93a6">Kẻ chép được file trên đĩa không có khóa; kẻ điều khiển được process của app vẫn nhờ Keystore giải mã được</text>
+</svg>
+<figcaption><b>Hình 3.</b> Keystore bảo vệ khóa, không bảo vệ app đang bị chiếm quyền điều khiển.</figcaption>
+</figure>
+<p><b>AES/GCM</b> vừa mã hóa vừa gắn thẻ xác thực: bản mã bị sửa một bit là giải mã ném <code>AEADBadTagException</code> thay vì trả rác. Mỗi lần mã hóa cần một <b>IV</b> (vector khởi tạo) mới; Keystore tự sinh, bạn lưu IV cạnh bản mã, nó không bí mật. Khóa Keystore bị xóa khi gỡ app và không đi theo backup, nên dữ liệu mã hóa được khôi phục sang máy mới sẽ không giải được: hãy loại nó khỏi backup (<code>data_extraction_rules.xml</code>) và xử lý lỗi giải mã bằng cách bắt đăng nhập lại.</p>
+<div class="callout warn"><span class="title">⚠️ EncryptedSharedPreferences và EncryptedFile đã deprecated</span>Nhiều hướng dẫn dùng <code>androidx.security:security-crypto</code>. Ghi chú phát hành của thư viện nói mọi API của nó đã bị <b>deprecated</b> (từ 1.1.0-alpha07, tháng 4/2025) để chuyển sang API có sẵn của nền tảng và dùng Keystore trực tiếp. Dự án mới đừng thêm nó; app đang dùng thì lên kế hoạch chuyển dữ liệu.</div>
+
+<h3>Đường truyền</h3>
+<p>Với app nhắm API 28 trở lên, HTTP không mã hóa (cleartext) bị chặn mặc định; với API 24 trở lên, chứng chỉ do người dùng tự cài cũng không được tin mặc định. <b>Network security config</b> là file XML khai các ngoại lệ, gắn vào manifest bằng <code>android:networkSecurityConfig="@xml/network_security_config"</code>:</p>
+<div class="code"><div class="file">res/xml/network_security_config.xml (ví dụ)</div><pre><code class="no-hl">
+&lt;network-security-config&gt;
+    &lt;!-- chỉ mở HTTP cho máy chủ dev chạy trên máy tính, nhìn từ emulator --&gt;
+    &lt;domain-config cleartextTrafficPermitted="true"&gt;
+        &lt;domain&gt;10.0.2.2&lt;/domain&gt;
+    &lt;/domain-config&gt;
+
+    &lt;!-- chỉ có hiệu lực ở bản debuggable: tin CA người dùng để soi traffic --&gt;
+    &lt;debug-overrides&gt;
+        &lt;trust-anchors&gt;
+            &lt;certificates src="user" /&gt;
+        &lt;/trust-anchors&gt;
+    &lt;/debug-overrides&gt;
+&lt;/network-security-config&gt;
+</code></pre></div>
+<p>Đừng “chữa” lỗi chứng chỉ bằng <code>TrustManager</code> tin tất cả: đó là tắt HTTPS, và code tạm đó rất hay lọt ra bản phát hành.</p>
+<p><b>Certificate pinning</b> là chỉ chấp nhận chuỗi chứng chỉ có chứa khóa công khai bạn chỉ định. Nó chống được cả trường hợp một CA hợp lệ cấp nhầm chứng chỉ. Cái giá: server đổi khóa hay đổi CA mà app chưa cập nhật thì mọi kết nối hỏng, và người chưa cập nhật bị kẹt. Nếu pin thì phải có ít nhất một <b>pin dự phòng</b> và đặt ngày hết hạn:</p>
+<div class="code"><div class="file">ví dụ (chuỗi pin là chỗ giữ chỗ)</div><pre><code class="no-hl">
+&lt;domain-config&gt;
+    &lt;domain includeSubdomains="true"&gt;api.example.com&lt;/domain&gt;
+    &lt;pin-set expiration="2027-12-31"&gt;
+        &lt;pin digest="SHA-256"&gt;BASE64_CUA_KHOA_HIEN_TAI=&lt;/pin&gt;
+        &lt;pin digest="SHA-256"&gt;BASE64_CUA_KHOA_DU_PHONG=&lt;/pin&gt;
+    &lt;/pin-set&gt;
+&lt;/domain-config&gt;
+</code></pre></div>
+<p>Phần lớn app không cần pinning. Cân nhắc khi mất mát rất lớn (tài chính) và đội server cam kết quy trình đổi khóa.</p>
+
+<h3>Cửa ra ngoài: exported, Intent, PendingIntent</h3>
+<p>Activity, Service, Receiver, Provider có <code>android:exported="true"</code> thì app khác gọi được. Từ Android 12, component có <code>intent-filter</code> bắt buộc phải khai <code>exported</code> rõ ràng. Trong dự án này <code>MainActivity</code> phải exported vì launcher cần mở nó, nghĩa là app bất kỳ cũng gửi được extra <code>demo</code>. Chấp nhận được, vì giá trị đó chỉ dùng để chọn một demo trong danh sách có sẵn. Nếu extra đó là URL đưa vào WebView hay id để xóa dữ liệu thì không.</p>
+<figure class="diagram">
+<svg viewBox="0 0 740 240" width="740" role="img" aria-label="Component exported nhận intent từ app khác; component không exported chỉ app mình gọi được" font-family="sans-serif">
+<defs><marker id="f4-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8a93a6"/></marker></defs>
+<rect x="20" y="40" width="150" height="56" rx="9" fill="#f6d5d0" stroke="#c0392b" stroke-width="2"/><text x="95.0" y="73.0" text-anchor="middle" font-size="13" fill="#1d2330">App lạ</text><rect x="20" y="150" width="150" height="56" rx="9" fill="#cfe9dc" stroke="#2e7d5b" stroke-width="2"/><text x="95.0" y="173.0" text-anchor="middle" font-size="12" fill="#1d2330" font-weight="700">App của bạn</text><text x="95.0" y="193.0" text-anchor="middle" font-size="12" fill="#1d2330">(code của bạn)</text><rect x="430" y="20" width="290" height="210" rx="9" fill="#eef0f4" stroke="#8a93a6" stroke-width="2"/><text x="575.0" y="130.0" text-anchor="middle" font-size="13" fill="#1d2330"></text><text x="575" y="42" text-anchor="middle" font-size="12" fill="#1d2330" font-weight="700">com.example.myapplication</text><rect x="455" y="55" width="240" height="56" rx="9" fill="#f8e6c4" stroke="#b7791f" stroke-width="2"/><text x="575.0" y="78.0" text-anchor="middle" font-size="12" fill="#1d2330" font-weight="700">Activity exported="true"</text><text x="575.0" y="98.0" text-anchor="middle" font-size="12" fill="#1d2330">phải kiểm tra mọi extra</text><rect x="455" y="150" width="240" height="56" rx="9" fill="#cfe9dc" stroke="#2e7d5b" stroke-width="2"/><text x="575.0" y="173.0" text-anchor="middle" font-size="12" fill="#1d2330" font-weight="700">Service exported="false"</text><text x="575.0" y="193.0" text-anchor="middle" font-size="12" fill="#1d2330">người ngoài không gọi được</text><line x1="170" y1="68" x2="452" y2="80" stroke="#8a93a6" stroke-width="2" marker-end="url(#f4-a)"/><line x1="170" y1="178" x2="452" y2="178" stroke="#8a93a6" stroke-width="2" marker-end="url(#f4-a)"/><line x1="170" y1="82" x2="452" y2="165" stroke="#8a93a6" stroke-width="2" marker-end="url(#f4-a)" stroke-dasharray="5 4"/><text x="300" y="140" text-anchor="middle" font-size="12" fill="currentColor">✗ bị hệ thống chặn</text>
+</svg>
+<figcaption><b>Hình 4.</b> exported là cánh cửa ra ngoài: mở càng ít càng tốt, cửa nào mở thì kiểm tra khách.</figcaption>
+</figure>
+<ul>
+<li>Dữ liệu từ Intent là <b>đầu vào không tin cậy</b>: kiểm kiểu, kiểm khoảng, so với danh sách cho phép.</li>
+<li>Đừng lấy một <code>Intent</code> nằm trong extra rồi <code>startActivity</code> nó (intent redirection): app lạ mượn quyền của bạn để mở component nội bộ.</li>
+<li>Gửi nội bộ thì dùng intent <b>tường minh</b> (chỉ rõ class). Intent ngầm định có thể bị app khác nhận.</li>
+<li>Thư viện cũng thêm component. Xem manifest đã trộn (<code>app/build/intermediates/merged_manifest/</code>): ở dự án này WorkManager và ProfileInstaller có vài component exported, nhưng được bảo vệ bằng <code>android:permission</code> hệ thống như <code>DUMP</code> hay <code>BIND_JOB_SERVICE</code>.</li>
+</ul>
+<p><b>PendingIntent</b> là tờ “giấy ủy quyền”: app khác (ví dụ hệ thống hiển thị notification ở bài 2.8) thực thi Intent của bạn với danh nghĩa app bạn. Từ Android 12 phải chọn <code>FLAG_IMMUTABLE</code> hoặc <code>FLAG_MUTABLE</code>. Mặc định chọn immutable. Chỉ dùng mutable khi bên nhận cần điền thêm (trả lời trực tiếp từ notification), và khi đó Intent phải tường minh; từ Android 14, mutable kèm intent ngầm định bị ném exception.</p>
+<div class="code"><pre><code>
+val intent = Intent(context, MainActivity::class.java) // tường minh
+val pi = PendingIntent.getActivity(
+    context, 0, intent,
+    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+)
+</code></pre></div>
+
+<h3>WebView</h3>
+<p>WebView chạy mã web <i>bên trong</i> app của bạn. JavaScript tắt theo mặc định; chỉ bật cho nội dung bạn kiểm soát. <code>addJavascriptInterface</code> mở hàm Kotlin cho <i>mọi</i> trang và iframe đang nạp trong WebView đó, nên một trang lạ lọt vào là gọi được. Giữ truy cập file ở mức tắt, lọc URL theo danh sách host cho phép, và mở trang ngoài bằng trình duyệt hay Custom Tabs. Để nạp HTML đóng trong app, dùng <code>WebViewAssetLoader</code> (thư viện <code>androidx.webkit</code>) thay cho <code>file://</code>.</p>
+
+<h2>2. Thực hành từng bước</h2>
+<ol class="steps">
+<li><b>Build release và xem đầu ra.</b>
+<div class="code terminal"><div class="file">Terminal</div><pre><code>
+export JAVA_HOME=$(/usr/libexec/java_home -v 17)
+./gradlew assembleDebug assembleRelease
+ls -l app/build/outputs/apk/debug app/build/outputs/apk/release
+ls app/build/outputs/mapping/release
+# configuration.txt  mapping.txt  resources.txt  seeds.txt  usage.txt …
+</code></pre></div>
+<code>usage.txt</code> là thứ đã bị xóa, <code>seeds.txt</code> là thứ được keep rules giữ.</li>
+<li><b>Tạo khóa trong Keystore.</b> Tạo một lần, lần sau lấy lại theo tên.
+<div class="code" data-src="course/p3/security/MaHoa.kt#keystore"><div class="file">MaHoa.kt</div><pre><code>
+/** Lấy khóa trong Android Keystore; chưa có thì tạo. App chỉ cầm "tay nắm", không cầm byte khóa. */
+fun layKhoa(): SecretKey {
+    val kho = KeyStore.getInstance(KHO).apply { load(null) }
+    (kho.getKey(TEN_KHOA, null) as SecretKey?)?.let { return it }
+
+    val sinhKhoa = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, KHO)
+    sinhKhoa.init(
+        KeyGenParameterSpec.Builder(
+            TEN_KHOA,
+            KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT,
+        )
+            .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+            .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+            .setKeySize(256)
+            .build(),
+    )
+    return sinhKhoa.generateKey()
+}
+</code></pre></div></li>
+<li><b>Mã hóa và giải mã.</b> Hàm nhận <code>SecretKey</code> từ ngoài vào, nhờ vậy test được trên JVM bằng khóa thường.
+<div class="code" data-src="course/p3/security/MaHoa.kt#cipher"><div class="file">MaHoa.kt</div><pre><code>
+private const val GCM = "AES/GCM/NoPadding"
+
+/** Thứ cần lưu lại: iv (không bí mật) và bản mã (đã kèm thẻ xác thực). */
+class BanMa(val iv: ByteArray, val duLieu: ByteArray)
+
+fun maHoa(chu: String, khoa: SecretKey): BanMa {
+    val cipher = Cipher.getInstance(GCM)
+    cipher.init(Cipher.ENCRYPT_MODE, khoa) // provider tự sinh iv mới mỗi lần
+    return BanMa(cipher.iv, cipher.doFinal(chu.toByteArray()))
+}
+
+fun giaiMa(banMa: BanMa, khoa: SecretKey): String {
+    val cipher = Cipher.getInstance(GCM)
+    cipher.init(Cipher.DECRYPT_MODE, khoa, GCMParameterSpec(128, banMa.iv))
+    return cipher.doFinal(banMa.duLieu).decodeToString() // bản mã bị sửa -&gt; AEADBadTagException
+}
+</code></pre></div></li>
+<li><b>Lọc link bằng danh sách cho phép.</b> So <code>host</code> đầy đủ, chặn <code>userInfo</code>, coi link không phân tích được là bị từ chối.
+<div class="code" data-src="course/p3/security/LocLink.kt#allow"><div class="file">LocLink.kt</div><pre><code>
+private val HOST_TIN_CAY = setOf("developer.android.com", "kotlinlang.org")
+
+/** Chỉ cho qua https tới đúng các host đã liệt kê. Mọi thứ khác bị từ chối. */
+fun duocPhepMo(link: String): Boolean {
+    val uri = try {
+        URI(link)
+    } catch (e: URISyntaxException) {
+        return false
+    }
+    return uri.scheme == "https" &amp;&amp;
+        uri.userInfo == null &amp;&amp;
+        uri.host in HOST_TIN_CAY // so cả host, không dùng contains/startsWith
+}
+</code></pre></div></li>
+<li><b>Test các đầu vào xấu.</b>
+<div class="code" data-src="/app/src/test/java/com/example/myapplication/course/p3/Lesson0308Test.kt#test"><div class="file">Lesson0308Test.kt</div><pre><code>
+@Test
+fun `chi https toi dung host tin cay`() {
+    assertTrue(duocPhepMo("https://developer.android.com/guide"))
+    listOf(
+        "http://developer.android.com/",
+        "https://developer.android.com.evil.example/",
+        "https://kotlinlang.org@evil.example/",
+        "https://evil.example/?u=https://kotlinlang.org",
+        "javascript:alert(1)",
+        "file:///data/data/x",
+        "https://kotlinlang.org\\@evil.example",
+        "",
+    ).forEach { assertFalse(it, duocPhepMo(it)) }
+}
+</code></pre></div>
+<div class="code terminal"><div class="file">Terminal</div><pre><code>
+./gradlew :app:testDebugUnitTest --tests "com.example.myapplication.course.p3.Lesson0308Test"
+</code></pre></div></li>
+<li><b>Thấy R8 xóa class vì reflection.</b> Thí nghiệm này chạy R8 trên một chương trình Java tí hon ngay trên máy tính, không đụng tới dự án. <code>Main</code> tạo <code>BaoCao</code> bằng <code>Class.forName</code> rồi gọi <code>ThanhToan().tra(-1)</code>:
+<div class="code"><pre><code>
+// Main.java
+public class Main {
+    public static void main(String[] args) throws Exception {
+        String ten = String.join("", "Bao", "Cao");
+        if (args.length &gt; 0) ten = args[0];
+        Object o = Class.forName(ten).getDeclaredConstructor().newInstance();
+        System.out.println(o);
+        new ThanhToan().tra(-1);
+    }
+}
+// BaoCao.java
+public class BaoCao {
+    public String toString() { return "Báo cáo OK"; }
+}
+// ThanhToan.java
+public class ThanhToan {
+    void tra(int soTien) { kiemTra(soTien); }
+    void kiemTra(int soTien) {
+        if (soTien &lt; 0) throw new IllegalArgumentException("số tiền âm");
+    }
+}
+</code></pre></div>
+<div class="code terminal"><div class="file">rules.pro</div><pre><code>
+# rules.pro
+-keep class Main { public static void main(java.lang.String[]); }
+-keepattributes SourceFile,LineNumberTable
+</code></pre></div>
+<div class="code terminal"><div class="file">Terminal</div><pre><code>
+javac -d in *.java &amp;&amp; (cd in &amp;&amp; jar cf ../in.jar .)
+java -cp ~/Library/Android/sdk/build-tools/36.0.0/lib/d8.jar com.android.tools.r8.R8 \
+    --release --classfile --lib $JAVA_HOME --pg-conf rules.pro \
+    --pg-map-output map.txt --output out.jar in.jar
+java -cp out.jar Main
+</code></pre></div>
+<div class="code terminal"><div class="file">Kết quả</div><pre><code>
+Exception in thread "main" java.lang.ClassNotFoundException: BaoCao
+    ...
+    at java.base/java.lang.Class.forName(Class.java:375)
+    at Main.main(SourceFile:3)
+</code></pre></div>
+Thêm <code>-keep class BaoCao { &lt;init&gt;(); }</code> rồi chạy lại hai lệnh cuối:
+<div class="code terminal"><div class="file">Kết quả</div><pre><code>
+Báo cáo OK
+Exception in thread "main" java.lang.IllegalArgumentException: số tiền âm
+    at Main.main(SourceFile:5)
+</code></pre></div></li>
+<li><b>Retrace.</b> Stack trace trên chỉ còn <code>Main.main</code>: <code>ThanhToan.tra</code> và <code>kiemTra</code> đã bị inline. Lưu nó vào <code>trace.txt</code>:
+<div class="code terminal"><div class="file">Terminal</div><pre><code>
+~/Library/Android/sdk/cmdline-tools/latest/bin/retrace map.txt trace.txt
+</code></pre></div>
+<div class="code terminal"><div class="file">Kết quả</div><pre><code>
+Exception in thread "main" java.lang.IllegalArgumentException: số tiền âm
+    at ThanhToan.kiemTra(ThanhToan.java:4)
+    at ThanhToan.tra(ThanhToan.java:2)
+    at Main.main(Main.java:7)
+</code></pre></div>
+Một dòng được mở ra thành ba, đúng tên và số dòng gốc (số dòng lệch đi một nếu file của bạn có cả dòng chú thích tên file ở đầu). Với app Android: <code>retrace app/build/outputs/mapping/release/mapping.txt trace.txt</code>.</li>
+</ol>
+
+<h2>3. Chạy thử</h2>
+<div class="code terminal"><div class="file">Terminal</div><pre><code>
+./gradlew installDebug
+adb shell am start -n com.example.myapplication/.MainActivity --es demo 0308-keystore
+</code></pre></div>
+<div class="phones">
+<figure class="phone-wrap"><div class="phone"><img src="../assets/img/0308-keystore.png" alt="Màn hình hiện IV, bản mã Base64 và chữ giải mã lại"></div><figcaption><b>Hình 5.</b> Keystore. Bản mã khác hẳn chữ gốc, giải mã lại đúng.</figcaption></figure>
+<figure class="phone-wrap"><div class="phone"><img src="../assets/img/0308-link.png" alt="Danh sách sáu link, chỉ link đầu được cho mở"></div><figcaption><b>Hình 6.</b> Lọc link. Chỉ một trong sáu link qua được.</figcaption></figure>
+</div>
+<p>Ở màn hình đầu, bấm “Mã hóa lại” mà không đổi chữ: cả IV lẫn bản mã đều đổi. Đó là điều bạn muốn; hai lần cùng một bản mã sẽ tiết lộ rằng nội dung giống nhau. Ở màn hình thứ hai, nghĩ xem vì sao <code>link.startsWith("https://developer.android.com")</code> sẽ cho link thứ ba lọt qua.</p>
+<h3>Kích thước thật</h3>
+<p>Trên dự án này tại thời điểm viết:</p>
+<table>
+<tr><th>APK</th><th>Kích thước</th></tr>
+<tr><td>debug</td><td>75,1 MB</td></tr>
+<tr><td>release, R8 với <code>packageScope</code> (cấu hình hiện tại)</td><td>9,0 MB</td></tr>
+<tr><td>release, thử bỏ dòng <code>packageScope</code></td><td>4,8 MB</td></tr>
+</table>
+<p>Phần lớn khác biệt với debug đến từ thư viện <code>material-icons-extended</code> và Compose bị thu gọn. Bỏ <code>packageScope</code> cắt thêm hơn 40%: lúc đó <code>mapping.txt</code> cho thấy class của bài 3.7 bị đổi tên, ví dụ <code>…performance.DongCham -&gt; ni0</code> (tên ngắn cụ thể khác nhau giữa các lần build). Dự án vẫn giữ dòng đó; muốn bỏ thì phải chạy lại toàn bộ demo trên bản release đã ký, vì build thành công không chứng minh app chạy đúng.</p>
+
+<h2>4. Lỗi thường gặp</h2>
+<details class="error"><summary>Bản debug chạy tốt, bản release crash với <code>ClassNotFoundException</code>, <code>NoSuchMethodException</code> hoặc <code>NoSuchFieldException</code></summary><p>R8 đã xóa hay đổi tên thứ được gọi bằng reflection. Retrace stack trace, đối chiếu <code>usage.txt</code> xem class có bị xóa không, rồi thêm keep rule hẹp. Kiểm tra trên đúng bản release.</p></details>
+<details class="error"><summary>Release chạy nhưng JSON ra toàn <code>null</code> hoặc giá trị mặc định</summary><p>Thư viện JSON dựa trên reflection (Gson) không còn thấy tên field đã bị đổi. Giữ field của các class dữ liệu, hoặc chuyển sang serializer sinh code như kotlinx-serialization.</p></details>
+<details class="error"><summary>Build release dừng ở <code>:app:minifyReleaseWithR8</code> với <code>Missing classes detected while running R8</code></summary><p>Một thư viện tham chiếu class không có trong app (thường là tính năng tùy chọn). Đọc <code>missing_rules.txt</code> mà R8 sinh ra cạnh mapping; chỉ thêm <code>-dontwarn</code> sau khi chắc code đó không chạy. Nếu thật sự cần class, thêm dependency.</p></details>
+<details class="error"><summary>Stack trace dịch ra sai dòng, vô lý</summary><p>Dùng nhầm <code>mapping.txt</code> của bản build khác. Mỗi mapping có <code>pg_map_id</code> ở đầu file; lưu mapping theo <code>versionCode</code>.</p></details>
+<details class="error"><summary><code>CLEARTEXT communication to 10.0.2.2 not permitted by network security policy</code></summary><p>Bạn gọi <code>http://</code>. Dùng HTTPS; với server dev cục bộ thì mở ngoại lệ đúng host đó như ví dụ ở trên, đừng bật <code>usesCleartextTraffic="true"</code> cho cả app.</p></details>
+<details class="error"><summary><code>AEADBadTagException</code> sau khi khôi phục máy mới</summary><p>Dữ liệu mã hóa đi theo backup nhưng khóa thì không. Loại file đó khỏi backup và coi lỗi giải mã là “chưa đăng nhập”.</p></details>
+
+<h2>5. Bài tập</h2>
+<div class="exercise"><div class="lv">Dễ</div><p>Cho phép thêm host <code>m3.material.io</code> và viết test: link https tới nó được mở, link <code>https://m3.material.io.evil.example/</code> thì không.</p>
+<details><summary>Gợi ý / lời giải</summary><p>Thêm <code>"m3.material.io"</code> vào <code>HOST_TIN_CAY</code>.</p><div class="code"><pre><code>
+@Test
+fun `material`() {
+    assertTrue(duocPhepMo("https://m3.material.io/components"))
+    assertFalse(duocPhepMo("https://m3.material.io.evil.example/"))
+}
+</code></pre></div><p>Chạy test của bài; màn hình demo không đổi vì danh sách mẫu chưa có link này.</p></details>
+</div>
+<div class="exercise"><div class="lv">Trung bình</div><p>Lưu token đã mã hóa vào DataStore (bài 2.5). Cần lưu những gì, và giải mã lỗi thì làm gì?</p>
+<details><summary>Gợi ý / lời giải</summary><p>Lưu hai chuỗi Base64 (IV và bản mã), tên file DataStore riêng.</p><div class="code"><pre><code>
+suspend fun luuToken(store: DataStore&lt;Preferences&gt;, token: String) = withContext(Dispatchers.IO) {
+    val m = maHoa(token, layKhoa())
+    store.edit {
+        it[stringPreferencesKey("iv")] = Base64.encodeToString(m.iv, Base64.NO_WRAP)
+        it[stringPreferencesKey("ct")] = Base64.encodeToString(m.duLieu, Base64.NO_WRAP)
+    }
+}
+</code></pre></div><p>Khi đọc, bắt <code>GeneralSecurityException</code>, xóa hai khóa và trả <code>null</code> (chưa đăng nhập). Kiểm tra: ghi, đóng app, mở lại vẫn đọc được; sửa một ký tự của <code>ct</code> thì trả <code>null</code> mà không crash.</p></details>
+</div>
+<div class="exercise"><div class="lv">Khó</div><p>Trong thí nghiệm R8, thay <code>-keep class BaoCao { &lt;init&gt;(); }</code> bằng một rule giữ mọi class cài interface <code>PhanMem</code>, để thêm báo cáo mới không phải sửa rule. Vì sao <code>-keep class *</code> là lời giải tệ?</p>
+<details><summary>Gợi ý / lời giải</summary><p>Tạo <code>public interface PhanMem {}</code>, cho <code>BaoCao implements PhanMem</code>:</p><div class="code"><pre><code class="no-hl">
+-keep class * implements PhanMem { &lt;init&gt;(); }
+</code></pre></div><p>Chạy lại R8, <code>java -cp out.jar Main</code> phải in “Báo cáo OK”, và <code>unzip -l out.jar</code> thấy <code>BaoCao.class</code>. <code>-keep class *</code> giữ toàn bộ chương trình, tức tắt shrink và obfuscate.</p></details>
+</div>
+
+
+<h2>6. Tự kiểm tra</h2>
+<ul class="checklist">
+<li><label><input type="checkbox"> Tôi phân biệt được shrink, optimize và obfuscate.</label></li>
+<li><label><input type="checkbox"> Tôi biết <code>packageScope</code> trong dự án này khiến R8 chừa code của app.</label></li>
+<li><label><input type="checkbox"> Tôi đọc được <code>usage.txt</code>, <code>configuration.txt</code> và lưu <code>mapping.txt</code> theo phiên bản.</label></li>
+<li><label><input type="checkbox"> Tôi không đặt khóa bí mật của server vào APK.</label></li>
+<li><label><input type="checkbox"> Tôi mã hóa được một chuỗi bằng khóa Keystore và xử lý lỗi giải mã.</label></li>
+<li><label><input type="checkbox"> Tôi giải thích được rủi ro của certificate pinning.</label></li>
+<li><label><input type="checkbox"> Tôi kiểm tra được component nào đang exported.</label></li>
+</ul>
+
+<div class="pager" id="pager"></div>
+</main>
+<script src="../assets/course.js"></script>
+</body>
+</html>

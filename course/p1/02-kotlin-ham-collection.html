@@ -1,0 +1,650 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bài 1.2 · Kotlin: hàm, lambda, collection — Khóa học Android</title>
+<link rel="stylesheet" href="../assets/style.css">
+<style>
+  figure.diagram svg text { font-family: var(--font); }
+  figure.diagram svg .m { font-family: var(--mono); }
+</style>
+</head>
+<body data-root="../" data-lesson="0102">
+<nav class="sidebar" id="sidebar"></nav>
+<main>
+  <div class="breadcrumb">Phần 1 · Cơ bản › Bài 2</div>
+  <h1>Kotlin: hàm, lambda, collection</h1>
+  <p class="lead">Vì sao code Compose viết <code>Column { ... }</code>? Câu trả lời nằm ở lambda. Bài này dạy hàm như một giá trị, extension, scope functions và cách xử lý danh sách kiểu Kotlin.</p>
+  <div class="meta"><span class="tag">Cơ bản</span><span class="tag">⏱ 90 phút</span></div>
+
+  <div class="goals">
+    <h3>🎯 Sau bài này bạn sẽ</h3>
+    <ul>
+      <li>Đọc và viết được lambda, higher-order function, trailing lambda, và giải thích được cú pháp <code>Column { }</code>.</li>
+      <li>Hiểu ở mức giới thiệu <code>inline</code>, <code>crossinline</code> và <code>return</code> trong lambda làm gì.</li>
+      <li>Viết extension function, chọn đúng <code>let/run/apply/also/with</code>, và biết khi nào không nên dùng.</li>
+      <li>Dùng <code>List/Set/Map</code>, phân biệt read-only và mutable.</li>
+      <li>Biến đổi dữ liệu bằng <code>filter/map/groupBy/associate/partition/fold/windowed</code> và biết khi nào dùng <code>Sequence</code>.</li>
+    </ul>
+  </div>
+
+  <h2>1. Khái niệm</h2>
+
+  <h3>Lambda: công thức viết trên giấy</h3>
+  <p>Ở <a href="01-kotlin-co-ban.html">bài 1.1</a>, hàm nhận vào <i>dữ liệu</i>: số, chuỗi, object. Nhưng nhiều khi thứ cần thay đổi giữa các lần gọi không phải dữ liệu mà là <b>cách làm</b>. Ví dụ: một nút bấm. Người viết ra nút không thể biết trước bấm vào thì gửi tin nhắn hay xóa file. Họ cần chừa một "chỗ trống" để người dùng nút điền đoạn code vào.</p>
+  <p><b>Lambda</b> (hàm không tên, viết trong <code>{ }</code>) chính là thứ điền vào chỗ trống đó, giống đưa đầu bếp một tờ công thức để họ nấu khi cần. Trong Kotlin, hàm là một <b>giá trị</b>: gán được vào biến, truyền được làm tham số, trả về được từ hàm khác. Kiểu của nó ghi dạng <code>(tham số) -&gt; kết quả</code>, ví dụ <code>(Int) -&gt; Int</code> hay <code>() -&gt; Unit</code> (không nhận gì, không trả gì, đúng kiểu của <code>onClick</code>). Hàm nhận hàm khác làm tham số, hoặc trả về hàm, gọi là <b>higher-order function</b> (hàm bậc cao).</p>
+  <p>Điều quan trọng nhất cần giữ trong đầu: <b>viết lambda không chạy nó</b>. Lambda chỉ chạy khi có ai đó gọi, như <code>operation(a, b)</code> hay <code>onClick()</code>. Bên trong lambda, giá trị trả về là <b>biểu thức cuối cùng</b>, không cần <code>return</code>.</p>
+
+  <figure class="diagram">
+    <svg viewBox="0 0 660 180" width="660" role="img" aria-label="Các phần của một lambda">
+      <text x="330" y="60" text-anchor="middle" font-size="22" class="m" fill="currentColor">val square: (Int) -&gt; Int = { x -&gt; x * x }</text>
+      <path d="M186,72 v8 h132 v-8" fill="none" stroke="#2f6fd6" stroke-width="2.5"/>
+      <path d="M401,72 v8 h13 v-8" fill="none" stroke="#b7791f" stroke-width="2.5"/>
+      <path d="M467,72 v8 h68 v-8" fill="none" stroke="#2e7d5b" stroke-width="2.5"/>
+      <rect x="140" y="105" width="200" height="56" rx="8" fill="#e8f0fd" stroke="#2f6fd6"/>
+      <text x="240" y="129" text-anchor="middle" font-size="14" font-weight="700" fill="#1d2330">Kiểu hàm</text>
+      <text x="240" y="149" text-anchor="middle" font-size="12.5" fill="#5b6475">nhận Int, trả về Int</text>
+      <rect x="355" y="105" width="110" height="56" rx="8" fill="#fdf3e1" stroke="#b7791f"/>
+      <text x="410" y="129" text-anchor="middle" font-size="14" font-weight="700" fill="#1d2330">Tham số</text>
+      <text x="410" y="149" text-anchor="middle" font-size="12.5" fill="#5b6475">đầu vào</text>
+      <rect x="480" y="105" width="160" height="56" rx="8" fill="#e3f3ea" stroke="#2e7d5b"/>
+      <text x="560" y="129" text-anchor="middle" font-size="14" font-weight="700" fill="#1d2330">Thân</text>
+      <text x="560" y="149" text-anchor="middle" font-size="12.5" fill="#5b6475">dòng cuối là kết quả</text>
+    </svg>
+    <figcaption><b>Hình 1.</b> Giải phẫu một lambda. Nếu chỉ có 1 tham số, có thể bỏ <code>x -&gt;</code> và dùng tên ngầm định <code>it</code>.</figcaption>
+  </figure>
+
+  <p>Lambda còn <b>nhớ được biến xung quanh nơi nó sinh ra</b> (gọi là closure). <code>var count = 0; val tang = { count++ }</code>: mỗi lần gọi <code>tang()</code>, chính biến <code>count</code> bên ngoài tăng lên. Java chỉ cho lambda đọc biến không đổi; Kotlin cho cả sửa. Đây là lý do một <code>onClick</code> trong Compose sửa được biến đếm khai báo phía trên nó.</p>
+
+  <h3>Trailing lambda và Compose</h3>
+  <p>Nếu tham số <b>cuối cùng</b> của hàm là một hàm, bạn được viết lambda <b>bên ngoài</b> dấu ngoặc tròn; nếu đó là tham số duy nhất, bỏ luôn <code>()</code>. Đó chính là hình dạng của Compose:</p>
+<div class="code"><pre><code>
+Column(modifier = Modifier.padding(16.dp)) {   // lambda cuối = nội dung
+    Text("Xin chào")
+    Button(onClick = { count++ }) {             // onClick cũng là lambda
+        Text("Bấm")
+    }
+}
+</code></pre></div>
+
+  <figure class="diagram">
+    <svg viewBox="0 0 660 130" width="660" role="img" aria-label="Ba cách viết tương đương của một lời gọi hàm có lambda cuối">
+      <defs><marker id="b1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#7c8598"/></marker></defs>
+      <rect x="10" y="35" width="190" height="50" rx="8" fill="#eef1f6" stroke="#7c8598"/>
+      <text x="105" y="65" text-anchor="middle" font-size="13" class="m" fill="#1d2330">box("Thẻ", { "A" })</text>
+      <line x1="202" y1="60" x2="240" y2="60" stroke="#7c8598" stroke-width="2" marker-end="url(#b1)"/>
+      <rect x="244" y="35" width="180" height="50" rx="8" fill="#e8f0fd" stroke="#2f6fd6"/>
+      <text x="334" y="65" text-anchor="middle" font-size="13" class="m" fill="#1d2330">box("Thẻ") { "A" }</text>
+      <line x1="426" y1="60" x2="464" y2="60" stroke="#7c8598" stroke-width="2" marker-end="url(#b1)"/>
+      <rect x="468" y="35" width="182" height="50" rx="8" fill="#e3f3ea" stroke="#2e7d5b" stroke-width="2"/>
+      <text x="559" y="65" text-anchor="middle" font-size="13" class="m" fill="#1d2330">Column { Text("A") }</text>
+      <text x="334" y="110" text-anchor="middle" font-size="13" fill="currentColor">đưa lambda ra ngoài ngoặc → chỉ có lambda thì bỏ ()</text>
+    </svg>
+    <figcaption><b>Hình 2.</b> Compose không phải cú pháp đặc biệt cho UI, mà chủ yếu là các hàm nhận lambda.</figcaption>
+  </figure>
+
+  <p>Đọc đoạn trên theo nghĩa đen: <code>Column</code> là một hàm, nhận <code>modifier</code> và một lambda mô tả nội dung. <code>Button</code> nhận hai lambda: <code>onClick</code> (chạy <i>sau này</i>, khi người dùng bấm) và nội dung (chạy khi vẽ nút). Cùng là <code>{ }</code> nhưng thời điểm chạy khác nhau, và đọc tên tham số là cách biết.</p>
+  <p>Còn một chi tiết giải thích vì sao trong <code>Column { }</code> bạn gõ được <code>Modifier.weight(1f)</code> mà ở ngoài thì không. Tham số nội dung của <code>Column</code> có kiểu <code>ColumnScope.() -&gt; Unit</code>, gọi là <b>lambda có receiver</b>: bên trong lambda, <code>this</code> là một <code>ColumnScope</code>, nên gọi được các hàm của nó. Cơ chế y hệt <code>apply</code> ở dưới.</p>
+
+  <h3>inline, crossinline và return trong lambda</h3>
+  <p>Mỗi lambda có thể trở thành một object trong bộ nhớ, và gọi nó là thêm một bước nhảy. Với hàm nhỏ được gọi rất nhiều lần như <code>forEach</code> hay <code>let</code>, Kotlin cho đánh dấu <code>inline</code>: compiler <b>chép thân hàm và thân lambda thẳng vào chỗ gọi</b>, như thể bạn tự viết vòng <code>for</code>. Không tạo object, không bước nhảy. Phần lớn hàm collection, scope function và cả <code>Column</code> đều là <code>inline</code>.</p>
+  <p>Việc chép này dẫn tới một hệ quả bạn sẽ đụng ngay: vì code lambda nằm luôn trong hàm của bạn, một <code>return</code> trơn bên trong <b>thoát hàm bao ngoài</b> (gọi là non-local return), không phải chỉ thoát lambda. Muốn chỉ bỏ qua phần tử hiện tại, viết <code>return@forEach</code>. Với lambda không inline (lưu lại để gọi sau, như <code>onClick</code>), <code>return</code> trơn bị cấm hẳn, vì lúc nó chạy hàm ngoài có khi đã kết thúc từ lâu.</p>
+  <p>Đôi khi một hàm <code>inline</code> không gọi lambda trực tiếp mà đưa nó vào một đối tượng khác, ví dụ <code>Runnable { block() }</code>. Khi đó non-local return không thể hoạt động, và compiler yêu cầu đánh dấu tham số là <code>crossinline</code>: "vẫn inline, nhưng cấm <code>return</code> trơn". (Còn <code>noinline</code> nghĩa là đừng inline riêng tham số này.) Bạn chủ yếu sẽ <i>đọc</i> các từ khóa này trong code thư viện. Đừng tự rắc <code>inline</code> vào hàm thường cho "nhanh": nó chỉ đáng giá khi hàm nhận lambda, và thân hàm lớn mà inline sẽ làm app phình to.</p>
+
+  <figure class="diagram">
+    <svg viewBox="0 0 660 240" width="660" role="img" aria-label="Hàm inline chép thân lambda vào chỗ gọi nên return thoát hàm ngoài">
+      <defs><marker id="b3" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8a93a6"/></marker></defs>
+      <text x="10" y="22" font-size="14" font-weight="700" fill="currentColor">Bạn viết</text>
+      <text x="390" y="22" font-size="14" font-weight="700" fill="currentColor">Compiler làm ra (ý tưởng)</text>
+      <rect x="10" y="34" width="260" height="150" rx="10" fill="#d6e4fb" stroke="#2f6fd6"/>
+      <g font-size="13" class="m" fill="#1d2330">
+        <text x="22" y="60">fun firstEven(...) {</text><text x="34" y="86">numbers.forEach {</text><text x="46" y="112">if (...) return "…"</text><text x="34" y="138">}</text><text x="34" y="164">return "Không có"</text><text x="22" y="180">}</text>
+      </g>
+      <line x1="272" y1="108" x2="386" y2="108" stroke="#8a93a6" stroke-width="2" marker-end="url(#b3)"/>
+      <text x="329" y="96" text-anchor="middle" font-size="12" fill="#8a93a6">inline</text>
+      <rect x="390" y="34" width="260" height="150" rx="10" fill="#cfe9dc" stroke="#2e7d5b" stroke-width="2"/>
+      <g font-size="13" class="m" fill="#1d2330">
+        <text x="402" y="60">fun firstEven(...) {</text><text x="414" y="86">for (it in numbers) {</text><text x="426" y="112">if (...) return "…"</text><text x="414" y="138">}</text><text x="414" y="164">return "Không có"</text><text x="402" y="180">}</text>
+      </g>
+      <text x="330" y="222" text-anchor="middle" font-size="13" fill="currentColor">Không còn hàm lambda riêng, nên return chỉ có thể là return của firstEven</text>
+    </svg>
+    <figcaption><b>Hình 3.</b> <code>forEach</code> là inline, vì thế <code>return</code> bên trong nó thoát cả hàm ngoài.</figcaption>
+  </figure>
+
+  <h3>Extension function: gắn thêm chức năng cho kiểu có sẵn</h3>
+  <p>Bạn muốn viết <code>email.isEmailLike()</code> nhưng không sửa được class <code>String</code>. Cách cũ là một hàm tiện ích <code>StringUtils.isEmailLike(email)</code>, đọc ngược và IDE không gợi ý khi bạn gõ <code>email.</code>. <b>Extension function</b> cho viết <code>fun String.shout()</code> rồi gọi <code>"a".shout()</code>; trong thân hàm, <code>this</code> là đối tượng được gọi và có thể bỏ, nên <code>uppercase()</code> nghĩa là <code>this.uppercase()</code>.</p>
+  <p>Về cơ chế, đây chỉ là một hàm thường nhận đối tượng làm tham số đầu tiên, được viết cho đẹp. Nó <b>không thêm gì vào class</b>, không đọc được thành viên <code>private</code>, và nếu class đã có hàm trùng chữ ký thì hàm của class luôn thắng. Hàm nào được gọi cũng được chọn theo kiểu khai báo lúc biên dịch, không theo kiểu thật lúc chạy. Android dùng extension rất nhiều: <code>16.dp</code> (extension property trên <code>Int</code>), <code>Modifier.padding()</code>. Đừng biến mọi hàm thành extension: nếu logic chỉ có nghĩa ở một màn hình, để nó <code>private</code> ở đó, kẻo gợi ý của IDE trên <code>String</code> đầy rác.</p>
+
+  <h3>Scope functions</h3>
+  <p>Năm hàm này cho phép làm việc với một đối tượng bên trong một khối <code>{ }</code>, đỡ lặp lại tên biến và thu hẹp phạm vi biến tạm. Khác nhau ở đúng hai điểm: bên trong gọi đối tượng là <code>it</code> hay <code>this</code>, và cả biểu thức trả về đối tượng hay kết quả lambda.</p>
+  <table>
+    <tr><th>Hàm</th><th>Trong khối gọi là</th><th>Trả về</th><th>Dùng khi</th></tr>
+    <tr><td><code>let</code></td><td><code>it</code></td><td>Kết quả lambda</td><td>Xử lý giá trị khác null (<code>?.let</code>), biến đổi</td></tr>
+    <tr><td><code>run</code></td><td><code>this</code></td><td>Kết quả lambda</td><td>Tính toán từ nhiều thuộc tính của object</td></tr>
+    <tr><td><code>with(x)</code></td><td><code>this</code></td><td>Kết quả lambda</td><td>Gọi nhiều thứ trên một object chắc chắn khác null</td></tr>
+    <tr><td><code>apply</code></td><td><code>this</code></td><td>Chính đối tượng</td><td>Cấu hình object vừa tạo</td></tr>
+    <tr><td><code>also</code></td><td><code>it</code></td><td>Chính đối tượng</td><td>Việc phụ: log, thêm vào list</td></tr>
+  </table>
+
+  <figure class="diagram">
+    <svg viewBox="0 0 660 270" width="660" role="img" aria-label="Ma trận chọn scope function theo this/it và giá trị trả về">
+      <text x="270" y="25" text-anchor="middle" font-size="15" font-weight="700" fill="currentColor">this (bỏ được)</text>
+      <text x="520" y="25" text-anchor="middle" font-size="15" font-weight="700" fill="currentColor">it (đặt tên lại được)</text>
+      <text x="75" y="92" text-anchor="middle" font-size="14" font-weight="700" fill="currentColor">Trả về</text>
+      <text x="75" y="112" text-anchor="middle" font-size="14" font-weight="700" fill="currentColor">kết quả</text>
+      <text x="75" y="202" text-anchor="middle" font-size="14" font-weight="700" fill="currentColor">Trả về</text>
+      <text x="75" y="222" text-anchor="middle" font-size="14" font-weight="700" fill="currentColor">đối tượng</text>
+      <rect x="150" y="45" width="240" height="100" rx="10" fill="#e8f0fd" stroke="#2f6fd6" stroke-width="2"/>
+      <text x="270" y="90" text-anchor="middle" font-size="20" font-weight="700" fill="#1d2330">run · with</text>
+      <text x="270" y="118" text-anchor="middle" font-size="13" fill="#5b6475">tính ra một thứ mới</text>
+      <rect x="400" y="45" width="240" height="100" rx="10" fill="#fdf3e1" stroke="#b7791f" stroke-width="2"/>
+      <text x="520" y="90" text-anchor="middle" font-size="20" font-weight="700" fill="#1d2330">let</text>
+      <text x="520" y="118" text-anchor="middle" font-size="13" fill="#5b6475">?.let khi có thể null</text>
+      <rect x="150" y="155" width="240" height="100" rx="10" fill="#e3f3ea" stroke="#2e7d5b" stroke-width="2"/>
+      <text x="270" y="200" text-anchor="middle" font-size="20" font-weight="700" fill="#1d2330">apply</text>
+      <text x="270" y="228" text-anchor="middle" font-size="13" fill="#5b6475">cấu hình</text>
+      <rect x="400" y="155" width="240" height="100" rx="10" fill="#fbe9e7" stroke="#c0392b" stroke-width="2"/>
+      <text x="520" y="200" text-anchor="middle" font-size="20" font-weight="700" fill="#1d2330">also</text>
+      <text x="520" y="228" text-anchor="middle" font-size="13" fill="#5b6475">tiện thể log / kiểm tra</text>
+    </svg>
+    <figcaption><b>Hình 4.</b> Trả lời hai câu hỏi (this hay it? trả về gì?) là chọn được hàm.</figcaption>
+  </figure>
+
+  <p>Họ hàng gần là <code>takeIf { điều kiện }</code>: trả chính đối tượng nếu đúng, ngược lại <code>null</code>, ghép đẹp với <code>?:</code>. Ranh giới: scope function phục vụ việc đọc. Nếu lồng hai cái, hoặc người đọc phải dừng lại hỏi "<code>it</code> này là ai", thì một <code>val</code> có tên rõ ràng tốt hơn.</p>
+
+  <h3>Collection: List, Set, Map</h3>
+  <ul>
+    <li><b>List</b>: có thứ tự, cho phép trùng. Như hàng người xếp hàng. Đọc theo chỉ số nhanh, nhưng tìm "có chứa x không" phải duyệt lần lượt.</li>
+    <li><b>Set</b>: không trùng. Như danh sách khách mời. Kiểm tra "có chứa không" rất nhanh.</li>
+    <li><b>Map</b>: cặp khóa → giá trị. Như danh bạ: tên → số. <code>map[key]</code> trả về kiểu nullable vì khóa có thể không tồn tại.</li>
+  </ul>
+  <p><code>listOf</code> tạo list <b>read-only</b> (không có <code>add</code>); <code>mutableListOf</code> mới sửa được. Read-only là "cửa kính": qua nó bạn không sửa được, nhưng người giữ bản mutable của cùng dữ liệu vẫn sửa được, và bạn sẽ thấy nội dung đổi theo. Nguyên tắc dùng trong app: nhận và trả về <code>List</code>, giữ <code>MutableList</code> làm chuyện nội bộ. Trong Compose, sửa âm thầm một <code>mutableListOf</code> thường <b>không làm màn hình vẽ lại</b> (bài 1.5).</p>
+
+  <h3>Dây chuyền xử lý dữ liệu</h3>
+  <p>Cách viết bằng vòng lặp: tạo list rỗng, <code>for</code> qua sản phẩm, <code>if</code> giá đủ thì thêm vào, rồi sắp xếp, rồi vòng nữa để lấy tên. Người đọc phải mô phỏng trong đầu mới hiểu kết quả. Các hàm collection đặt tên cho từng ý định, và bạn nối chúng thành dây chuyền. Mỗi bước trả về một list <b>mới</b>, list gốc không đổi.</p>
+
+  <figure class="diagram">
+    <svg viewBox="0 0 660 230" width="660" role="img" aria-label="Danh sách sản phẩm đi qua filter, sortedBy, map">
+      <defs><marker id="b2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#7c8598"/></marker></defs>
+      <g font-size="13" fill="#1d2330" text-anchor="middle">
+        <rect x="10" y="30" width="120" height="180" rx="10" fill="#eef1f6" stroke="#7c8598"/>
+        <text x="70" y="65">Cà phê 25</text><text x="70" y="100">Trà đào 35</text><text x="70" y="135">Bánh mì 20</text><text x="70" y="170">Phở 45</text>
+        <rect x="190" y="30" width="120" height="180" rx="10" fill="#e8f0fd" stroke="#2f6fd6"/>
+        <text x="250" y="65">Cà phê 25</text><text x="250" y="100">Trà đào 35</text><text x="250" y="135">Phở 45</text>
+        <rect x="370" y="30" width="120" height="180" rx="10" fill="#fdf3e1" stroke="#b7791f"/>
+        <text x="430" y="65">Cà phê 25</text><text x="430" y="100">Trà đào 35</text><text x="430" y="135">Phở 45</text>
+        <rect x="550" y="30" width="100" height="180" rx="10" fill="#e3f3ea" stroke="#2e7d5b" stroke-width="2"/>
+        <text x="600" y="65">"Cà phê"</text><text x="600" y="100">"Trà đào"</text><text x="600" y="135">"Phở"</text>
+      </g>
+      <line x1="132" y1="120" x2="186" y2="120" stroke="#7c8598" stroke-width="2" marker-end="url(#b2)"/>
+      <line x1="312" y1="120" x2="366" y2="120" stroke="#7c8598" stroke-width="2" marker-end="url(#b2)"/>
+      <line x1="492" y1="120" x2="546" y2="120" stroke="#7c8598" stroke-width="2" marker-end="url(#b2)"/>
+      <g font-size="13.5" font-weight="700" fill="currentColor" text-anchor="middle">
+        <text x="160" y="18">filter ≥ 25</text><text x="340" y="18">sortedBy giá</text><text x="520" y="18">map lấy tên</text>
+      </g>
+    </svg>
+    <figcaption><b>Hình 5.</b> filter bỏ bớt, sortedBy sắp lại, map đổi từng phần tử.</figcaption>
+  </figure>
+
+  <p>Các phép hay gặp nhất, chia theo việc:</p>
+  <table>
+    <tr><th>Việc</th><th>Hàm</th><th>Kết quả</th></tr>
+    <tr><td>Lọc, đổi</td><td><code>filter</code>, <code>map</code>, <code>mapNotNull</code>, <code>flatMap</code></td><td>List mới</td></tr>
+    <tr><td>Sắp xếp</td><td><code>sortedBy</code>, <code>sortedByDescending</code></td><td>List mới đã sắp</td></tr>
+    <tr><td>Chia nhóm</td><td><code>groupBy</code></td><td><code>Map&lt;khóa, List&gt;</code>: mỗi khóa nhiều phần tử</td></tr>
+    <tr><td>Lập bảng tra</td><td><code>associateBy</code>, <code>associateWith</code>, <code>associate</code></td><td><code>Map</code>: mỗi khóa <b>một</b> giá trị</td></tr>
+    <tr><td>Chia hai phe</td><td><code>partition</code></td><td>Cặp (thỏa, không thỏa)</td></tr>
+    <tr><td>Chia khúc</td><td><code>chunked</code>, <code>windowed</code></td><td><code>List&lt;List&gt;</code></td></tr>
+    <tr><td>Gộp lại một giá trị</td><td><code>fold</code>, <code>sumOf</code>, <code>maxByOrNull</code>, <code>count</code></td><td>Một giá trị</td></tr>
+    <tr><td>Tìm, hỏi</td><td><code>firstOrNull</code>, <code>any</code>, <code>all</code>, <code>none</code></td><td>Phần tử hoặc Boolean</td></tr>
+  </table>
+  <p><code>fold(khởiĐầu) { tíchLũy, x -&gt; ... }</code> là phép tổng quát nhất: bắt đầu từ một giá trị, lần lượt trộn từng phần tử vào, như cộng dồn hóa đơn. <code>reduce</code> giống vậy nhưng lấy phần tử đầu làm khởi đầu, nên <b>văng trên list rỗng</b>. <code>sumOf</code>, <code>count</code>, <code>joinToString</code> là các trường hợp riêng đã có tên, ưu tiên chúng vì người đọc hiểu ngay.</p>
+  <p><code>groupBy</code> và <code>associateBy</code> khác nhau ở chỗ trùng khóa: <code>groupBy</code> gom tất cả, còn <code>associateBy</code> <b>giữ phần tử cuối cùng và lặng lẽ bỏ các phần tử trước</b>. Dùng <code>associateBy</code> cho khóa duy nhất như <code>id</code>, để sau đó tra <code>byId[id]</code> trong một bước thay vì <code>find</code> duyệt cả list.</p>
+  <p><code>chunked(n)</code> cắt thành các khúc rời nhau (chia trang). <code>windowed(n)</code> là cửa sổ trượt từng bước một, dùng cho trung bình động hoặc so sánh phần tử kề nhau; mặc định bỏ các cửa sổ không đủ phần tử.</p>
+
+  <figure class="diagram">
+    <svg viewBox="0 0 660 250" width="660" role="img" aria-label="So sánh chunked và windowed trên cùng một list năm số">
+      <text x="10" y="22" font-size="14" font-weight="700" fill="currentColor">temps = [30, 32, 31, 35, 36]</text>
+      <text x="10" y="60" font-size="13" fill="currentColor">chunked(2): các khúc không chồng nhau</text>
+      <g font-size="14" text-anchor="middle" fill="#1d2330">
+        <rect x="10" y="72" width="110" height="36" rx="8" fill="#d6e4fb" stroke="#2f6fd6"/><text x="65" y="95">30, 32</text>
+        <rect x="132" y="72" width="110" height="36" rx="8" fill="#d6e4fb" stroke="#2f6fd6"/><text x="187" y="95">31, 35</text>
+        <rect x="254" y="72" width="60" height="36" rx="8" fill="#f8e6c4" stroke="#b7791f"/><text x="284" y="95">36</text>
+      </g>
+      <text x="326" y="95" font-size="12" fill="#8a93a6">khúc cuối có thể thiếu</text>
+      <text x="10" y="140" font-size="13" fill="currentColor">windowed(3): cửa sổ trượt từng phần tử</text>
+      <g font-size="14" text-anchor="middle" fill="#1d2330">
+        <rect x="10" y="150" width="160" height="28" rx="8" fill="#cfe9dc" stroke="#2e7d5b"/><text x="90" y="169">30, 32, 31</text>
+        <rect x="70" y="182" width="160" height="28" rx="8" fill="#cfe9dc" stroke="#2e7d5b"/><text x="150" y="201">32, 31, 35</text>
+        <rect x="130" y="214" width="160" height="28" rx="8" fill="#cfe9dc" stroke="#2e7d5b"/><text x="210" y="233">31, 35, 36</text>
+      </g>
+      <text x="320" y="201" font-size="13" fill="currentColor">trung bình nguyên: 31, 32, 34</text>
+    </svg>
+    <figcaption><b>Hình 6.</b> <code>chunked</code> chia phần; <code>windowed</code> nhìn các phần tử kề nhau.</figcaption>
+  </figure>
+
+  <h3>Sequence: xử lý lười</h3>
+  <p>Với <code>List</code>, mỗi bước xử lý <b>toàn bộ</b> phần tử, tạo một list trung gian, rồi mới sang bước sau. Đó là <b>eager</b> (làm ngay). Với một triệu phần tử mà cuối cùng chỉ cần 3, đó là lãng phí. <code>Sequence</code> làm <b>lazy</b> (lười): các bước như <code>map</code>, <code>filter</code> chỉ được <i>ghi lại</i>; tới khi gặp một <b>thao tác kết thúc</b> (<code>toList</code>, <code>first</code>, <code>sum</code>…) thì từng phần tử mới đi hết dây chuyền, và dừng ngay khi đủ. Không có thao tác kết thúc thì không có gì chạy.</p>
+
+  <figure class="diagram">
+    <svg viewBox="0 0 660 190" width="660" role="img" aria-label="So sánh xử lý theo tầng của List và theo từng phần tử của Sequence">
+      <text x="10" y="22" font-size="14" font-weight="700" fill="currentColor">List: làm xong cả tầng</text>
+      <g font-size="13" fill="#1d2330" text-anchor="middle">
+        <rect x="10" y="35" width="300" height="34" rx="6" fill="#e8f0fd" stroke="#2f6fd6"/><text x="160" y="57">map: 1, 2, 3, … 1.000.000</text>
+        <rect x="10" y="79" width="300" height="34" rx="6" fill="#e8f0fd" stroke="#2f6fd6"/><text x="160" y="101">filter: cả 1.000.000 phần tử</text>
+        <rect x="10" y="123" width="300" height="34" rx="6" fill="#e8f0fd" stroke="#2f6fd6"/><text x="160" y="145">take(3)</text>
+      </g>
+      <text x="350" y="22" font-size="14" font-weight="700" fill="currentColor">Sequence: từng phần tử, đủ thì dừng</text>
+      <g font-size="13" fill="#1d2330">
+        <rect x="350" y="35" width="300" height="34" rx="6" fill="#e3f3ea" stroke="#2e7d5b"/><text x="365" y="57">1 → map → filter ✗  ·  2 → ✓</text>
+        <rect x="350" y="79" width="300" height="34" rx="6" fill="#e3f3ea" stroke="#2e7d5b"/><text x="365" y="101">3 → ✗  ·  4 → ✓  ·  5 → ✗</text>
+        <rect x="350" y="123" width="300" height="34" rx="6" fill="#e3f3ea" stroke="#2e7d5b"/><text x="365" y="145">6 → ✓  đủ 3 kết quả → DỪNG</text>
+      </g>
+      <text x="330" y="182" text-anchor="middle" font-size="13" fill="currentColor">~2 triệu phép xử lý so với chỉ 6 phần tử được đụng đến</text>
+    </svg>
+    <figcaption><b>Hình 7.</b> Eager (háo hức) và lazy (lười).</figcaption>
+  </figure>
+
+  <p>Ranh giới: Sequence không tự động nhanh hơn. Mỗi phần tử phải qua thêm các lớp gọi hàm, và lambda ở đây không được inline. Với list vài chục phần tử trong một app, <code>List</code> đơn giản và thường nhanh hơn. Dùng Sequence khi dữ liệu lớn, nhiều bước, hoặc chỉ cần vài kết quả đầu. Các phép cần nhìn toàn bộ dữ liệu (<code>sorted</code>) vẫn phải gom hết, nên lười không cứu được. Khi đã nghi ngờ hiệu năng thì đo (bài 3.7), đừng đoán.</p>
+
+  <div class="callout info"><span class="title">🔭 Xem trước coroutines</span>Bạn sẽ thấy <code>suspend fun</code> và <code>launch { }</code>: cũng là hàm và lambda, nhưng có khả năng "tạm dừng" để chờ mạng hay đĩa mà không làm đơ màn hình. <code>launch { }</code> chính là trailing lambda bạn vừa học. Học kỹ ở Phần 2, giờ chỉ cần nhận mặt.</div>
+
+  <h2>2. Thực hành từng bước</h2>
+  <p>File <code>course/p1/Lesson0102.kt</code> dùng lại <code>SnippetScreen</code> của bài 1.1. Với mỗi đoạn, hãy đoán kết quả trước khi đọc đáp án.</p>
+  <ol class="steps">
+    <li><b>Lambda và higher-order function</b>
+<div class="code"><pre><code>
+val square: (Int) -&gt; Int = { x -&gt; x * x }
+val double: (Int) -&gt; Int = { it * 2 }
+"${square(5)} | ${double(5)}"
+</code></pre></div>
+<div class="code" data-src="course/p1/Lesson0102.kt#calculate"><pre><code>
+fun calculate(a: Int, b: Int,
+    operation: (Int, Int) -&gt; Int): Int =
+    operation(a, b)
+
+val sum = calculate(6, 3) { x, y -&gt; x + y }
+val product = calculate(6, 3, Int::times)
+"$sum | $product"
+</code></pre></div>
+      <p>Kết quả <code>25 | 10</code> rồi <code>9 | 18</code>. <code>calculate</code> không biết mình đang cộng hay nhân; người gọi quyết định. <code>Int::times</code> là <b>tham chiếu hàm</b> (function reference) tới phép nhân có sẵn, truyền thẳng được vì đúng kiểu <code>(Int, Int) -&gt; Int</code>.</p>
+    </li>
+    <li><b>Trailing lambda và extension</b>
+<div class="code" data-src="course/p1/Lesson0102.kt#box"><pre><code>
+fun box(title: String,
+        content: () -&gt; String): String =
+    "┌ $title\n│ ${content()}\n└"
+
+box("Thẻ") {
+    "Nội dung bên trong"
+}
+</code></pre></div>
+<div class="code"><pre><code>
+fun String.shout(): String = uppercase() + "!"
+val Int.thousand: Int get() = this * 1_000
+
+"xin chào".shout() + " " + 25.thousand
+</code></pre></div>
+      <p><code>box</code> có hình dạng giống một composable nhỏ: tham số thường đứng trước, "nội dung" đứng cuối. Dòng extension cho <code>XIN CHÀO! 25000</code>.</p>
+    </li>
+    <li><b>inline và return</b> (màn <code>0102-inline-return</code>)
+<div class="code" data-src="course/p1/Lesson0102.kt#find-first-even"><pre><code>
+private fun firstEven(numbers: List&lt;Int&gt;): String {
+    numbers.forEach {
+        if (it % 2 == 0) return "Tìm thấy $it" // thoát luôn firstEven
+    }
+    return "Không có số chẵn"
+}
+
+private fun oddOnly(numbers: List&lt;Int&gt;): String {
+    val kept = mutableListOf&lt;Int&gt;()
+    numbers.forEach {
+        if (it % 2 == 0) return@forEach // chỉ bỏ qua phần tử này
+        kept.add(it)
+    }
+    return "Số lẻ: $kept"
+}
+</code></pre></div>
+<div class="code" data-src="course/p1/Lesson0102.kt#inline-timed"><pre><code>
+private inline fun &lt;T&gt; logged(log: MutableList&lt;String&gt;, block: () -&gt; T): T {
+    log.add("bắt đầu")
+    val result = block()
+    log.add("xong")
+    return result
+}
+
+private fun logDemo(): String {
+    val log = mutableListOf&lt;String&gt;()
+    val result = logged(log) { 6 * 7 }
+    return "$result, log = $log"
+}
+</code></pre></div>
+      <p><code>firstEven(listOf(1, 3, 4, 5, 6))</code> trả "Tìm thấy 4": <code>return</code> thoát cả hàm khi gặp số chẵn đầu tiên. <code>oddOnly</code> trả "Số lẻ: [1, 3, 5]": <code>return@forEach</code> chỉ bỏ qua số chẵn. <code>logged</code> là hàm inline của riêng bạn: nó bọc việc chung (ghi log) quanh khối lệnh bất kỳ và trả lại kết quả của khối đó. <code>&lt;T&gt;</code> nghĩa là "kiểu nào cũng được, giữ nguyên từ đầu vào ra đầu ra" (generic).</p>
+    </li>
+    <li><b>Scope functions</b>
+<div class="code"><pre><code>
+val email: String? = "an@mail.com"
+email?.let { "Gửi tới $it" } ?: "Chưa có email"
+</code></pre></div>
+<div class="code" data-src="course/p1/Lesson0102.kt#profile"><pre><code>
+data class Profile(var name: String = "",
+                   var city: String = "")
+
+val p = Profile().apply {
+    name = "An"
+    city = "Huế"
+}
+p.toString()
+</code></pre></div>
+<div class="code"><pre><code>
+val log = mutableListOf&lt;String&gt;()
+val total = (40 + 2).also { log.add("tổng=$it") }
+"$total | $log"
+</code></pre></div>
+<div class="code"><pre><code>
+val area = Pair(4, 5).run { first * second }
+"Diện tích = $area"
+</code></pre></div>
+<div class="code" data-src="course/p1/Lesson0102.kt#snippet"><pre><code>
+with(StringBuilder()) {
+    append("A")
+    append("B")
+    append("C")
+    toString()
+}
+</code></pre></div>
+      <p><code>apply</code> trả lại chính <code>Profile</code> đã cấu hình. <code>also</code> không đổi giá trị 42, chỉ làm thêm việc phụ. Trong <code>with</code>, dòng cuối <code>toString()</code> là kết quả; bỏ dòng đó thì bạn nhận <code>StringBuilder</code> mà <code>append</code> trả về.</p>
+    </li>
+    <li><b>Collection cơ bản</b>
+<div class="code" data-src="course/p1/Lesson0102.kt#list"><pre><code>
+val list = listOf("a", "b", "a")
+val set = setOf("a", "b", "a")
+val map = mapOf("An" to 8, "Bình" to 6)
+"$list\n$set\n${map["An"]} | ${map["Chi"]}"
+</code></pre></div>
+<div class="code" data-src="course/p1/Lesson0102.kt#fixed"><pre><code>
+val fixed = listOf(1, 2)
+val editable = mutableListOf(1, 2)
+editable.add(3)
+val bigger = fixed + 3   // tạo list MỚI
+"$fixed | $editable | $bigger"
+</code></pre></div>
+<div class="code" data-src="course/p1/Lesson0102.kt#snippet-2"><pre><code>
+// products: Cà phê 25, Trà đào 35 (Đồ uống)
+//           Bánh mì 20, Phở 45   (Đồ ăn)
+products
+    .filter { it.price &gt;= 25 }
+    .sortedBy { it.price }
+    .map { it.name }
+    .toString()
+</code></pre></div>
+<div class="code" data-src="course/p1/Lesson0102.kt#groups"><pre><code>
+val groups = products.groupBy { it.category }
+groups.map { (category, items) -&gt;
+    val total = items.fold(0) { acc, p -&gt;
+        acc + p.price
+    }
+    "$category: $total"
+}.joinToString("\n")
+</code></pre></div>
+      <p>Set in ra <code>[a, b]</code> vì bỏ trùng; <code>map["Chi"]</code> là <code>null</code>. <code>fixed + 3</code> không sửa <code>fixed</code> mà tạo list mới. Nhóm cho <code>Đồ uống: 60</code> và <code>Đồ ăn: 65</code>; <code>{ (category, items) -&gt; }</code> tách một cặp khóa/giá trị thành hai biến (destructuring).</p>
+    </li>
+    <li><b>Lập bảng tra, chia phe, chia khúc, lười</b> (màn <code>0102-collections-more</code>)
+<div class="code" data-src="course/p1/Lesson0102.kt#associate"><pre><code>
+// products: Cà phê 25, Trà đào 35, Bánh mì 20, Phở 45
+val byName = products.associateBy { it.name }
+val lengths = listOf("Huế", "Đà Nẵng")
+    .associateWith { it.length }
+val prices = products.associate { it.name to it.price }
+"${byName["Phở"]?.price}\n$lengths\n${prices["Cà phê"]}"
+</code></pre></div>
+<div class="code" data-src="course/p1/Lesson0102.kt#partition"><pre><code>
+val (cheap, pricey) = products.partition { it.price &lt; 30 }
+"Rẻ: ${cheap.map { it.name }}\n" +
+    "Đắt: ${pricey.map { it.name }}"
+</code></pre></div>
+<div class="code" data-src="course/p1/Lesson0102.kt#windowed"><pre><code>
+val temps = listOf(30, 32, 31, 35, 36)
+val pages = temps.chunked(2)
+val average3 = temps.windowed(3) { it.sum() / 3 }
+"$pages\n$average3"
+</code></pre></div>
+<div class="code" data-src="course/p1/Lesson0102.kt#trace"><pre><code>
+fun trace(numbers: Iterable&lt;Int&gt;): String {
+    val log = StringBuilder()
+    numbers
+        .map { log.append("m$it "); it * 10 }
+        .first { log.append("f$it "); it &gt;= 20 }
+    return log.toString().trim()
+}
+
+fun traceLazy(numbers: Sequence&lt;Int&gt;): String {
+    val log = StringBuilder()
+    numbers
+        .map { log.append("m$it "); it * 10 }
+        .first { log.append("f$it "); it &gt;= 20 }
+    return log.toString().trim()
+}
+
+"List: ${trace(listOf(1, 2, 3))}\n" +
+    "Seq:  ${traceLazy(sequenceOf(1, 2, 3))}"
+</code></pre></div>
+      <p>Hàm <code>trace</code> ghi lại thứ tự từng lần lambda được gọi. Với list, <code>map</code> chạy cả ba phần tử rồi <code>first</code> mới bắt đầu: <code>m1 m2 m3 f10 f20</code>. Với sequence, từng phần tử đi hết dây chuyền và số 3 không bao giờ được đụng tới: <code>m1 f10 m2 f20</code>. Đoạn một triệu phần tử dưới đây cho cùng ý ở quy mô lớn:</p>
+<div class="code" data-src="course/p1/Lesson0102.kt#checked"><pre><code>
+var checked = 0
+val result = (1..1_000_000).asSequence()
+    .map { checked++; it * it }
+    .filter { it % 2 == 0 }
+    .take(3)
+    .toList()
+"$result, chỉ xử lý $checked phần tử"
+</code></pre></div>
+      <p>Ra <code>[4, 16, 36]</code> và chỉ có 6 phần tử được xử lý.</p>
+    </li>
+    <li><b>Khai báo demo</b>; <code>lesson0102Demos</code> đã nằm trong <code>DemoRegistry.kt</code>:
+<div class="code" data-src="course/p1/Lesson0102.kt#lesson0102-demos"><div class="file">Lesson0102.kt</div><pre><code>
+val lesson0102Demos: List&lt;Demo&gt; = listOf(
+    Demo("0102-lambda-hof", "1.2 · Lambda &amp; extension") {
+        SnippetScreen("Lambda &amp; extension", lambdaSnippets)
+    },
+    Demo("0102-scope-functions", "1.2 · Scope functions") {
+        SnippetScreen("Scope functions", scopeSnippets)
+    },
+    Demo("0102-collections", "1.2 · Collection") {
+        SnippetScreen("Collection", collectionSnippets)
+    },
+    Demo("0102-collections-more", "1.2 · associate, partition, windowed") {
+        SnippetScreen("Collection (2)", moreCollectionSnippets)
+    },
+    Demo("0102-inline-return", "1.2 · inline và return") {
+        SnippetScreen("inline &amp; return", inlineSnippets)
+    },
+)
+</code></pre></div>
+    </li>
+  </ol>
+
+  <div class="compare">
+    <div class="bad-side"><div class="label">❌ Lồng scope function</div>
+<div class="code"><pre><code>
+user?.let {
+    it.address?.let {
+        it.city.also { print(it) }
+    }
+}
+</code></pre></div>
+      <p><code>it</code> nào là của ai? Rất khó đọc.</p></div>
+    <div class="good-side"><div class="label">✅ Đơn giản</div>
+<div class="code"><pre><code>
+val city = user?.address?.city
+if (city != null) {
+    print(city)
+}
+</code></pre></div>
+      <p>Scope function là để code rõ hơn, không phải để "trông cao thủ".</p></div>
+  </div>
+
+  <h2>3. Chạy thử</h2>
+<div class="code terminal"><div class="file">Terminal</div><pre><code>
+./gradlew installDebug
+adb shell am start -S -n com.example.myapplication/.MainActivity --es demo 0102-collections
+</code></pre></div>
+  <div class="phones">
+    <figure class="phone-wrap">
+      <div class="phone"><img src="../assets/img/0102-lambda-hof.png" alt="Lambda &amp; extension"></div>
+      <figcaption>Lambda &amp; extension<br><code>--es demo 0102-lambda-hof</code></figcaption>
+    </figure>
+    <figure class="phone-wrap">
+      <div class="phone"><img src="../assets/img/0102-inline-return.png" alt="inline và return"></div>
+      <figcaption>inline và return<br><code>--es demo 0102-inline-return</code></figcaption>
+    </figure>
+    <figure class="phone-wrap">
+      <div class="phone"><img src="../assets/img/0102-scope-functions.png" alt="Scope functions"></div>
+      <figcaption>Scope functions<br><code>--es demo 0102-scope-functions</code></figcaption>
+    </figure>
+    <figure class="phone-wrap">
+      <div class="phone"><img src="../assets/img/0102-collections.png" alt="Collection"></div>
+      <figcaption>Collection<br><code>--es demo 0102-collections</code></figcaption>
+    </figure>
+    <figure class="phone-wrap">
+      <div class="phone"><img src="../assets/img/0102-collections-more.png" alt="associate, partition, windowed"></div>
+      <figcaption>associate, partition, windowed<br><code>--es demo 0102-collections-more</code></figcaption>
+    </figure>
+  </div>
+  <h3>Thử nghiệm</h3>
+  <ul>
+    <li>Trong <code>trace</code>, đổi <code>it &gt;= 20</code> thành <code>it &gt;= 100</code>. Không phần tử nào thỏa nên <code>first</code> ném <code>NoSuchElementException</code> và app văng khi mở màn này (đọc stack trace bằng Logcat). Đổi <code>first</code> thành <code>firstOrNull</code> ở cả hai hàm: hết văng, và giờ cả hai cách đều phải đụng tới đủ ba phần tử.</li>
+    <li>Trong <code>oddOnly</code>, đổi <code>return@forEach</code> thành <code>return "dừng"</code>: kết quả đổi ra sao, vì sao?</li>
+    <li>Trong đoạn <code>associateBy</code>, thêm một sản phẩm thứ hai tên "Phở" giá 99 và xem <code>byName["Phở"]</code> trả giá nào.</li>
+  </ul>
+  <p>Toàn bộ lời giải bài tập nằm trong <code>course/p1/exercises/Exercises0102.kt</code> và có unit test chạy trên máy tính, không cần emulator:</p>
+<div class="code terminal"><div class="file">Terminal</div><pre><code>
+./gradlew :app:testDebugUnitTest --tests "com.example.myapplication.course.p1.Exercises0102Test"
+</code></pre></div>
+<div class="code" data-src="/app/src/test/java/com/example/myapplication/course/p1/Exercises0102Test.kt#test-0102"><div class="file">Exercises0102Test.kt</div><pre><code>
+class Exercises0102Test {
+
+    private val items = listOf(
+        Item("Cà phê", "Đồ uống", 25),
+        Item("Trà đào", "Đồ uống", 35),
+        Item("Bánh mì", "Đồ ăn", 20),
+        Item("Phở", "Đồ ăn", 45),
+    )
+
+    @Test
+    fun isEmailLike_needsAtThenDot() {
+        assertTrue("an@mail.com".isEmailLike())
+        assertFalse("an.mail@com".isEmailLike())
+        assertFalse("@mail.com".isEmailLike())
+        assertFalse("an@mail.".isEmailLike())
+    }
+
+    @Test
+    fun topNames_doesNotChangeTheSource() {
+        assertEquals(listOf("Phở", "Trà đào"), topNames(items, 2))
+        assertEquals("Cà phê", items.first().name)
+    }
+
+    @Test
+    fun mostExpensive_onePerCategory() {
+        assertEquals(
+            mapOf("Đồ uống" to "Trà đào", "Đồ ăn" to "Phở"),
+            mostExpensiveByCategory(items),
+        )
+    }
+
+    @Test
+    fun retry_returnsFirstSuccess() {
+        var calls = 0
+        val result = retry(3) { attempt -&gt;
+            calls++
+            if (attempt &lt; 2) error("lỗi lần $attempt") else "OK lần $attempt"
+        }
+        assertEquals("OK lần 2", result)
+        assertEquals(2, calls)
+    }
+
+    @Test
+    fun retry_throwsLastErrorWhenOutOfAttempts() {
+        val error = assertThrows(IllegalStateException::class.java) {
+            retry&lt;Unit&gt;(3) { attempt -&gt; error("lỗi lần $attempt") }
+        }
+        assertEquals("lỗi lần 3", error.message)
+    }
+}
+</code></pre></div>
+  <p>Mỗi hàm <code>@Test</code> gọi code của bạn và so kết quả với điều mong đợi. Nếu viết lời giải của riêng mình, thay thân hàm rồi chạy lại: đỏ nghĩa là còn thiếu trường hợp nào đó. Bài 1.11 dạy cách viết test.</p>
+
+  <h2>4. Lỗi thường gặp</h2>
+  <details class="error"><summary><code>Return type mismatch: expected 'String', actual 'Unit'.</code></summary><p>Giá trị của lambda là <b>biểu thức cuối cùng</b>. Với <code>val s: String = name?.let { println(it) }</code>, lambda kết thúc bằng <code>println</code> nên kết quả là <code>Unit</code>. Đặt giá trị cần trả ở dòng cuối, hoặc dùng <code>also</code> cho việc phụ.</p></details>
+  <details class="error"><summary><code>'return' is prohibited here.</code></summary><p>Bạn viết <code>return</code> trơn trong lambda không inline (một lambda được lưu lại để gọi sau). Dùng <code>return@tênHàm</code> để thoát lambda, ví dụ <code>return@forEach</code>.</p></details>
+  <details class="error"><summary>Vòng <code>forEach</code> "dừng cả hàm" giữa chừng</summary><p><code>return</code> trong <code>forEach</code> thoát hàm bao ngoài vì <code>forEach</code> là inline. Muốn chỉ bỏ qua một phần tử: <code>return@forEach</code>. Muốn dừng vòng lặp mà vẫn chạy tiếp phần sau: dùng <code>for</code> với <code>break</code>, hoặc <code>firstOrNull</code>.</p></details>
+  <details class="error"><summary><code>Unresolved reference 'add'.</code></summary><p>List tạo bằng <code>listOf</code> là read-only. Dùng <code>mutableListOf</code>, hoặc tạo list mới bằng <code>list + phầnTử</code>.</p></details>
+  <details class="error"><summary><code>java.util.NoSuchElementException</code> từ <code>first</code></summary><p>Thông báo là <code>Collection contains no element matching the predicate.</code> (không phần tử nào thỏa) hoặc <code>List is empty.</code> Dùng <code>firstOrNull()</code> kèm <code>?:</code>. Cùng kiểu: <code>reduce</code> và <code>maxBy</code> văng trên list rỗng.</p></details>
+  <details class="error"><summary><code>java.util.ConcurrentModificationException</code></summary><p>Bạn thêm/xóa phần tử của một <code>MutableList</code> ngay trong khi đang <code>for</code> qua nó. Dùng <code>list.removeAll { điều_kiện }</code> hoặc <code>filter</code> ra list mới.</p></details>
+  <details class="error"><summary><code>apply</code> trả về không đúng thứ mong đợi</summary><p><code>apply</code>/<code>also</code> luôn trả về đối tượng gốc, bỏ qua dòng cuối của lambda. Cần kết quả lambda thì dùng <code>let</code>/<code>run</code>.</p></details>
+  <details class="error"><summary>Sequence "không chạy gì cả"</summary><p>Sequence chỉ chạy khi có thao tác kết thúc như <code>toList()</code>, <code>first()</code>, <code>sum()</code>. <code>seq.map { log(it) }</code> đứng một mình không in gì. Muốn chạy việc phụ cho từng phần tử, kết thúc bằng <code>forEach</code>.</p></details>
+
+  <h2>5. Bài tập</h2>
+  <div class="exercise"><div class="lv">Dễ</div><p>Viết extension <code>String.isEmailLike()</code>: true nếu có "@" không đứng đầu, và sau đó có "." không sát "@" cũng không đứng cuối.</p>
+    <details><summary>Gợi ý</summary><p><code>indexOf(ký_tự, startIndex = ...)</code> trả <code>-1</code> khi không thấy; <code>x in 0 until lastIndex</code> kiểm tra cả hai đầu.</p></details>
+    <details><summary>Lời giải</summary>
+<div class="code" data-src="course/p1/exercises/Exercises0102.kt#email"><div class="file">Exercises0102.kt</div><pre><code>
+fun String.isEmailLike(): Boolean {
+    val at = indexOf('@')
+    return at &gt; 0 &amp;&amp; indexOf('.', startIndex = at + 2) in 0 until lastIndex
+}
+</code></pre></div>
+    <p>Đây không phải kiểm tra email chuẩn, chỉ là lọc lỗi gõ rõ ràng. Kiểm tra: <code>isEmailLike_needsAtThenDot</code>.</p></details></div>
+  <div class="exercise"><div class="lv">Trung bình</div><p>Cho danh sách sản phẩm (tên, loại, giá). (a) Lấy tên N món đắt nhất. (b) Trả <code>Map</code> từ loại sang tên món đắt nhất loại đó. Không dùng vòng <code>for</code>.</p>
+    <details><summary>Gợi ý</summary><p>(b) <code>groupBy</code> rồi <code>mapValues</code>.</p></details>
+    <details><summary>Lời giải</summary>
+<div class="code" data-src="course/p1/exercises/Exercises0102.kt#top-names"><pre><code>
+data class Item(val name: String, val category: String, val price: Int)
+
+fun topNames(items: List&lt;Item&gt;, count: Int): List&lt;String&gt; =
+    items.sortedByDescending { it.price }
+        .take(count)
+        .map { it.name }
+</code></pre></div>
+<div class="code" data-src="course/p1/exercises/Exercises0102.kt#most-expensive"><pre><code>
+fun mostExpensiveByCategory(items: List&lt;Item&gt;): Map&lt;String, String&gt; =
+    items.groupBy { it.category }
+        .mapValues { (_, group) -&gt; group.maxBy { it.price }.name }
+</code></pre></div>
+    <p><code>maxBy</code> an toàn ở đây vì một nhóm do <code>groupBy</code> tạo ra luôn có ít nhất một phần tử.</p></details></div>
+  <div class="exercise"><div class="lv">Khó</div><p>Tự viết higher-order function <code>retry(times, block)</code>: chạy <code>block</code>, nếu ném exception thì thử lại, hết lượt thì để lỗi cuối cùng bay ra ngoài. <code>block</code> nhận số thứ tự lần thử. Không dùng <code>!!</code>.</p>
+    <details><summary>Gợi ý</summary><p>Lặp <code>times - 1</code> lần trong <code>try</code>, lượt cuối gọi <code>block</code> không có <code>try</code>.</p></details>
+    <details><summary>Lời giải</summary>
+<div class="code" data-src="course/p1/exercises/Exercises0102.kt#retry"><pre><code>
+fun &lt;T&gt; retry(times: Int, block: (attempt: Int) -&gt; T): T {
+    require(times &gt; 0) { "times phải lớn hơn 0" }
+    for (attempt in 1 until times) {
+        try {
+            return block(attempt)
+        } catch (e: Exception) {
+            // còn lượt: thử lại
+        }
+    }
+    return block(times) // lượt cuối: lỗi (nếu có) bay thẳng ra ngoài
+}
+</code></pre></div>
+    <p>Để ý <code>return block(attempt)</code> nằm trong vòng <code>for</code> thoát cả <code>retry</code>. Code coroutine thật phải tránh bắt nuốt <code>CancellationException</code> (bài 2.2), nên đừng chép nguyên hàm này vào chỗ có coroutine.</p></details></div>
+
+  <h2>6. Tự kiểm tra</h2>
+  <ul class="checklist">
+    <li><label><input type="checkbox"> Tôi giải thích được vì sao viết được <code>Column { }</code> và khi nào lambda trong đó chạy.</label></li>
+    <li><label><input type="checkbox"> Tôi viết được một hàm nhận lambda.</label></li>
+    <li><label><input type="checkbox"> Tôi nói được <code>return</code> và <code>return@forEach</code> khác nhau ra sao.</label></li>
+    <li><label><input type="checkbox"> Tôi phân biệt được <code>apply</code>, <code>also</code> và <code>let</code>.</label></li>
+    <li><label><input type="checkbox"> Tôi chọn được giữa <code>groupBy</code> và <code>associateBy</code>.</label></li>
+    <li><label><input type="checkbox"> Tôi dùng được <code>filter</code>, <code>map</code>, <code>fold</code>, <code>windowed</code>.</label></li>
+    <li><label><input type="checkbox"> Tôi biết Sequence khác List ở đâu và khi nào không đáng dùng.</label></li>
+  </ul>
+
+  <div class="pager" id="pager"></div>
+</main>
+<script src="../assets/course.js"></script>
+</body>
+</html>

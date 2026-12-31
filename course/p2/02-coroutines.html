@@ -1,0 +1,652 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bài 2.2 · Coroutines — Khóa học Android</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body data-root="../" data-lesson="0202">
+<nav class="sidebar" id="sidebar"></nav>
+<main>
+<div class="breadcrumb">Phần 2 · Trung cấp › Bài 2</div>
+<h1>Coroutines</h1>
+<p class="lead">Viết code chờ mạng, chờ đĩa như code tuần tự bình thường mà không làm đơ giao diện, và biết chắc khi nào nó bị hủy, lỗi của nó đi đâu.</p>
+<div class="meta"><span class="tag">Trung cấp</span><span class="tag">⏱ 150 phút</span></div>
+
+<div class="goals"><h3>🎯 Sau bài này bạn sẽ</h3><ul>
+<li>Giải thích được hàm <code>suspend</code> tạm dừng nghĩa là gì và khác chặn thread ra sao.</li>
+<li>Chọn đúng <code>launch</code> / <code>async</code>, chạy việc tuần tự hoặc song song.</li>
+<li>Vẽ được cây Job và đoán đúng chuyện gì bị hủy khi một nhánh bị hủy hoặc hỏng.</li>
+<li>Chuyển thread bằng <code>withContext</code>, viết được vòng lặp nặng biết dừng khi bị hủy.</li>
+<li>Bắt lỗi coroutine đúng chỗ, thu thập theo lifecycle, và test bằng <code>runTest</code>.</li>
+</ul></div>
+
+<h2>1. Khái niệm</h2>
+
+<h3>Vấn đề: main thread không được phép chờ</h3>
+<p>App Android có một <b>main thread</b> (luồng chính) làm ba việc: vẽ giao diện, nhận thao tác chạm, chạy callback lifecycle. Màn hình 60 Hz cần một khung hình mỗi khoảng 16 ms. Nếu bạn gọi server ngay trên thread đó và chờ 2 giây, không khung hình nào được vẽ, không cú chạm nào được xử lý. Người dùng chạm vào app đang đơ quá khoảng 5 giây thì hệ thống hiện hộp thoại <b>ANR</b> (Application Not Responding). Riêng với mạng, Android còn chặn thẳng bằng <code>NetworkOnMainThreadException</code>.</p>
+<p>Cách cũ là đẩy việc sang thread khác rồi nhận kết quả qua <b>callback</b> (hàm được gọi lại khi xong). Ba việc nối tiếp thành ba tầng callback lồng nhau, mỗi tầng tự xử lý lỗi, và không có cách tự nhiên nào để nói “người dùng đã rời màn hình, dừng hết lại”. <b>Coroutine</b> cho bạn viết chuỗi việc đó thẳng từ trên xuống, có <code>try/catch</code> bình thường, và hủy được cả cụm bằng một lệnh.</p>
+
+<h3>suspend: tạm dừng, không chiếm chỗ</h3>
+<p>Hàm đánh dấu <code>suspend</code> là hàm <b>có thể</b> tạm dừng giữa chừng và tiếp tục sau. Khi gặp điểm tạm dừng như <code>delay</code>, hàm cất lại chỗ đang đứng (dòng nào, biến cục bộ nào), trả thread cho người khác dùng, và khi điều kiện chờ đã xong thì được xếp lịch chạy tiếp từ đúng chỗ đó. Trình biên dịch Kotlin biến hàm thành một máy trạng thái để làm được việc này (bài 4.2 mổ xẻ).</p>
+<p>Ví dụ đời thường: chặn thread là đứng trước lò vi sóng nhìn đồng hồ đếm ngược. Tạm dừng là bấm nút, ghi nhớ mình đang nấu dở món gì, đi rửa rau, nghe “ting” thì quay lại. Người (thread) chỉ có một, nhưng việc vẫn trôi. Ví dụ này dừng ở chỗ: coroutine quay lại có thể được một “người khác” làm tiếp, tức một thread khác trong cùng nhóm.</p>
+<figure class="diagram"><svg viewBox="0 0 720 280" width="720" role="img" aria-label="So sánh chặn thread và tạm dừng coroutine trên main thread"><defs><marker id="f1-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8a93a6"/></marker></defs><g font-family="sans-serif">
+<text x="20" y="25" text-anchor="start" font-size="13" fill="currentColor" font-weight="700">Thread.sleep(1000) trên main thread</text>
+<rect x="20" y="40" width="90" height="46" rx="9" fill="#cfe9dc" stroke="#2e7d5b" stroke-width="2"/>
+<text x="65.0" y="68.0" text-anchor="middle" font-size="14" fill="#1d2330" font-weight="700">vẽ</text>
+<rect x="115" y="40" width="470" height="46" rx="9" fill="#f6d5d0" stroke="#c0392b" stroke-width="2"/>
+<text x="350.0" y="68.0" text-anchor="middle" font-size="14" fill="#1d2330" font-weight="700">đứng chờ 1 giây: không vẽ, không nhận chạm</text>
+<rect x="590" y="40" width="110" height="46" rx="9" fill="#cfe9dc" stroke="#2e7d5b" stroke-width="2"/>
+<text x="645.0" y="68.0" text-anchor="middle" font-size="14" fill="#1d2330" font-weight="700">vẽ</text>
+<text x="20" y="130" text-anchor="start" font-size="13" fill="currentColor" font-weight="700">delay(1000) trong coroutine trên main thread</text>
+<rect x="20" y="145" width="90" height="46" rx="9" fill="#cfe9dc" stroke="#2e7d5b" stroke-width="2"/>
+<text x="65.0" y="173.0" text-anchor="middle" font-size="14" fill="#1d2330" font-weight="700">vẽ</text>
+<rect x="115" y="145" width="80" height="46" rx="9" fill="#cfe9dc" stroke="#2e7d5b" stroke-width="2"/>
+<text x="155.0" y="173.0" text-anchor="middle" font-size="14" fill="#1d2330" font-weight="700">chạm</text>
+<rect x="200" y="145" width="100" height="46" rx="9" fill="#cfe9dc" stroke="#2e7d5b" stroke-width="2"/>
+<text x="250.0" y="173.0" text-anchor="middle" font-size="14" fill="#1d2330" font-weight="700">vẽ</text>
+<rect x="305" y="145" width="100" height="46" rx="9" fill="#cfe9dc" stroke="#2e7d5b" stroke-width="2"/>
+<text x="355.0" y="173.0" text-anchor="middle" font-size="14" fill="#1d2330" font-weight="700">animation</text>
+<rect x="410" y="145" width="175" height="46" rx="9" fill="#cfe9dc" stroke="#2e7d5b" stroke-width="2"/>
+<text x="497.5" y="173.0" text-anchor="middle" font-size="14" fill="#1d2330" font-weight="700">việc khác</text>
+<rect x="590" y="145" width="110" height="46" rx="9" fill="#d6e4fb" stroke="#2f6fd6" stroke-width="2"/>
+<text x="645.0" y="173.0" text-anchor="middle" font-size="14" fill="#1d2330" font-weight="700">chạy tiếp</text>
+<rect x="115" y="225" width="470" height="36" rx="9" fill="#f8e6c4" stroke="#b7791f" stroke-width="2"/>
+<text x="350.0" y="248.0" text-anchor="middle" font-size="14" fill="#1d2330" font-weight="700">coroutine đang tạm dừng: chỉ là một object chờ đến hẹn</text>
+<line x1="65" y1="191" x2="65" y2="243" stroke="#8a93a6" stroke-width="2"/>
+<line x1="65" y1="243" x2="113" y2="243" stroke="#8a93a6" stroke-width="2" marker-end="url(#f1-a)"/>
+<line x1="585" y1="243" x2="645" y2="243" stroke="#8a93a6" stroke-width="2"/>
+<line x1="645" y1="243" x2="645" y2="193" stroke="#8a93a6" stroke-width="2" marker-end="url(#f1-a)"/>
+</g></svg><figcaption><b>Hình 1.</b> Chặn thì thread đứng chờ cùng bạn. Tạm dừng thì thread đi làm việc khác, đến hạn mới quay lại chạy tiếp.</figcaption></figure>
+<p>Hai hàm giả lập dưới đây dùng cho phần còn lại của bài. <code>delay</code> tạm dừng coroutine trong một khoảng thời gian mà không giữ thread nào.</p>
+<div class="code" data-src="course/p2/coroutines/Scenarios.kt#fetch"><div class="file">Scenarios.kt</div><pre><code>
+suspend fun fetchUser(latency: Long = 1_000): String {
+    delay(latency) // giả lập thời gian chờ mạng; không chiếm thread
+    return "An"
+}
+
+suspend fun fetchOrderCount(latency: Long = 1_000): Int {
+    delay(latency)
+    return 3
+}
+
+suspend fun loadSequential(latency: Long = 1_000): String {
+    val user = fetchUser(latency) // xong mới sang dòng dưới
+    val orders = fetchOrderCount(latency)
+    return "$user có $orders đơn"
+}
+
+suspend fun loadParallel(latency: Long = 1_000): String = coroutineScope {
+    val user = async { fetchUser(latency) } // khởi động ngay
+    val orders = async { fetchOrderCount(latency) } // chạy chồng lên
+    "${user.await()} có ${orders.await()} đơn"
+}
+</code></pre></div>
+<p>Hàm <code>suspend</code> chỉ gọi được từ một hàm <code>suspend</code> khác hoặc từ trong coroutine. Và từ khóa đó <b>không</b> tự chuyển việc sang thread nền: một hàm <code>suspend</code> chứa vòng lặp tính toán nặng vẫn làm đơ main thread nếu được gọi ở đó.</p>
+
+<h3>launch và async: cửa vào thế giới suspend</h3>
+<p>Code bình thường (một hàm <code>onClick</code>) không gọi được <code>suspend</code>. Bạn cần một <b>coroutine builder</b> (hàm khởi tạo coroutine), gọi trên một <b>CoroutineScope</b> (phạm vi quản lý coroutine):</p>
+<table><tr><th>Builder</th><th>Trả về</th><th>Dùng khi</th></tr>
+<tr><td><code>launch</code></td><td><code>Job</code>: cái tay cầm để hủy, chờ (<code>join</code>)</td><td>Làm một việc, không cần kết quả trả về</td></tr>
+<tr><td><code>async</code></td><td><code>Deferred&lt;T&gt;</code>: một Job có kết quả, lấy bằng <code>await()</code></td><td>Cần kết quả, thường là chạy nhiều việc song song</td></tr></table>
+<p>Cả hai <b>không chặn</b> người gọi: chúng xếp coroutine vào lịch rồi trả về ngay, code bên dưới chạy tiếp. Đây là chỗ người mới hay đoán sai thứ tự nhất.</p>
+<div class="code" data-src="course/p2/coroutines/Scenarios.kt#order"><div class="file">Scenarios.kt</div><pre><code>
+suspend fun launchOrder(log: (String) -&gt; Unit) = coroutineScope {
+    log("1. trước launch")
+    launch {
+        log("3. coroutine con bắt đầu")
+        delay(100)
+        log("5. coroutine con xong")
+    }
+    log("2. ngay sau launch")
+    delay(50)
+    log("4. cha thức dậy sau 50 ms")
+}
+</code></pre></div>
+<div class="code terminal"><div class="file">Output thật (JVM)</div><pre><code>
+1. trước launch
+2. ngay sau launch
+3. coroutine con bắt đầu
+4. cha thức dậy sau 50 ms
+5. coroutine con xong
+</code></pre></div>
+<p>Dòng 2 in trước dòng 3 vì <code>launch</code> chỉ xếp lịch. Coroutine con được chạy khi cha nhường thread, ở đây là tại <code>delay(50)</code>. Một ngoại lệ cần nhớ: <code>viewModelScope</code> dùng <code>Dispatchers.Main.immediate</code>, nên khi <code>launch</code> từ main thread, thân coroutine chạy <i>ngay</i> tới điểm tạm dừng đầu tiên rồi mới trả về.</p>
+
+<h3>Tuần tự hay song song</h3>
+<p>Trong một coroutine, các lời gọi <code>suspend</code> chạy <b>tuần tự</b> đúng như bạn đọc: dòng sau chờ dòng trước. Đó là mặc định tốt, vì việc sau thường cần kết quả việc trước. Khi hai việc độc lập, khởi động cả hai bằng <code>async</code> rồi mới <code>await</code>.</p>
+<figure class="diagram"><svg viewBox="0 0 720 260" width="720" role="img" aria-label="Chạy tuần tự mất 2000 mili giây, chạy song song bằng async mất 1000 mili giây"><defs><marker id="f2-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8a93a6"/></marker></defs><g font-family="sans-serif">
+<text x="20" y="25" text-anchor="start" font-size="13" fill="currentColor" font-weight="700">Tuần tự</text>
+<rect x="60" y="35" width="300" height="42" rx="9" fill="#d6e4fb" stroke="#2f6fd6" stroke-width="2"/>
+<text x="210.0" y="61.0" text-anchor="middle" font-size="14" fill="#1d2330" font-weight="700">fetchUser 1000 ms</text>
+<rect x="360" y="35" width="300" height="42" rx="9" fill="#f8e6c4" stroke="#b7791f" stroke-width="2"/>
+<text x="510.0" y="61.0" text-anchor="middle" font-size="14" fill="#1d2330" font-weight="700">fetchOrderCount 1000 ms</text>
+<text x="20" y="115" text-anchor="start" font-size="13" fill="currentColor" font-weight="700">Song song</text>
+<rect x="60" y="125" width="300" height="42" rx="9" fill="#d6e4fb" stroke="#2f6fd6" stroke-width="2"/>
+<text x="210.0" y="151.0" text-anchor="middle" font-size="14" fill="#1d2330" font-weight="700">async { fetchUser }</text>
+<rect x="60" y="172" width="300" height="42" rx="9" fill="#f8e6c4" stroke="#b7791f" stroke-width="2"/>
+<text x="210.0" y="198.0" text-anchor="middle" font-size="14" fill="#1d2330" font-weight="700">async { fetchOrderCount }</text>
+<line x1="60" y1="232" x2="690" y2="232" stroke="#8a93a6" stroke-width="2" marker-end="url(#f2-a)"/>
+<line x1="60" y1="227" x2="60" y2="237" stroke="#8a93a6" stroke-width="2"/>
+<text x="60" y="252" text-anchor="middle" font-size="12" fill="#8a93a6">0</text>
+<line x1="360" y1="227" x2="360" y2="237" stroke="#8a93a6" stroke-width="2"/>
+<text x="360" y="252" text-anchor="middle" font-size="12" fill="#8a93a6">1000 ms</text>
+<line x1="660" y1="227" x2="660" y2="237" stroke="#8a93a6" stroke-width="2"/>
+<text x="660" y="252" text-anchor="middle" font-size="12" fill="#8a93a6">2000 ms</text>
+</g></svg><figcaption><b>Hình 2.</b> <code>async</code> khởi động cả hai rồi mới chờ, nên tổng thời gian bằng việc lâu nhất chứ không bằng tổng.</figcaption></figure>
+<p>Chữ <code>coroutineScope</code> trong <code>loadParallel</code> không phải trang trí. Nó tạo một phạm vi con, chờ mọi coroutine bên trong xong mới trả về, và nếu một <code>async</code> hỏng thì hủy cái còn lại. Viết <code>async { a() }.await()</code> rồi mới <code>async { b() }.await()</code> là tuần tự trá hình: bạn đã chờ xong việc đầu trước khi khởi động việc sau.</p>
+
+<h3>Structured concurrency: không coroutine nào mồ côi</h3>
+<p>Mỗi coroutine có một <b>Job</b>. Coroutine tạo bên trong một coroutine (hoặc scope) khác trở thành con của Job đó, tạo thành một cây. Quy tắc này gọi là <b>structured concurrency</b> (đồng thời có cấu trúc) và cho bạn ba lời hứa: cha chỉ hoàn thành khi mọi con đã xong; hủy cha thì mọi con bị hủy; con ném exception thì lỗi đi lên cha, không biến mất âm thầm.</p>
+<figure class="diagram"><svg viewBox="0 0 720 300" width="720" role="img" aria-label="Cây Job: hủy lan từ cha xuống con, lỗi lan từ con lên cha"><defs><marker id="f3-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8a93a6"/></marker></defs><g font-family="sans-serif">
+<rect x="260" y="20" width="200" height="55" rx="9" fill="#d6e4fb" stroke="#2f6fd6" stroke-width="2"/>
+<text x="360.0" y="42.5" text-anchor="middle" font-size="14" fill="#1d2330" font-weight="700">viewModelScope</text>
+<text x="360.0" y="62.5" text-anchor="middle" font-size="12" fill="#1d2330">SupervisorJob</text>
+<rect x="110" y="120" width="180" height="55" rx="9" fill="#cfe9dc" stroke="#2e7d5b" stroke-width="2"/>
+<text x="200.0" y="142.5" text-anchor="middle" font-size="14" fill="#1d2330" font-weight="700">launch: tải trang</text>
+<text x="200.0" y="162.5" text-anchor="middle" font-size="12" fill="#1d2330">Job</text>
+<rect x="430" y="120" width="180" height="55" rx="9" fill="#cfe9dc" stroke="#2e7d5b" stroke-width="2"/>
+<text x="520.0" y="142.5" text-anchor="middle" font-size="14" fill="#1d2330" font-weight="700">launch: ghi log</text>
+<text x="520.0" y="162.5" text-anchor="middle" font-size="12" fill="#1d2330">Job</text>
+<rect x="20" y="220" width="160" height="55" rx="9" fill="#eef0f4" stroke="#8a93a6" stroke-width="2"/>
+<text x="100.0" y="252.5" text-anchor="middle" font-size="14" fill="#1d2330" font-weight="700">async: hồ sơ</text>
+<rect x="220" y="220" width="160" height="55" rx="9" fill="#eef0f4" stroke="#8a93a6" stroke-width="2"/>
+<text x="300.0" y="252.5" text-anchor="middle" font-size="14" fill="#1d2330" font-weight="700">async: đơn hàng</text>
+<line x1="320" y1="75" x2="210" y2="118" stroke="#8a93a6" stroke-width="2" marker-end="url(#f3-a)"/>
+<line x1="400" y1="75" x2="510" y2="118" stroke="#8a93a6" stroke-width="2" marker-end="url(#f3-a)"/>
+<line x1="160" y1="175" x2="110" y2="218" stroke="#8a93a6" stroke-width="2" marker-end="url(#f3-a)"/>
+<line x1="240" y1="175" x2="290" y2="218" stroke="#8a93a6" stroke-width="2" marker-end="url(#f3-a)"/>
+<text x="640" y="50" text-anchor="middle" font-size="13" fill="currentColor" font-weight="700">hủy: đi xuống ↓</text>
+<text x="640" y="240" text-anchor="middle" font-size="13" fill="currentColor" font-weight="700">lỗi: đi lên ↑</text>
+<text x="640" y="72" text-anchor="middle" font-size="12" fill="#8a93a6">cancel() cha</text>
+<text x="640" y="262" text-anchor="middle" font-size="12" fill="#8a93a6">exception ở con</text>
+</g></svg><figcaption><b>Hình 3.</b> Structured concurrency: coroutine tạo thành cây. Cha chờ con, hủy cha là hủy con, con hỏng thì cha cũng hỏng, trừ khi cha là <code>SupervisorJob</code> như <code>viewModelScope</code> trong hình (mục kế tiếp).</figcaption></figure>
+<p>Vì thế trên Android bạn hầu như không tự tạo scope mà dùng scope có sẵn gắn với một vòng đời: <code>viewModelScope</code> (bài 2.1) bị hủy khi ViewModel bị xóa; <code>lifecycleScope</code> bị hủy khi Activity hoặc Fragment bị destroy; <code>rememberCoroutineScope()</code> và <code>LaunchedEffect</code> bị hủy khi composable rời composition (bài 3.2). <code>GlobalScope</code> không gắn với vòng đời nào, không có ai hủy nó: tránh.</p>
+
+<h3>Job và SupervisorJob</h3>
+<p>Với <code>Job</code> thường, một con hỏng làm cha bị hủy, kéo theo tất cả anh em. Đúng khi các con là những mảnh của cùng một việc: thiếu một mảnh thì phần còn lại vô dụng. <code>SupervisorJob</code> đổi một chiều đó: con hỏng không làm cha hỏng. Đúng khi các con độc lập, như các tác vụ trong <code>viewModelScope</code>. Chiều hủy từ cha xuống con vẫn giữ nguyên.</p>
+<div class="code" data-src="course/p2/coroutines/Scenarios.kt#supervisor"><div class="file">Scenarios.kt</div><pre><code>
+/** Ba việc con; việc B hỏng sau 100 ms. [parentJob] quyết định anh em của B có bị vạ lây không. */
+suspend fun siblings(parentJob: Job, log: (String) -&gt; Unit) {
+    val handler = CoroutineExceptionHandler { _, e -&gt; log("handler nhận: ${e.message}") }
+    val scope = CoroutineScope(parentJob + handler)
+
+    fun child(name: String, millis: Long, fails: Boolean = false) = scope.launch {
+        try {
+            delay(millis)
+            if (fails) throw IOException("$name hỏng")
+            log("$name xong")
+        } catch (e: CancellationException) {
+            log("$name bị hủy")
+            throw e
+        }
+    }
+
+    listOf(child("A", 50), child("B", 100, fails = true), child("C", 200)).joinAll()
+    log("scope còn sống: ${parentJob.isActive}")
+}
+
+suspend fun withPlainJob(log: (String) -&gt; Unit) = siblings(Job(), log)
+
+suspend fun withSupervisorJob(log: (String) -&gt; Unit) = siblings(SupervisorJob(), log)
+</code></pre></div>
+<div class="code terminal"><div class="file">Output thật (JVM)</div><pre><code>
+--- Job()
+A xong
+handler nhận: B hỏng
+C bị hủy
+scope còn sống: false
+--- SupervisorJob()
+A xong
+handler nhận: B hỏng
+C xong
+scope còn sống: true
+</code></pre></div>
+<figure class="diagram"><svg viewBox="0 0 720 280" width="720" role="img" aria-label="Với Job thường một con hỏng làm cha và anh em bị hủy, với SupervisorJob chỉ con đó hỏng"><defs><marker id="f4-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8a93a6"/></marker></defs><g font-family="sans-serif">
+<text x="165" y="22" text-anchor="middle" font-size="15" fill="currentColor" font-weight="700">Job()</text>
+<rect x="85" y="35" width="160" height="50" rx="9" fill="#f6d5d0" stroke="#c0392b" stroke-width="2"/>
+<text x="165.0" y="65.0" text-anchor="middle" font-size="14" fill="#1d2330" font-weight="700">cha: bị hủy</text>
+<rect x="10" y="160" width="95" height="55" rx="9" fill="#cfe9dc" stroke="#2e7d5b" stroke-width="2"/>
+<text x="57.5" y="192.5" text-anchor="middle" font-size="14" fill="#1d2330" font-weight="700">A: xong</text>
+<rect x="118" y="160" width="95" height="55" rx="9" fill="#f6d5d0" stroke="#c0392b" stroke-width="2"/>
+<text x="165.5" y="192.5" text-anchor="middle" font-size="14" fill="#1d2330" font-weight="700">B: hỏng</text>
+<rect x="226" y="160" width="100" height="55" rx="9" fill="#f6d5d0" stroke="#c0392b" stroke-width="2"/>
+<text x="276.0" y="192.5" text-anchor="middle" font-size="14" fill="#1d2330" font-weight="700">C: bị hủy</text>
+<line x1="125" y1="85" x2="60" y2="158" stroke="#8a93a6" stroke-width="2" marker-end="url(#f4-a)"/>
+<line x1="165" y1="85" x2="165" y2="158" stroke="#8a93a6" stroke-width="2" marker-end="url(#f4-a)"/>
+<line x1="205" y1="85" x2="272" y2="158" stroke="#8a93a6" stroke-width="2" marker-end="url(#f4-a)"/>
+<text x="535" y="22" text-anchor="middle" font-size="15" fill="currentColor" font-weight="700">SupervisorJob()</text>
+<rect x="455" y="35" width="160" height="50" rx="9" fill="#cfe9dc" stroke="#2e7d5b" stroke-width="2"/>
+<text x="535.0" y="65.0" text-anchor="middle" font-size="14" fill="#1d2330" font-weight="700">cha: còn sống</text>
+<rect x="380" y="160" width="95" height="55" rx="9" fill="#cfe9dc" stroke="#2e7d5b" stroke-width="2"/>
+<text x="427.5" y="192.5" text-anchor="middle" font-size="14" fill="#1d2330" font-weight="700">A: xong</text>
+<rect x="488" y="160" width="95" height="55" rx="9" fill="#f6d5d0" stroke="#c0392b" stroke-width="2"/>
+<text x="535.5" y="192.5" text-anchor="middle" font-size="14" fill="#1d2330" font-weight="700">B: hỏng</text>
+<rect x="596" y="160" width="100" height="55" rx="9" fill="#cfe9dc" stroke="#2e7d5b" stroke-width="2"/>
+<text x="646.0" y="192.5" text-anchor="middle" font-size="14" fill="#1d2330" font-weight="700">C: chạy xong</text>
+<line x1="495" y1="85" x2="430" y2="158" stroke="#8a93a6" stroke-width="2" marker-end="url(#f4-a)"/>
+<line x1="535" y1="85" x2="535" y2="158" stroke="#8a93a6" stroke-width="2" marker-end="url(#f4-a)"/>
+<line x1="575" y1="85" x2="642" y2="158" stroke="#8a93a6" stroke-width="2" marker-end="url(#f4-a)"/>
+<text x="165" y="250" text-anchor="middle" font-size="12" fill="currentColor">lỗi của B lên cha, cha hủy C</text>
+<text x="535" y="250" text-anchor="middle" font-size="12" fill="currentColor">lỗi của B dừng ở B</text>
+</g></svg><figcaption><b>Hình 4.</b> Kết quả chạy thật của ba việc con A, B, C: cùng một lỗi, khác nhau ở loại Job của cha.</figcaption></figure>
+<p>Dạng hàm của hai loại này là <code>coroutineScope { }</code> và <code>supervisorScope { }</code>. Một cái bẫy: <code>launch(SupervisorJob()) { … }</code> không biến các con bên trong thành độc lập. Job bạn truyền vào chỉ trở thành <i>cha</i> của coroutine đó (và cắt nó khỏi cây của scope, nên hủy scope không còn hủy được nó); Job của chính coroutine đó vẫn là Job thường. Muốn các con độc lập, dùng <code>supervisorScope</code> bên trong.</p>
+
+<h3>Dispatchers: chạy trên thread nào</h3>
+<p><b>Dispatcher</b> quyết định coroutine chạy trên thread hay nhóm thread nào.</p>
+<table><tr><th>Dispatcher</th><th>Thread</th><th>Cho việc gì</th></tr>
+<tr><td><code>Dispatchers.Main</code></td><td>main thread</td><td>cập nhật giao diện, state</td></tr>
+<tr><td><code>Dispatchers.IO</code></td><td>nhóm lớn (mặc định tới 64 việc cùng lúc)</td><td>chờ: file, database, socket chặn</td></tr>
+<tr><td><code>Dispatchers.Default</code></td><td>nhóm cỡ số nhân CPU (ít nhất 2)</td><td>tính toán: sắp xếp lớn, parse, xử lý ảnh</td></tr></table>
+<p><code>withContext(dispatcher) { … }</code> chạy khối lệnh trên dispatcher đó, tạm dừng người gọi đến khi xong, rồi quay lại dispatcher cũ với giá trị trả về. Đây là công cụ để viết hàm <b>main-safe</b>: gọi từ main thread cũng không làm đơ, vì hàm tự lo việc chuyển thread. Quy ước: tầng làm việc chậm chịu trách nhiệm chuyển; người gọi không phải đoán. Retrofit và Room (bài 2.4, 2.6) đã làm sẵn cho hàm <code>suspend</code> của chúng, không cần bọc thêm <code>withContext</code>.</p>
+<div class="code" data-src="course/p2/coroutines/Scenarios.kt#dispatchers"><div class="file">Scenarios.kt</div><pre><code>
+suspend fun whichThread(log: (String) -&gt; Unit) {
+    log("bắt đầu ở ${Thread.currentThread().name}")
+    withContext(Dispatchers.IO) {
+        log("đọc file ở ${Thread.currentThread().name}")
+    }
+    withContext(Dispatchers.Default) {
+        log("sắp xếp ở ${Thread.currentThread().name}")
+    }
+    log("quay về ${Thread.currentThread().name}")
+}
+</code></pre></div>
+<div class="code terminal"><div class="file">Output thật (JVM)</div><pre><code>
+bắt đầu ở Test worker @coroutine#4
+đọc file ở DefaultDispatcher-worker-1 @coroutine#4
+sắp xếp ở DefaultDispatcher-worker-1 @coroutine#4
+quay về Test worker @coroutine#4
+</code></pre></div>
+<p>Chạy trên JVM nên thread gọi là <code>Test worker</code>; trên Android, từ <code>viewModelScope</code> nó là <code>main</code>. Cả bốn dòng thuộc cùng một coroutine (<code>#4</code>): đổi thread không tạo coroutine mới. <code>IO</code> và <code>Default</code> dùng chung một kho thread nên tên giống nhau; khác nhau ở giới hạn số việc chạy đồng thời.</p>
+
+<h3>Hủy là hợp tác</h3>
+<p><code>job.cancel()</code> không giết thread. Nó chỉ đổi trạng thái của Job sang “đang hủy”. Coroutine phải tự nhận ra: mọi hàm suspend của <code>kotlinx.coroutines</code> (<code>delay</code>, <code>withContext</code>, <code>await</code>…) kiểm tra việc đó và ném <code>CancellationException</code>, làm coroutine thoát ra như khi gặp lỗi. Vòng lặp tính toán không gọi hàm nào như vậy thì chạy tiếp đến cùng.</p>
+<div class="code" data-src="course/p2/coroutines/Scenarios.kt#cancel"><div class="file">Scenarios.kt</div><pre><code>
+suspend fun cancelStubborn(log: (String) -&gt; Unit) = coroutineScope {
+    val job = launch(Dispatchers.Default) {
+        for (step in 1..5) {
+            Thread.sleep(100) // việc nặng không có điểm suspend nào
+            log("bước $step, isActive=$isActive")
+        }
+    }
+    delay(250)
+    log("gọi cancel")
+    job.cancelAndJoin()
+    log("job đã dừng")
+}
+
+suspend fun cancelCooperative(log: (String) -&gt; Unit) = coroutineScope {
+    val job = launch(Dispatchers.Default) {
+        for (step in 1..5) {
+            ensureActive() // ném CancellationException nếu đã bị hủy
+            Thread.sleep(100)
+            log("bước $step, isActive=$isActive")
+        }
+    }
+    delay(250)
+    log("gọi cancel")
+    job.cancelAndJoin()
+    log("job đã dừng")
+}
+</code></pre></div>
+<div class="code terminal"><div class="file">Output thật (JVM)</div><pre><code>
+--- cancelStubborn
+bước 1, isActive=true
+bước 2, isActive=true
+gọi cancel
+bước 3, isActive=false
+bước 4, isActive=false
+bước 5, isActive=false
+job đã dừng
+--- cancelCooperative
+bước 1, isActive=true
+bước 2, isActive=true
+gọi cancel
+bước 3, isActive=false
+job đã dừng
+</code></pre></div>
+<p>Ở bản hợp tác, bước 3 vẫn in vì nó đã qua cửa kiểm tra trước khi <code>cancel</code> được gọi; vòng sau mới dừng. <code>Thread.sleep</code> ở đây đóng vai “việc nặng không có điểm tạm dừng”, đừng dùng nó để chờ trong code thật. Ba công cụ hợp tác: <code>ensureActive()</code> ném ngay nếu đã bị hủy; <code>isActive</code> là cờ để bạn tự thoát vòng lặp; <code>yield()</code> vừa kiểm tra vừa nhường thread.</p>
+
+<h3>Đừng nuốt CancellationException</h3>
+<p>Vì hủy được thực hiện bằng exception, một <code>catch (e: Exception)</code> rộng sẽ bắt luôn tín hiệu hủy. Coroutine tưởng là lỗi mạng và làm tiếp.</p>
+<div class="code" data-src="course/p2/coroutines/Scenarios.kt#swallow"><div class="file">Scenarios.kt</div><pre><code>
+suspend fun swallowCancellation(log: (String) -&gt; Unit) = coroutineScope {
+    val job = launch {
+        repeat(3) { i -&gt;
+            try {
+                delay(100)
+                log("gửi gói ${i + 1}")
+            } catch (e: Exception) { // SAI: bắt luôn cả CancellationException
+                log("gói ${i + 1} lỗi: ${e.javaClass.simpleName}, thử tiếp")
+            }
+        }
+    }
+    delay(150)
+    job.cancelAndJoin()
+}
+
+suspend fun rethrowCancellation(log: (String) -&gt; Unit) = coroutineScope {
+    val job = launch {
+        repeat(3) { i -&gt;
+            try {
+                delay(100)
+                log("gửi gói ${i + 1}")
+            } catch (e: CancellationException) {
+                throw e // để việc hủy đi tiếp
+            } catch (e: Exception) {
+                log("gói ${i + 1} lỗi, thử tiếp")
+            } finally {
+                log("dọn dẹp gói ${i + 1}")
+            }
+        }
+    }
+    delay(150)
+    job.cancelAndJoin()
+}
+</code></pre></div>
+<div class="code terminal"><div class="file">Output thật (JVM)</div><pre><code>
+--- swallowCancellation
+gửi gói 1
+gói 2 lỗi: JobCancellationException, thử tiếp
+gói 3 lỗi: JobCancellationException, thử tiếp
+--- rethrowCancellation
+gửi gói 1
+dọn dẹp gói 1
+dọn dẹp gói 2
+</code></pre></div>
+<p>Cách sửa: bắt đúng loại lỗi bạn mong đợi (<code>IOException</code>), hoặc ném lại <code>CancellationException</code> trước. <code>runCatching</code> của thư viện chuẩn cũng bắt tất cả, nên cẩn thận khi dùng quanh hàm suspend. <code>finally</code> vẫn chạy khi bị hủy, đó là chỗ dọn dẹp; nếu bước dọn dẹp cần gọi hàm <code>suspend</code>, bọc nó trong <code>withContext(NonCancellable)</code>, nếu không nó ném ngay.</p>
+
+<h3>Exception đi đâu</h3>
+<p>Quy tắc dễ nhớ: <code>try/catch</code> bọc quanh <b>lời gọi suspend</b> thì bắt được; bọc quanh <b><code>launch</code></b> thì không, vì <code>launch</code> trả về trước khi thân coroutine chạy. Hãy đặt <code>try/catch</code> bên trong coroutine, gần chỗ có thể hỏng và chỗ bạn biết phải làm gì.</p>
+<p>Lỗi không ai bắt trong <code>launch</code> đi lên cha. Tới coroutine gốc (hoặc con trực tiếp của một supervisor) thì nó được giao cho <b><code>CoroutineExceptionHandler</code></b> nếu có; không có thì tới trình xử lý mặc định của thread, trên Android nghĩa là app crash. Handler là lưới cuối để ghi log, không phải cách phục hồi: lúc nó được gọi, coroutine đã chết. Gắn handler vào coroutine con thường thì vô tác dụng.</p>
+<p>Với <code>async</code>, exception được giữ trong <code>Deferred</code> và ném ra ở <code>await()</code>. Nhưng nếu <code>async</code> là con của scope thường, lỗi <i>đồng thời</i> đi lên cha, và <code>try/catch</code> quanh <code>await</code> không cứu được scope:</p>
+<div class="code" data-src="course/p2/coroutines/Scenarios.kt#async-errors"><div class="file">Scenarios.kt</div><pre><code>
+suspend fun asyncInCoroutineScope(log: (String) -&gt; Unit) {
+    try {
+        coroutineScope {
+            val bad = async&lt;Int&gt; { throw IOException("mất mạng") }
+            try {
+                bad.await()
+            } catch (e: IOException) {
+                log("await ném: ${e.message}")
+            }
+            delay(10) // cha đã bị hủy nên dòng này ném CancellationException
+            log("không bao giờ in ra")
+        }
+    } catch (e: IOException) {
+        log("coroutineScope cũng ném: ${e.message}")
+    }
+}
+
+suspend fun asyncInSupervisorScope(log: (String) -&gt; Unit) = supervisorScope {
+    val bad = async&lt;Int&gt; { throw IOException("mất mạng") }
+    try {
+        bad.await()
+    } catch (e: IOException) {
+        log("await ném: ${e.message}")
+    }
+    delay(10)
+    log("scope vẫn chạy tiếp")
+}
+</code></pre></div>
+<div class="code terminal"><div class="file">Output thật (JVM)</div><pre><code>
+--- asyncInCoroutineScope
+await ném: mất mạng
+coroutineScope cũng ném: mất mạng
+--- asyncInSupervisorScope
+await ném: mất mạng
+scope vẫn chạy tiếp
+</code></pre></div>
+<p>Muốn xử lý riêng từng nhánh song song, dùng <code>supervisorScope</code>, hoặc bắt lỗi ngay bên trong khối <code>async</code> và trả về một giá trị đại diện cho thất bại.</p>
+
+<h3>lifecycleScope và repeatOnLifecycle</h3>
+<p><code>lifecycleScope</code> chỉ hủy ở <code>DESTROYED</code>. Activity ở nền chưa bị destroy, nên một vòng thu thập vị trí hay dữ liệu trực tiếp vẫn chạy khi không ai nhìn. <code>repeatOnLifecycle(STARTED)</code> chạy khối lệnh mỗi khi lifecycle lên tới <code>STARTED</code>, hủy nó khi tụt xuống dưới, và lặp lại:</p>
+<div class="code"><div class="file">Kotlin</div><pre><code>
+class NewsActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                viewModel.uiState.collect { render(it) }   // bị hủy ở onStop, chạy lại ở onStart
+            }
+        }
+    }
+}
+</code></pre></div>
+<figure class="diagram"><svg viewBox="0 0 720 220" width="720" role="img" aria-label="repeatOnLifecycle khởi động khối lệnh khi STARTED và hủy khi STOPPED, lặp lại nhiều lần"><defs><marker id="f5-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8a93a6"/></marker></defs><g font-family="sans-serif">
+<text x="20" y="30" text-anchor="start" font-size="13" fill="currentColor" font-weight="700">Lifecycle</text>
+<rect x="110" y="15" width="190" height="40" rx="9" fill="#cfe9dc" stroke="#2e7d5b" stroke-width="2"/>
+<text x="205.0" y="40.0" text-anchor="middle" font-size="14" fill="#1d2330" font-weight="700">STARTED (thấy được)</text>
+<rect x="300" y="15" width="160" height="40" rx="9" fill="#eef0f4" stroke="#8a93a6" stroke-width="2"/>
+<text x="380.0" y="40.0" text-anchor="middle" font-size="14" fill="#1d2330" font-weight="700">STOPPED (ở nền)</text>
+<rect x="460" y="15" width="190" height="40" rx="9" fill="#cfe9dc" stroke="#2e7d5b" stroke-width="2"/>
+<text x="555.0" y="40.0" text-anchor="middle" font-size="14" fill="#1d2330" font-weight="700">STARTED</text>
+<rect x="650" y="15" width="60" height="40" rx="9" fill="#f6d5d0" stroke="#c0392b" stroke-width="2"/>
+<text x="680.0" y="40.0" text-anchor="middle" font-size="14" fill="#1d2330" font-weight="700">destroy</text>
+<text x="20" y="112" text-anchor="start" font-size="13" fill="currentColor" font-weight="700">Khối lệnh</text>
+<rect x="110" y="95" width="190" height="40" rx="9" fill="#d6e4fb" stroke="#2f6fd6" stroke-width="2"/>
+<text x="205.0" y="120.0" text-anchor="middle" font-size="14" fill="#1d2330" font-weight="700">chạy lượt 1</text>
+<rect x="460" y="95" width="190" height="40" rx="9" fill="#d6e4fb" stroke="#2f6fd6" stroke-width="2"/>
+<text x="555.0" y="120.0" text-anchor="middle" font-size="14" fill="#1d2330" font-weight="700">chạy lượt 2 (từ đầu)</text>
+<line x1="300" y1="115" x2="340" y2="115" stroke="#8a93a6" stroke-width="2" marker-end="url(#f5-a)"/>
+<text x="350" y="120" text-anchor="start" font-size="12" fill="currentColor">bị hủy</text>
+<line x1="650" y1="115" x2="685" y2="115" stroke="#8a93a6" stroke-width="2" marker-end="url(#f5-a)"/>
+<text x="690" y="120" text-anchor="start" font-size="12" fill="currentColor">hủy</text>
+<text x="20" y="180" text-anchor="start" font-size="13" fill="currentColor" font-weight="700">repeatOnLifecycle</text>
+<rect x="150" y="165" width="500" height="40" rx="9" fill="#f8e6c4" stroke="#b7791f" stroke-width="2"/>
+<text x="400.0" y="190.0" text-anchor="middle" font-size="14" fill="#1d2330" font-weight="700">coroutine gọi nó: tạm dừng suốt từ đầu đến khi DESTROYED</text>
+</g></svg><figcaption><b>Hình 5.</b> Mỗi lần màn hình hiện lại là một coroutine mới chạy khối lệnh từ đầu. Coroutine ngoài cùng chỉ kết thúc khi DESTROYED.</figcaption></figure>
+<p>Trong Compose bạn hiếm khi viết tay: <code>collectAsStateWithLifecycle()</code> (bài 2.1) dùng đúng cơ chế này. Các hàm <code>launchWhenStarted</code> bạn gặp trong bài cũ đã bị deprecated: chúng chỉ tạm dừng chứ không hủy, nên nguồn dữ liệu phía trên vẫn chạy.</p>
+
+<h2>2. Thực hành từng bước</h2>
+<p>Tạo file <code>Scenarios.kt</code> chứa các hàm ở phần trên. Chúng là Kotlin thuần, nhận một lambda <code>log</code> nên chạy được cả trong test lẫn trong app.</p>
+<ol class="steps">
+<li><b>Test trước, chạy trên máy tính.</b> <code>runTest</code> cung cấp đồng hồ ảo: <code>delay</code> được tua qua tức thì, và <code>currentTime</code> cho biết đã tua bao nhiêu. Nhờ vậy test “2 giây so với 1 giây” chạy trong vài mili giây mà vẫn chính xác.
+<div class="code" data-src="/app/src/test/java/com/example/myapplication/course/p2/coroutines/ScenariosTest.kt#virtual-time"><div class="file">ScenariosTest.kt</div><pre><code>
+@Test
+fun `tuan tu mat 2 giay, song song mat 1 giay`() = runTest {
+    val start = currentTime
+    assertEquals("An có 3 đơn", loadSequential())
+    assertEquals(2_000, currentTime - start)
+
+    val middle = currentTime
+    assertEquals("An có 3 đơn", loadParallel())
+    assertEquals(1_000, currentTime - middle)
+}
+</code></pre></div>
+Đồng hồ ảo chỉ áp dụng cho dispatcher của test. Code chuyển sang <code>Dispatchers.IO</code> hay <code>Default</code> chạy bằng thời gian thật; vì vậy lớp thật nên nhận dispatcher qua constructor để test thay được. Các output ở trên được in bằng <code>runBlocking</code> (chờ thật) để giữ đúng thời gian của <code>Thread.sleep</code>.</li>
+<li><b>Demo song song.</b> Đo bằng <code>measureTimedValue</code> ngay trong <code>viewModelScope</code>. Giữ <code>Job</code> để bấm “Đo lại” thì lượt cũ bị hủy, không ghi đè kết quả mới.
+<div class="code" data-src="course/p2/coroutines/CoroutineDemos.kt#timing-vm"><div class="file">CoroutineDemos.kt</div><pre><code>
+fun measure() {
+    job?.cancel() // bấm lại thì bỏ lượt đo cũ
+    job = viewModelScope.launch {
+        _uiState.value = TimingUiState()
+        val sequential = measureTimedValue { loadSequential(latency = 600) }
+        _uiState.update {
+            it.copy(sequential = "${sequential.value} · ${sequential.duration.inWholeMilliseconds} ms")
+        }
+        val parallel = measureTimedValue { loadParallel(latency = 600) }
+        _uiState.update {
+            it.copy(parallel = "${parallel.value} · ${parallel.duration.inWholeMilliseconds} ms")
+        }
+    }
+}
+</code></pre></div></li>
+<li><b>Demo hủy.</b> Hai coroutine con trên <code>Default</code> cùng thuộc một Job cha; chỉ một cái kiểm tra hủy.
+<div class="code" data-src="course/p2/coroutines/CoroutineDemos.kt#cancel-vm"><div class="file">CoroutineDemos.kt</div><pre><code>
+fun start() {
+    job?.cancel()
+    _uiState.value = CancelUiState()
+    job = viewModelScope.launch {
+        val run = coroutineContext[Job]!! // lượt chạy này, để lượt cũ không ghi đè lượt mới
+        launch(Dispatchers.Default) {
+            for (step in 1..STEPS) {
+                ensureActive() // hợp tác: dừng ngay khi bị hủy
+                Thread.sleep(200)
+                _uiState.update { it.copy(cooperative = step) }
+            }
+        }
+        launch(Dispatchers.Default) {
+            for (step in 1..STEPS) {
+                Thread.sleep(200) // bướng bỉnh: không hề kiểm tra
+                if (job === run) { // chỉ để lượt cũ không ghi đè lượt mới
+                    _uiState.update { it.copy(stubborn = step) }
+                }
+            }
+        }
+    }
+}
+
+fun cancel() {
+    job?.cancel()
+    _uiState.update { it.copy(cancelled = true) }
+}
+</code></pre></div>
+<code>MutableStateFlow.update</code> an toàn khi nhiều thread cùng ghi, nên hai coroutine nền cập nhật chung một UiState được.</li>
+<li><b>Demo supervisor.</b> ViewModel gọi <code>withPlainJob</code> rồi <code>withSupervisorJob</code>, mỗi dòng log thêm vào một list mới trong state (đúng quy tắc bất biến ở bài 2.1).</li>
+<li><b>Demo lifecycle.</b> <code>repeatOnLifecycle</code> cũng dùng được trong <code>LaunchedEffect</code>:
+<div class="code" data-src="course/p2/coroutines/CoroutineDemos.kt#repeat"><div class="file">CoroutineDemos.kt</div><pre><code>
+LaunchedEffect(lifecycleOwner) {
+    lifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+        // Khối này được khởi động lại mỗi lần STARTED, và bị hủy khi xuống dưới STARTED.
+        runs++
+        try {
+            while (true) {
+                delay(1_000)
+                whileStarted++
+            }
+        } finally {
+            lastStop = "bị hủy sau lượt $runs"
+        }
+    }
+}
+</code></pre></div>
+Khối <code>finally</code> ghi lại lần bị hủy, để khi quay lại app bạn thấy chuyện đã xảy ra lúc vắng mặt.</li>
+</ol>
+<div class="code terminal"><div class="file">Terminal</div><pre><code>
+./gradlew :app:testDebugUnitTest --tests "com.example.myapplication.course.p2.coroutines.*"
+</code></pre></div>
+
+<h2>3. Chạy thử</h2>
+<div class="phones"><figure class="phone-wrap"><div class="phone"><img src="../assets/img/0202-parallel.png" alt="Hai thẻ kết quả cùng là An có 3 đơn: tuần tự 1242 mili giây, song song 603 mili giây"></div><figcaption><b>Hình 6.</b> Cùng kết quả, song song (603 ms) nhanh gần gấp đôi tuần tự (1242 ms): chỉ tốn khoảng một lời gọi.<br><code>0202-parallel</code></figcaption></figure><figure class="phone-wrap"><div class="phone"><img src="../assets/img/0202-cancel.png" alt="Sau dòng Đã gọi cancel(), thanh có ensureActive dừng ở 5 trên 10, thanh không kiểm tra chạy tới 10 trên 10"></div><figcaption><b>Hình 7.</b> Cùng nhận <code>cancel()</code>: thanh có <code>ensureActive()</code> dừng ở 5/10, thanh không kiểm tra vẫn chạy tới cùng.<br><code>0202-cancel</code></figcaption></figure></div>
+<div class="phones"><figure class="phone-wrap"><div class="phone"><img src="../assets/img/0202-supervisor.png" alt="Hai thẻ log so sánh Job và SupervisorJob"></div><figcaption><b>Hình 8.</b> Log của hai scope chỉ khác ở số phận của C và của scope.<br><code>0202-supervisor</code></figcaption></figure><figure class="phone-wrap"><div class="phone"><img src="../assets/img/0202-lifecycle.png" alt="Hai bộ đếm giây, một đếm liên tục và một chỉ đếm khi màn hình hiện"></div><figcaption><b>Hình 9.</b> Lúc mới mở hai số gần bằng nhau. Khác biệt xuất hiện sau khi bạn rời app.<br><code>0202-lifecycle</code></figcaption></figure><figure class="phone-wrap"><div class="phone"><video src="../assets/video/0202-cancel.mp4" controls muted loop playsinline></video></div><figcaption><b>Hình 10.</b> Chạy lại rồi bấm Hủy: thanh trên đứng ngay, thanh dưới tiếp tục.<br><code>0202-cancel</code></figcaption></figure></div>
+<p><b>Song song.</b> Hai thẻ cho cùng một câu trả lời, thẻ dưới mất khoảng một nửa thời gian. Con số thật lớn hơn 1200 và 600 vài mili giây vì lập lịch. Thử đổi <code>loadParallel</code> thành <code>await</code> ngay sau mỗi <code>async</code> rồi chạy lại: thời gian bằng bản tuần tự.</p>
+<p><b>Hủy.</b> Mở demo, sau một giây nó tự gọi <code>cancel()</code>. Thanh có <code>ensureActive()</code> đứng ở khoảng 5/10, thanh kia chạy đến 10/10 dù không còn ai cần kết quả. Thử xóa dòng <code>ensureActive()</code>: hai thanh giống nhau.</p>
+<p><b>Supervisor.</b> Đọc hai thẻ từ trên xuống. Thử đổi thời gian của C thành 80 ms: C xong trước khi B hỏng nên cả hai thẻ đều có “C xong”, chỉ còn khác dòng cuối.</p>
+<p><b>Lifecycle.</b> Mở demo, đợi vài giây, bấm Home, đợi 10 giây, quay lại. Bộ đếm thường đã đi tiếp trong lúc app ở nền; bộ đếm theo lifecycle đứng lại, “Số lần khởi động khối” tăng thêm 1. Lưu ý app ở nền lâu có thể bị hệ thống đóng băng hoặc giết, lúc đó cả hai bộ đếm đều bị ảnh hưởng; 10 giây thường đủ ngắn.</p>
+
+<h2>4. Lỗi thường gặp</h2>
+<details class="error"><summary><code>Suspend function 'suspend fun …' should be called only from a coroutine or another suspend function</code></summary>
+<p>Bạn gọi hàm suspend từ code thường, ví dụ thẳng trong <code>onClick</code>. Sửa: đưa việc vào ViewModel và <code>viewModelScope.launch</code>, hoặc dùng <code>rememberCoroutineScope()</code> nếu việc chỉ thuộc giao diện. Câu chữ chính xác của lỗi có thể khác giữa các phiên bản trình biên dịch.</p></details>
+<details class="error"><summary><code>android.os.NetworkOnMainThreadException</code> hoặc app đơ rồi ANR, dù đã đặt trong coroutine</summary>
+<p><code>launch</code> trong <code>viewModelScope</code> vẫn chạy trên main thread. Gọi hàm chặn (đọc socket, <code>Thread.sleep</code>, đọc file lớn) ở đó vẫn chặn. Sửa: bọc hàm chặn trong <code>withContext(Dispatchers.IO)</code> ngay tại nơi định nghĩa nó.</p></details>
+<details class="error"><summary>Đã <code>cancel()</code> mà việc vẫn chạy</summary>
+<p>Hoặc vòng lặp không có điểm kiểm tra hủy (thêm <code>ensureActive()</code>), hoặc <code>catch (e: Exception)</code> đã nuốt tín hiệu (ném lại <code>CancellationException</code>), hoặc coroutine được launch với <code>Job()</code> riêng nên không còn là con của scope bạn hủy.</p></details>
+<details class="error"><summary><code>try/catch</code> quanh <code>launch</code> không bắt được gì, app vẫn crash</summary>
+<div class="code"><div class="file">Kotlin</div><pre><code>
+try {
+    viewModelScope.launch { api.load() }      // SAI: launch trả về ngay
+} catch (e: IOException) { }
+
+viewModelScope.launch {
+    try { api.load() } catch (e: IOException) { showError() }   // ĐÚNG
+}
+</code></pre></div></details>
+<details class="error"><summary>Lần thứ hai bấm nút thì <code>launch</code> không làm gì cả, cũng không báo lỗi</summary>
+<p>Bạn đã gọi <code>scope.cancel()</code>. Scope đã hủy là hủy vĩnh viễn: coroutine launch trên nó bị hủy ngay khi sinh ra. Muốn dừng việc hiện tại mà còn dùng scope, hủy từng <code>Job</code> hoặc <code>scope.coroutineContext.cancelChildren()</code>.</p></details>
+<details class="error"><summary><code>UncompletedCoroutinesError: After waiting for …, there were active child jobs</code></summary>
+<p>Test <code>runTest</code> chờ mọi coroutine con, mà bạn đã launch một vòng không bao giờ kết thúc (ví dụ collect một <code>StateFlow</code>). Sửa theo đúng gợi ý trong thông báo: launch nó trên <code>backgroundScope</code>, hoặc giữ Job và <code>cancel()</code> cuối test.</p></details>
+
+<h2>5. Bài tập</h2>
+<div class="exercise"><div class="lv">Dễ</div><p>Viết <code>suspend fun loadDashboard(): String</code> gọi ba việc giả (300, 500, 700 ms) song song. Viết test xác nhận tổng thời gian ảo đúng bằng 700 ms.</p>
+<details><summary>Gợi ý</summary><p>Ba <code>async</code> trong một <code>coroutineScope</code>, <code>await</code> ở cuối.</p></details>
+<details><summary>Lời giải</summary><div class="code"><div class="file">Kotlin</div><pre><code>
+suspend fun loadDashboard(): String = coroutineScope {
+    val a = async { delay(300); "A" }
+    val b = async { delay(500); "B" }
+    val c = async { delay(700); "C" }
+    a.await() + b.await() + c.await()
+}
+
+@Test
+fun `ba viec song song mat 700 ms`() = runTest {
+    assertEquals("ABC", loadDashboard())
+    assertEquals(700, currentTime)
+}
+</code></pre></div></details></div>
+<div class="exercise"><div class="lv">Trung bình</div><p>Màn hình hồ sơ có ba phần độc lập: thông tin, đơn hàng, gợi ý. Một phần hỏng thì hai phần kia vẫn hiện. Viết hàm trả về một data class có ba trường <code>String?</code> (<code>null</code> nghĩa là phần đó lỗi). Nhắc lại bài 1.2: nullable và <code>?:</code>.</p>
+<details><summary>Gợi ý</summary><p><code>supervisorScope</code> và một hàm phụ bắt <code>IOException</code> quanh <code>await</code>.</p></details>
+<details><summary>Lời giải</summary><div class="code"><div class="file">Kotlin</div><pre><code>
+data class Profile(val info: String?, val orders: String?, val tips: String?)
+
+private suspend fun &lt;T&gt; Deferred&lt;T&gt;.awaitOrNull(): T? =
+    try { await() } catch (e: IOException) { null }
+
+suspend fun loadProfile(
+    info: suspend () -&gt; String,
+    orders: suspend () -&gt; String,
+    tips: suspend () -&gt; String,
+): Profile = supervisorScope {
+    val i = async { info() }
+    val o = async { orders() }
+    val t = async { tips() }
+    Profile(i.awaitOrNull(), o.awaitOrNull(), t.awaitOrNull())
+}
+
+@Test
+fun `mot phan hong, hai phan con lai van co`() = runTest {
+    val result = loadProfile({ "An" }, { throw IOException() }, { "Trà đào" })
+    assertEquals(Profile("An", null, "Trà đào"), result)
+}
+</code></pre></div><p>Kiểm tra thêm: đổi thành <code>coroutineScope</code> thì test đỏ vì <code>IOException</code> thoát ra ngoài.</p></details></div>
+<div class="exercise"><div class="lv">Khó</div><p>Viết <code>suspend fun &lt;T&gt; retryIO(times: Int, block: suspend () -&gt; T): T</code>: thử lại khi gặp <code>IOException</code>, chờ 100, 200, 400 ms (lùi dần theo cấp số nhân), và <b>không bao giờ</b> thử lại khi bị hủy. So với bản <code>retry</code> ở bài 1.2. Test cả thời gian chờ lẫn việc hủy.</p>
+<details><summary>Gợi ý</summary><p>Chỉ bắt <code>IOException</code> thì <code>CancellationException</code> tự đi qua. Lần thử cuối gọi <code>block()</code> ngoài <code>try</code>.</p></details>
+<details><summary>Lời giải</summary><div class="code"><div class="file">Kotlin</div><pre><code>
+suspend fun &lt;T&gt; retryIO(times: Int, block: suspend () -&gt; T): T {
+    var wait = 100L
+    repeat(times - 1) {
+        try {
+            return block()
+        } catch (e: IOException) {
+            delay(wait)
+            wait *= 2
+        }
+    }
+    return block()   // lần cuối: lỗi thì để nó đi ra
+}
+
+@Test
+fun `thanh cong o lan thu ba`() = runTest {
+    var calls = 0
+    val result = retryIO(4) { if (++calls &lt; 3) throw IOException() else "ok" }
+    assertEquals("ok", result)
+    assertEquals(300, currentTime)   // 100 + 200
+}
+
+@Test
+fun `bi huy thi khong thu lai`() = runTest {
+    var calls = 0
+    val job = launch { retryIO(4) { calls++; delay(1_000); "ok" } }
+    advanceTimeBy(500)
+    job.cancel()
+    advanceUntilIdle()
+    assertEquals(1, calls)
+}
+</code></pre></div></details></div>
+
+<h2>6. Tự kiểm tra</h2>
+<ul class="checklist">
+<li><label><input type="checkbox"> Tôi giải thích được khác biệt giữa chặn thread và tạm dừng coroutine.</label></li>
+<li><label><input type="checkbox"> Tôi đoán đúng thứ tự in của một đoạn có <code>launch</code> và <code>delay</code>.</label></li>
+<li><label><input type="checkbox"> Tôi biết khi nào dùng <code>async</code> và vì sao cần <code>coroutineScope</code> bao ngoài.</label></li>
+<li><label><input type="checkbox"> Tôi nói được con hỏng ảnh hưởng gì với <code>Job</code> và với <code>SupervisorJob</code>.</label></li>
+<li><label><input type="checkbox"> Tôi viết được vòng lặp hủy được và không nuốt <code>CancellationException</code>.</label></li>
+<li><label><input type="checkbox"> Tôi đặt <code>try/catch</code> đúng chỗ, với cả <code>launch</code> lẫn <code>async</code>.</label></li>
+<li><label><input type="checkbox"> Tôi test được code có <code>delay</code> bằng <code>runTest</code> mà không phải chờ.</label></li>
+</ul>
+
+<div class="pager" id="pager"></div>
+</main>
+<script src="../assets/course.js"></script>
+</body>
+</html>

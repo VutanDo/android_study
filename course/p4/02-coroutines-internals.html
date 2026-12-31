@@ -1,0 +1,866 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bài 4.2 · Coroutines internals — Khóa học Android</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body data-root="../" data-lesson="0402">
+<nav class="sidebar" id="sidebar"></nav>
+<main>
+<div class="breadcrumb">Phần 4 · Chuyên sâu › Bài 2</div>
+<h1>Coroutines internals</h1>
+<p class="lead">Không có thread thần kỳ nào: một hàm <code>suspend</code> là state machine, một dispatcher là hàng đợi, một Flow là các lời gọi hàm lồng nhau.</p>
+<div class="meta"><span class="tag level-4">Chuyên sâu</span><span class="tag">⏱ 180 phút</span></div>
+
+<div class="goals"><h3>🎯 Sau bài này bạn sẽ</h3><ul>
+<li>Đọc bytecode của hàm <code>suspend</code> và chỉ ra <code>label</code>, chỗ cất biến, chỗ trả <code>COROUTINE_SUSPENDED</code>.</li>
+<li>Bọc API callback bằng <code>suspendCancellableCoroutine</code> đúng cách, kể cả hủy.</li>
+<li>Giải thích quan hệ giữa <code>Default</code>, <code>IO</code> và <code>limitedParallelism</code>.</li>
+<li>Trình bày cơ chế hủy và lan ngoại lệ trên cây Job, và <code>CoroutineContext</code> là gì.</li>
+<li>Nói được khi nào Flow có channel bên trong, các toán tử được gộp ra sao, và chọn chiến lược backpressure.</li>
+</ul></div>
+
+<h2>1. Khái niệm</h2>
+
+<p>Bài 2.2 và 2.3 dạy bạn <i>dùng</i> coroutine và Flow: <code>launch</code>, <code>async</code>, structured concurrency, dispatcher, hủy hợp tác, cold và hot flow. Bài này không nhắc lại cách dùng mà mở chúng ra: trình biên dịch sinh gì, thư viện làm gì, và bằng chứng là bytecode, mã nguồn cùng output chạy thật của Kotlin 2.5.0 và kotlinx.coroutines 1.10.2.</p>
+<p>Một điểm cần tách bạch ngay: <code>suspend</code> là tính năng của <b>ngôn ngữ</b> (trình biên dịch và vài hàm trong stdlib, gói <code>kotlin.coroutines</code>). <code>launch</code>, <code>Job</code>, dispatcher, Flow là của <b>thư viện</b> <code>kotlinx.coroutines</code>, viết bằng chính những công cụ công khai đó.</p>
+
+<h3>CPS: hàm suspend nhận một “nơi gửi kết quả”</h3>
+<p><b>Continuation</b> là “phần còn lại của công việc”. Interface chỉ có hai thứ:</p>
+<div class="code"><div class="file">kotlin.coroutines (stdlib)</div><pre><code>
+public interface Continuation&lt;in T&gt; {
+    public val context: CoroutineContext
+    public fun resumeWith(result: Result&lt;T&gt;)
+}
+</code></pre></div>
+<p><b>CPS</b> (continuation-passing style) nghĩa là thay vì trả kết quả cho người gọi qua stack, hàm nhận thêm một continuation và gửi kết quả vào đó. Trình biên dịch làm phép biến đổi này cho mọi hàm <code>suspend</code>.</p>
+<figure class="diagram">
+<svg viewBox="0 0 760 175" width="760" role="img" aria-label="CPS: hàm suspend nhận thêm tham số Continuation và trả về Object">
+<defs><marker id="g1-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8a93a6"/></marker></defs>
+<g font-family="sans-serif"><rect x="20" y="40" width="300" height="70" rx="8" fill="#d6e4fb" stroke="#2f6fd6" stroke-width="2"/><text x="170.0" y="70" text-anchor="middle" font-size="13" fill="#1d2330" font-family="monospace">suspend fun loadSummary(id: Int)</text><text x="170.0" y="90" text-anchor="middle" font-size="13" fill="#1d2330" font-family="monospace">: String</text><line x1="320" y1="75" x2="398" y2="75" stroke="#8a93a6" stroke-width="2" marker-end="url(#g1-a)"/><rect x="400" y="40" width="340" height="70" rx="8" fill="#cfe9dc" stroke="#2e7d5b" stroke-width="2"/><text x="570.0" y="70" text-anchor="middle" font-size="13" fill="#1d2330" font-family="monospace">Object loadSummary(int,</text><text x="570.0" y="90" text-anchor="middle" font-size="13" fill="#1d2330" font-family="monospace">Continuation&lt;String&gt;)</text><text x="380" y="140" text-anchor="middle" font-size="12" fill="currentColor">Kết quả trả về hai kiểu: giá trị thật, hoặc COROUTINE_SUSPENDED</text><text x="380" y="160" text-anchor="middle" font-size="12" fill="#8a93a6">“chưa xong, tôi sẽ gọi continuation sau”</text></g>
+</svg>
+<figcaption><b>Hình 1.</b> Từ khóa suspend biến “trả về kết quả” thành “nhận một chỗ để gửi kết quả đến”.</figcaption>
+</figure>
+<p>Ba hàm ví dụ của dự án:</p>
+<div class="code" data-src="course/p4/coroutines/Cps.kt#source"><div class="file">Cps.kt</div><pre><code>
+suspend fun fetchUser(id: Int): String {
+    delay(100)
+    return "user$id"
+}
+
+suspend fun fetchOrders(user: String): Int {
+    delay(100)
+    return user.length
+}
+
+suspend fun loadSummary(id: Int): String {
+    val user = fetchUser(id)
+    val orders = fetchOrders(user)
+    return "$user: $orders đơn"
+}
+</code></pre></div>
+<p>Xem bytecode (cách tìm class giống bài 4.1):</p>
+<div class="code terminal"><div class="file">Terminal</div><pre><code>
+./gradlew :app:compileDebugKotlin
+$JAVA_HOME/bin/javap -c -p \
+  -cp app/build/intermediates/built_in_kotlinc/debug/compileDebugKotlin/classes \
+  com.example.myapplication.course.p4.coroutines.CpsKt \
+  'com.example.myapplication.course.p4.coroutines.CpsKt$loadSummary$1'
+</code></pre></div>
+<p>Chữ ký thật: <code>public static final java.lang.Object loadSummary(int, kotlin.coroutines.Continuation&lt;? super java.lang.String&gt;)</code>. Kiểu trả về là <code>Object</code> vì hàm có thể trả hai thứ khác nhau: một <code>String</code> nếu xong ngay, hoặc dấu hiệu đặc biệt <code>COROUTINE_SUSPENDED</code> nếu chưa. Và compiler sinh thêm một class:</p>
+<div class="code"><div class="file">javap -p (thật)</div><pre><code>
+final class CpsKt$loadSummary$1 extends kotlin.coroutines.jvm.internal.ContinuationImpl {
+  int I$0;                    // biến id
+  java.lang.Object L$0;       // biến user
+  java.lang.Object result;    // giá trị vừa được resume
+  int label;                  // đang ở đoạn nào
+}
+</code></pre></div>
+
+<h3>State machine: một hàm, ba lần vào</h3>
+<p>Đây là thân <code>loadSummary</code>, rút gọn (bỏ tên package, giữ thứ tự lệnh):</p>
+<div class="code"><div class="file">javap -c (rút gọn)</div><pre><code>
+  1: instanceof CpsKt$loadSummary$1     // continuation truyền vào là của chính mình?
+ 15: getfield label   18: ldc -2147483648   20: iand
+ 39: new CpsKt$loadSummary$1            // lần gọi đầu: tạo mới, giữ continuation của cha
+ 66: tableswitch { 0: 92, 1: 124, 2: 174, default: 211 }
+// label 0
+103: putfield I$0                       // cất id
+109: putfield label = 1
+112: invokestatic fetchUser:(ILContinuation;)Object
+118: if_acmpne 137                      // không phải SUSPENDED thì đi tiếp luôn
+123: areturn                            // trả COROUTINE_SUSPENDED
+// label 1
+126: getfield I$0                       // khôi phục id
+132: invokestatic ResultKt.throwOnFailure
+147: putfield L$0                       // cất user
+153: putfield I$0                       // cất lại id
+159: putfield label = 2
+162: invokestatic fetchOrders:(String;Continuation;)Object
+173: areturn
+// label 2
+182: getfield L$0
+191: invokestatic ResultKt.throwOnFailure
+205: invokedynamic makeConcatWithConstants
+210: areturn
+215: ldc "call to 'resume' before 'invoke' with coroutine"
+</code></pre></div>
+<figure class="diagram">
+<svg viewBox="0 0 760 245" width="760" role="img" aria-label="State machine ba trạng thái của loadSummary, biến cục bộ được cất trong continuation">
+<defs><marker id="g2-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8a93a6"/></marker></defs>
+<g font-family="sans-serif"><rect x="20" y="60" width="190" height="80" rx="8" fill="#eef0f4" stroke="#8a93a6" stroke-width="2"/><text x="115.0" y="95" text-anchor="middle" font-size="13" fill="#1d2330">label = 0</text><text x="115.0" y="115" text-anchor="middle" font-size="13" fill="#1d2330">gọi fetchUser</text><rect x="285" y="60" width="190" height="80" rx="8" fill="#eef0f4" stroke="#8a93a6" stroke-width="2"/><text x="380.0" y="85" text-anchor="middle" font-size="13" fill="#1d2330">label = 1</text><text x="380.0" y="105" text-anchor="middle" font-size="13" fill="#1d2330">lấy user</text><text x="380.0" y="125" text-anchor="middle" font-size="13" fill="#1d2330">gọi fetchOrders</text><rect x="550" y="60" width="190" height="80" rx="8" fill="#cfe9dc" stroke="#2e7d5b" stroke-width="2"/><text x="645.0" y="85" text-anchor="middle" font-size="13" fill="#1d2330">label = 2</text><text x="645.0" y="105" text-anchor="middle" font-size="13" fill="#1d2330">lấy orders</text><text x="645.0" y="125" text-anchor="middle" font-size="13" fill="#1d2330">trả kết quả</text><line x1="210" y1="100" x2="283" y2="100" stroke="#8a93a6" stroke-width="2" stroke-dasharray="5 4" marker-end="url(#g2-a)"/><line x1="475" y1="100" x2="548" y2="100" stroke="#8a93a6" stroke-width="2" stroke-dasharray="5 4" marker-end="url(#g2-a)"/><text x="247" y="85" text-anchor="middle" font-size="12" fill="#8a93a6">ngủ</text><text x="512" y="85" text-anchor="middle" font-size="12" fill="#8a93a6">ngủ</text><rect x="150" y="180" width="460" height="50" rx="8" fill="#f8e6c4" stroke="#b7791f" stroke-width="2"/><text x="380.0" y="210" text-anchor="middle" font-size="13" fill="#1d2330" font-family="monospace">Continuation giữ: label · I$0 = id · L$0 = user · result</text><line x1="115" y1="140" x2="210" y2="178" stroke="#8a93a6" stroke-width="2" marker-end="url(#g2-a)"/><line x1="380" y1="140" x2="380" y2="178" stroke="#8a93a6" stroke-width="2" marker-end="url(#g2-a)"/><line x1="645" y1="140" x2="550" y2="178" stroke="#8a93a6" stroke-width="2" marker-end="url(#g2-a)"/><text x="380" y="30" text-anchor="middle" font-size="12" fill="currentColor">Mỗi mũi tên đứt: hàm đã return, thread được trả lại; resumeWith gọi nó lần nữa</text></g>
+</svg>
+<figcaption><b>Hình 2.</b> Một hàm suspend là một hàm bị gọi nhiều lần, mỗi lần nhảy vào đúng chỗ đã dừng.</figcaption>
+</figure>
+<p>Những điều đáng chú ý:</p>
+<ul>
+<li><b>Không có đoạn nào “chờ”.</b> Gặp điểm tạm dừng, hàm <code>areturn</code> thật. Stack được giải phóng, thread đi làm việc khác.</li>
+<li><b>Biến cục bộ sống trên heap.</b> Biến cần sống qua điểm dừng được cất vào field (<code>I$0</code>, <code>L$0</code>). Bản debug này còn cất lại <code>id</code> trước lần dừng thứ hai (offset 153) dù không dòng nào dùng tới nữa, nên đừng suy ra từ bytecode debug rằng compiler chỉ giữ đúng những gì cần. Đó là giá của một coroutine: một object nhỏ, không phải một thread.</li>
+<li><b>Đường đi nhanh.</b> Nếu hàm con trả giá trị ngay (dữ liệu có trong cache), lệnh so sánh ở offset 118 cho đi tiếp mà không tạm dừng.</li>
+<li><b>Lỗi đi theo cùng ống.</b> Resume có thể mang exception; <code>throwOnFailure</code> ném nó ra ngay tại điểm tạm dừng, nên <code>try/catch</code> quanh lời gọi suspend hoạt động như thường.</li>
+<li><b>Bit <code>Integer.MIN_VALUE</code> của label</b> phân biệt “tôi đang được resume” (<code>invokeSuspend</code> bật bit rồi gọi lại hàm) với “tôi được gọi mới bằng chính continuation của mình” khi đệ quy.</li>
+</ul>
+<p><code>invokeSuspend</code> chỉ cất <code>result</code>, bật bit và gọi lại <code>loadSummary</code>. Ai gọi <code>invokeSuspend</code>? <code>BaseContinuationImpl.resumeWith</code> trong stdlib: nó chạy <code>invokeSuspend</code>; nếu ra <code>COROUTINE_SUSPENDED</code> thì dừng; nếu ra giá trị hay exception thì gửi vào continuation của hàm cha, lặp bằng vòng <code>while</code> thay vì đệ quy để stack không sâu dần.</p>
+<p>Một tối ưu: hàm suspend mà chỉ gọi suspend ở <b>vị trí cuối cùng</b> (tail call) không cần class state machine, vì nó đưa thẳng continuation của người gọi cho hàm con.</p>
+
+<h3>COROUTINE_SUSPENDED và suspendCoroutine</h3>
+<p>Ở tầng thấp nhất có <code>suspendCoroutineUninterceptedOrReturn { continuation -&gt; }</code>: cho bạn cầm continuation, và khối lệnh tự quyết định trả giá trị hay trả <code>COROUTINE_SUSPENDED</code>. <code>Gate</code> trong dự án là ví dụ tối giản nhất, rồi <code>SummaryMachine</code> viết tay đúng những gì compiler làm:</p>
+<div class="code" data-src="course/p4/coroutines/Cps.kt#manual"><div class="file">Cps.kt</div><pre><code>
+/** "Trả lời sau": ai đó giữ continuation rồi resume. Thay cho delay để tự điều khiển. */
+class Gate {
+    private var waiting: Continuation&lt;Any?&gt;? = null
+
+    @Suppress("UNCHECKED_CAST")
+    suspend fun &lt;T&gt; await(): T = suspendCoroutineUninterceptedOrReturn { continuation -&gt;
+        waiting = continuation as Continuation&lt;Any?&gt;
+        COROUTINE_SUSPENDED
+    }
+
+    fun open(value: Any?) {
+        val continuation = checkNotNull(waiting) { "Không có ai đang chờ" }
+        waiting = null
+        continuation.resume(value)
+    }
+}
+
+/** Đúng những gì trình biên dịch sinh ra cho loadSummary, viết bằng tay. */
+class SummaryMachine(
+    private val user: Gate,
+    private val orders: Gate,
+    private val completion: Continuation&lt;String&gt;,
+    private val log: (String) -&gt; Unit,
+) : Continuation&lt;Any?&gt; {
+    override val context: CoroutineContext get() = completion.context
+
+    private var label = 0
+    private var savedUser = ""          // biến cục bộ cần sống qua điểm tạm dừng
+    private var result: Any? = null     // giá trị vừa được resume
+
+    override fun resumeWith(result: Result&lt;Any?&gt;) {
+        this.result = result.getOrElse { return completion.resumeWith(Result.failure(it)) }
+        log("resumeWith(${this.result})")
+        val outcome = invokeSuspend()
+        if (outcome !== COROUTINE_SUSPENDED) completion.resume(outcome as String)
+    }
+
+    fun invokeSuspend(): Any? {
+        while (true) {
+            log("chạy với label=$label")
+            when (label) {
+                0 -&gt; {
+                    label = 1
+                    val r = suspendOrValue(user)
+                    if (r === COROUTINE_SUSPENDED) return r
+                    result = r
+                }
+                1 -&gt; {
+                    savedUser = result as String
+                    label = 2
+                    val r = suspendOrValue(orders)
+                    if (r === COROUTINE_SUSPENDED) return r
+                    result = r
+                }
+                else -&gt; return "$savedUser: ${result as Int} đơn"
+            }
+        }
+    }
+
+    /** Gọi một hàm suspend "kiểu CPS": đưa continuation là chính mình. */
+    private fun suspendOrValue(gate: Gate): Any? {
+        val call: suspend () -&gt; Any? = { gate.await&lt;Any?&gt;() }
+        return call.startCoroutineUninterceptedOrReturn(this)
+    }
+}
+</code></pre></div>
+<div class="code" data-src="/app/src/test/java/com/example/myapplication/course/p4/CoroutinesInternalsTest.kt#machine-test"><div class="file">CoroutinesInternalsTest.kt</div><pre><code>
+@Test
+fun `state machine viet tay chay qua ba label`() {
+    val user = Gate()
+    val orders = Gate()
+    val log = mutableListOf&lt;String&gt;()
+    val machine = SummaryMachine(
+        user, orders,
+        Continuation(EmptyCoroutineContext) { log += "completion nhận: ${it.getOrNull()}" },
+    ) { log += it }
+
+    log += "trả về ${machine.invokeSuspend()}"
+    user.open("user7")
+    orders.open(5)
+
+    show("machine", log)
+    assertEquals("completion nhận: user7: 5 đơn", log.last())
+}
+</code></pre></div>
+<div class="code terminal"><div class="file">Output thật (JVM)</div><pre><code>
+chạy với label=0
+trả về COROUTINE_SUSPENDED
+resumeWith(user7)
+chạy với label=1
+resumeWith(5)
+chạy với label=2
+completion nhận: user7: 5 đơn
+</code></pre></div>
+<p>Không dispatcher, không thread, không thư viện coroutine. Chạy tiếp được là do ai đó gọi <code>resume</code>, và mã chạy tiếp trên đúng thread gọi nó.</p>
+<p><code>suspendCoroutine</code> là bản an toàn hơn của hàm trên: nó xử lý trường hợp callback gọi resume ngay lập tức, trước khi khối lệnh kịp trả về. Nhưng nó <b>không biết gì về hủy</b>:</p>
+<div class="code" data-src="/app/src/test/java/com/example/myapplication/course/p4/CoroutinesInternalsTest.kt#rules-test"><div class="file">CoroutinesInternalsTest.kt</div><pre><code>
+@Test
+fun `suspendCoroutine thuong khong huy duoc`() = runBlocking {
+    val log = mutableListOf&lt;String&gt;()
+    var saved: Continuation&lt;String&gt;? = null
+    val job = launch {
+        try {
+            log += "nhận: " + suspendCoroutine { saved = it }
+            delay(1) // điểm hủy đầu tiên sau khi được resume
+            log += "không tới đây"
+        } finally {
+            log += "finally"
+        }
+    }
+    yield()
+    job.cancel()
+    yield()
+    log += "sau cancel: isCompleted=${job.isCompleted}"
+    saved!!.resume("kết quả muộn")
+    job.join()
+    show("không hủy được", log)
+    assertEquals("sau cancel: isCompleted=false", log.first())
+}
+
+@Test
+fun `resume hai lan la loi`() = runBlocking {
+    var message: String? = null
+    val value = suspendCancellableCoroutine { continuation -&gt;
+        continuation.resume("lần 1")
+        message = runCatching { continuation.resume("lần 2") }.exceptionOrNull()?.message
+    }
+    show("resume 2 lần", listOf(value, message.orEmpty()))
+    assertTrue(message!!.startsWith("Already resumed"))
+}
+
+@Test
+fun `handler o coroutine con bi bo qua`() = runBlocking {
+    val log = mutableListOf&lt;String&gt;()
+    val root = CoroutineExceptionHandler { _, e -&gt; log += "handler gốc: ${e.message}" }
+    val inner = CoroutineExceptionHandler { _, e -&gt; log += "handler con: ${e.message}" }
+    CoroutineScope(Job() + root).launch {
+        launch(inner) { throw IOException("hỏng") }
+    }.join()
+    assertEquals(listOf("handler gốc: hỏng"), show("handler", log))
+}
+</code></pre></div>
+<div class="code terminal"><div class="file">Output thật (JVM), test đầu và test thứ hai</div><pre><code>
+--- không hủy được
+sau cancel: isCompleted=false
+nhận: kết quả muộn
+finally
+--- resume 2 lần
+lần 1
+Already resumed, but proposed with update lần 2
+</code></pre></div>
+<p>Gọi <code>cancel()</code> rồi mà coroutine vẫn treo đến khi callback đến, thậm chí còn nhận kết quả và chạy tiếp tới điểm hủy kế tiếp. Với callback không bao giờ đến, coroutine treo mãi, kéo theo scope không bao giờ hoàn thành.</p>
+
+<h3>suspendCancellableCoroutine: cầu nối đúng chuẩn</h3>
+<p>Bản này đăng ký continuation vào cây Job. Khi Job bị hủy, continuation được resume ngay bằng <code>CancellationException</code>, và khối <code>invokeOnCancellation</code> chạy để bạn báo thư viện dừng việc.</p>
+<div class="code" data-src="course/p4/coroutines/Bridge.kt#callback-api"><div class="file">Bridge.kt</div><pre><code>
+/** Giả lập thư viện kiểu callback: trả lời sau [delayMillis] trên thread riêng của nó. */
+class FakeSdk(private val delayMillis: Long = 1_500, private val log: (String) -&gt; Unit) {
+    private val executor = Executors.newSingleThreadScheduledExecutor { task -&gt;
+        Thread(task, "sdk-thread").apply { isDaemon = true }
+    }
+
+    interface Callback {
+        fun onSuccess(value: String)
+        fun onError(error: IOException)
+    }
+
+    fun interface Request {
+        fun cancel()
+    }
+
+    fun load(id: Int, callback: Callback): Request {
+        val future = executor.schedule({
+            if (id &lt; 0) callback.onError(IOException("id âm"))
+            else callback.onSuccess("sản phẩm #$id")
+        }, delayMillis, TimeUnit.MILLISECONDS)
+        return Request {
+            future.cancel(false)
+            log("sdk: request #$id đã hủy")
+        }
+    }
+}
+</code></pre></div>
+<div class="code" data-src="course/p4/coroutines/Bridge.kt#bridge"><div class="file">Bridge.kt</div><pre><code>
+suspend fun FakeSdk.await(id: Int): String = suspendCancellableCoroutine { continuation -&gt;
+    val request = load(id, object : FakeSdk.Callback {
+        override fun onSuccess(value: String) = continuation.resume(value)
+        override fun onError(error: IOException) = continuation.resumeWithException(error)
+    })
+    // Coroutine bị hủy -&gt; báo cho thư viện dừng việc, đừng để nó chạy phí
+    continuation.invokeOnCancellation { request.cancel() }
+}
+</code></pre></div>
+<p>Test hủy sau 50 ms in ra <code>sdk: request #1 đã hủy</code>. Ba quy tắc:</p>
+<ul>
+<li><b>Resume đúng một lần.</b> Lần thứ hai ném <code>IllegalStateException</code>. Resume <i>sau khi đã hủy</i> thì được bỏ qua êm, không cần tự kiểm tra.</li>
+<li><b><code>invokeOnCancellation</code> có thể chạy trên bất kỳ thread nào</b>, đúng lúc callback đang đến. Việc hủy phải thread-safe, ngắn, không ném exception.</li>
+<li><b>Tài nguyên trong kết quả.</b> Nếu giá trị là thứ phải đóng (file, socket), kết quả có thể đến đúng khi coroutine vừa bị hủy và không ai nhận. Dùng dạng <code>continuation.resume(value) { cause, value, context -&gt; value.close() }</code> để đóng trong trường hợp đó.</li>
+</ul>
+<p>Khi callback phát <i>nhiều</i> giá trị thì dùng <code>callbackFlow</code> (bài 2.3).</p>
+
+<h3>Dispatcher bên trong</h3>
+<p>Dispatcher là một <code>ContinuationInterceptor</code>. Trước khi resume, continuation được bọc thành <code>DispatchedContinuation</code>; <code>resumeWith</code> của lớp bọc không chạy mã ngay mà nhét một <code>Runnable</code> vào hàng đợi của dispatcher. Đó là toàn bộ phép “chuyển thread”. <code>Dispatchers.Main</code> nhét vào <code>Handler</code> của main looper; <code>Main.immediate</code> bỏ qua bước này nếu đã ở main.</p>
+<p><code>Default</code> và <code>IO</code> không phải hai thread pool. Cả hai đổ việc vào <b>một</b> <code>CoroutineScheduler</code>. Trong <code>Tasks.kt</code>, số worker cho việc tính toán bằng số nhân (tối thiểu 2). Việc gửi qua <code>IO</code> được đánh dấu là <i>blocking</i>, nên scheduler được phép tạo thêm worker để việc tính toán không bị chiếm chỗ. Trong <code>Dispatcher.kt</code>, <code>Dispatchers.IO</code> chính là <code>UnlimitedIoScheduler.limitedParallelism(max(64, số nhân))</code>.</p>
+<figure class="diagram">
+<svg viewBox="0 0 760 225" width="760" role="img" aria-label="Default và IO cùng dùng một kho thread, khác nhau ở giới hạn số việc chạy cùng lúc">
+<defs><marker id="g3-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8a93a6"/></marker></defs>
+<g font-family="sans-serif"><text x="20" y="22" text-anchor="start" font-size="12" fill="currentColor">Một CoroutineScheduler duy nhất</text><rect x="20" y="35" width="720" height="70" rx="8" fill="#eef0f4" stroke="#8a93a6" stroke-width="2"/><text x="380.0" y="75" text-anchor="middle" font-size="14" fill="#1d2330">worker  worker  worker  worker  …  (tạo dần khi cần)</text><rect x="20" y="150" width="230" height="60" rx="8" fill="#cfe9dc" stroke="#2e7d5b" stroke-width="2"/><text x="135.0" y="175" text-anchor="middle" font-size="13" fill="#1d2330">Dispatchers.Default</text><text x="135.0" y="195" text-anchor="middle" font-size="13" fill="#1d2330">tối đa = số nhân</text><rect x="265" y="150" width="230" height="60" rx="8" fill="#d6e4fb" stroke="#2f6fd6" stroke-width="2"/><text x="380.0" y="175" text-anchor="middle" font-size="13" fill="#1d2330">Dispatchers.IO</text><text x="380.0" y="195" text-anchor="middle" font-size="13" fill="#1d2330">tối đa 64 việc</text><rect x="510" y="150" width="230" height="60" rx="8" fill="#f8e6c4" stroke="#b7791f" stroke-width="2"/><text x="625.0" y="175" text-anchor="middle" font-size="13" fill="#1d2330">IO.limitedParallelism(100)</text><text x="625.0" y="195" text-anchor="middle" font-size="13" fill="#1d2330">tối đa 100, riêng</text><line x1="135" y1="148" x2="135" y2="108" stroke="#8a93a6" stroke-width="2" marker-end="url(#g3-a)"/><line x1="380" y1="148" x2="380" y2="108" stroke="#8a93a6" stroke-width="2" marker-end="url(#g3-a)"/><line x1="625" y1="148" x2="625" y2="108" stroke="#8a93a6" stroke-width="2" marker-end="url(#g3-a)"/></g>
+</svg>
+<figcaption><b>Hình 3.</b> Dispatcher không sở hữu thread riêng; nó là một tấm vé giới hạn việc được vào kho chung.</figcaption>
+</figure>
+<p><code>limitedParallelism(n)</code> không tạo thread. Nó trả về <code>LimitedDispatcher</code>: một hàng đợi riêng và tối đa <code>n</code> “người chạy” mượn thread của dispatcher gốc. Riêng với <code>IO</code> có điều đặc biệt (“elasticity”): <code>IO.limitedParallelism(100)</code> không bị chặn ở 64. Đo thật:</p>
+<div class="code" data-src="course/p4/coroutines/Internals.kt#parallelism"><div class="file">Internals.kt</div><pre><code>
+/** Chạy [tasks] việc chặn 50 ms trên [dispatcher], trả về số việc chạy cùng lúc nhiều nhất. */
+suspend fun peakConcurrency(dispatcher: CoroutineDispatcher, tasks: Int = 200): Int {
+    val running = AtomicInteger()
+    val peak = AtomicInteger()
+    coroutineScope {
+        repeat(tasks) {
+            launch(dispatcher) {
+                peak.accumulateAndGet(running.incrementAndGet(), ::maxOf)
+                Thread.sleep(50) // cố ý chặn thread
+                running.decrementAndGet()
+            }
+        }
+    }
+    return peak.get()
+}
+
+/** IO và Default dùng chung kho thread: đếm thread xuất hiện ở cả hai. */
+suspend fun sharedThreads(): Int {
+    suspend fun namesOn(dispatcher: CoroutineDispatcher): Set&lt;String&gt; {
+        val names = ConcurrentHashMap.newKeySet&lt;String&gt;()
+        coroutineScope {
+            repeat(64) {
+                launch(dispatcher) {
+                    names += threadName()
+                    Thread.sleep(5)
+                }
+            }
+        }
+        return names
+    }
+    return (namesOn(Dispatchers.IO) intersect namesOn(Dispatchers.Default)).size
+}
+</code></pre></div>
+<div class="code terminal"><div class="file">Output thật (JVM, máy 16 nhân)</div><pre><code>
+số nhân: 16
+Default: 16
+IO: 64
+IO.limitedParallelism(4): 4
+IO.limitedParallelism(100): 100
+thread dùng chung giữa IO và Default: 16
+</code></pre></div>
+<p>Số thread dùng chung đổi theo máy và thời điểm; điều quan trọng là nó lớn hơn 0. Cách dùng thực tế: cho mỗi tài nguyên một hạn mức riêng (<code>val dbDispatcher = Dispatchers.IO.limitedParallelism(4)</code>) để một nguồn chậm không nuốt hết 64 chỗ của mọi người. <code>limitedParallelism(1)</code> chạy tuần tự, hữu ích để bảo vệ state không cần khóa; nó tuần tự hóa các <i>đoạn giữa hai điểm tạm dừng</i>, không phải cả coroutine.</p>
+
+<h3>CoroutineContext là một map nhỏ</h3>
+<p>Context là tập các <b>phần tử</b>, mỗi phần tử có một <b>khóa</b>: <code>Job</code>, <code>ContinuationInterceptor</code> (dispatcher), <code>CoroutineName</code>, <code>CoroutineExceptionHandler</code>. Toán tử <code>+</code> gộp hai tập, phần tử bên phải thắng khi trùng khóa. Bản thân một phần tử cũng là context một phần tử, vì thế <code>Job() + Dispatchers.IO</code> viết được.</p>
+<div class="code" data-src="course/p4/coroutines/Internals.kt#context"><div class="file">Internals.kt</div><pre><code>
+/** CoroutineContext là một tập phần tử, tra bằng khóa; `+` ghi đè phần tử cùng khóa. */
+suspend fun contextAsMap(): List&lt;String&gt; {
+    val context = Job() + Dispatchers.Default + CoroutineName("tải")
+    val renamed = context + CoroutineName("lưu")
+    return listOf(
+        "name: ${context[CoroutineName]?.name}",
+        "sau khi +: ${renamed[CoroutineName]?.name}",
+        "dispatcher: ${renamed[ContinuationInterceptor]}",
+        "minusKey(Job) còn Job? ${renamed.minusKey(Job)[Job] != null}",
+        "trong coroutine hiện tại có Job? ${coroutineContext[Job] != null}",
+    )
+}
+
+val requestId = ThreadLocal&lt;String?&gt;()
+
+/** ThreadLocal gắn với thread, coroutine thì đổi thread; asContextElement chép nó theo. */
+suspend fun threadLocalExperiment(): List&lt;String&gt; {
+    val log = mutableListOf&lt;String&gt;()
+    requestId.set("req-1")
+    withContext(Dispatchers.Default) { log += "không có element: ${requestId.get()}" }
+    withContext(Dispatchers.Default + requestId.asContextElement("req-1")) {
+        log += "có element: ${requestId.get()}"
+        delay(10) // có thể resume trên thread khác
+        log += "sau delay: ${requestId.get()}"
+    }
+    requestId.remove()
+    return log
+}
+</code></pre></div>
+<div class="code terminal"><div class="file">Output thật (JVM)</div><pre><code>
+name: tải
+sau khi +: lưu
+dispatcher: Dispatchers.Default
+minusKey(Job) còn Job? false
+trong coroutine hiện tại có Job? true
+
+không có element: null
+có element: req-1
+sau delay: req-1
+</code></pre></div>
+<p>Khi tạo coroutine con, context = context của scope + tham số của builder, rồi thay <code>Job</code> bằng Job mới có cha là Job trong phép cộng. Đó là lý do <code>launch(Job())</code> cắt đứt cây (bài 2.2).</p>
+<p><b><code>ThreadLocal</code></b> gắn giá trị với thread, mà coroutine đổi thread ở mỗi lần resume. <code>asContextElement</code> tạo một <code>ThreadContextElement</code>: mỗi lần coroutine sắp chạy trên một thread, thư viện ghi giá trị vào ThreadLocal, chạy xong đoạn thì trả lại giá trị cũ. Lưu ý chiều đi một phía: gọi <code>threadLocal.set()</code> bên trong coroutine không cập nhật element, lần resume sau giá trị đó mất.</p>
+
+<h3>Cây Job: hủy đi xuống, lỗi đi lên</h3>
+<p>Mỗi <code>Job</code> là một máy trạng thái (New, Active, Completing, Cancelling, Cancelled, Completed) giữ danh sách người nghe, trong đó có các con. Cha ở trạng thái “Completing” khi thân đã chạy xong nhưng còn đợi con.</p>
+<figure class="diagram">
+<svg viewBox="0 0 760 275" width="760" role="img" aria-label="Cây Job: hủy lan xuống, ngoại lệ lan lên">
+<defs><marker id="g4-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8a93a6"/></marker></defs>
+<g font-family="sans-serif"><rect x="290" y="20" width="180" height="44" rx="8" fill="#d6e4fb" stroke="#2f6fd6" stroke-width="2"/><text x="380.0" y="47" text-anchor="middle" font-size="13" fill="#1d2330">scope (Job gốc)</text><rect x="290" y="100" width="180" height="44" rx="8" fill="#cfe9dc" stroke="#2e7d5b" stroke-width="2"/><text x="380.0" y="127" text-anchor="middle" font-size="13" fill="#1d2330">màn hình</text><rect x="120" y="185" width="180" height="44" rx="8" fill="#cfe9dc" stroke="#2e7d5b" stroke-width="2"/><text x="210.0" y="212" text-anchor="middle" font-size="13" fill="#1d2330">tải ảnh</text><rect x="460" y="185" width="180" height="44" rx="8" fill="#cfe9dc" stroke="#2e7d5b" stroke-width="2"/><text x="550.0" y="212" text-anchor="middle" font-size="13" fill="#1d2330">tải chữ</text><line x1="360" y1="64" x2="360" y2="98" stroke="#8a93a6" stroke-width="2" marker-end="url(#g4-a)"/><line x1="330" y1="144" x2="230" y2="183" stroke="#8a93a6" stroke-width="2" marker-end="url(#g4-a)"/><line x1="430" y1="144" x2="530" y2="183" stroke="#8a93a6" stroke-width="2" marker-end="url(#g4-a)"/><line x1="405" y1="98" x2="405" y2="66" stroke="#8a93a6" stroke-width="2" stroke-dasharray="5 4" marker-end="url(#g4-a)"/><line x1="270" y1="183" x2="360" y2="148" stroke="#8a93a6" stroke-width="2" stroke-dasharray="5 4" marker-end="url(#g4-a)"/><text x="140" y="90" text-anchor="middle" font-size="13" fill="currentColor">hủy: đi xuống mọi con</text><text x="620" y="90" text-anchor="middle" font-size="13" fill="currentColor">lỗi: đi lên cha</text><text x="620" y="110" text-anchor="middle" font-size="12" fill="#8a93a6">(childCancelled)</text><text x="140" y="110" text-anchor="middle" font-size="12" fill="#8a93a6">(cancel con)</text><text x="380" y="260" text-anchor="middle" font-size="12" fill="currentColor">CancellationException đi lên thì cha bỏ qua; lỗi khác thì cha bị hủy theo</text></g>
+</svg>
+<figcaption><b>Hình 4.</b> Liền nét là quan hệ cha con dùng để hủy; đứt nét là đường ngoại lệ đi ngược lên.</figcaption>
+</figure>
+<p>Khi một Job chuyển sang Cancelling, <code>JobSupport.notifyCancelling</code> làm hai việc theo thứ tự: báo các con hủy, rồi báo cha (<code>cancelParent</code>). Cha phản ứng trong một hàm ngắn đến bất ngờ:</p>
+<div class="code"><div class="file">JobSupport.kt (mã thư viện)</div><pre><code>
+public open fun childCancelled(cause: Throwable): Boolean {
+    if (cause is CancellationException) return true
+    return cancelImpl(cause) &amp;&amp; handlesException
+}
+</code></pre></div>
+<p>Hai dòng này giải thích gần hết hành vi ở bài 2.2. <code>CancellationException</code> đi lên thì cha nhận là “đã lo” và không làm gì: hủy con không hủy cha. Lỗi khác thì cha tự hủy, hủy luôn anh em, rồi báo tiếp lên ông. <code>SupervisorJob</code> đơn giản là ghi đè hàm này để trả <code>false</code>. Với <code>coroutineScope { }</code>, <code>cancelParent</code> dừng sớm (<code>isScopedCoroutine</code>): lỗi được ném lại cho người gọi thay vì đi lên qua cây.</p>
+<p>Giá trị trả về là “cha đã nhận trách nhiệm xử lý lỗi chưa”. Nó quyết định <code>CoroutineExceptionHandler</code> nào được gọi: chỉ coroutine gốc (hoặc con trực tiếp của supervisor). Test thứ ba ở trên in <code>handler gốc: hỏng</code>: handler đặt ở coroutine con bị phớt lờ.</p>
+<p>Còn bản thân việc hủy vẫn chỉ là đổi trạng thái và đánh thức các continuation hủy được. Thí nghiệm in cây trước và sau khi hủy:</p>
+<div class="code" data-src="course/p4/coroutines/Internals.kt#jobtree"><div class="file">Internals.kt</div><pre><code>
+/** In cây Job: mỗi coroutine là một nút, con nằm trong job.children. */
+fun Job.tree(depth: Int = 0): List&lt;String&gt; {
+    val name = (this as? CoroutineScope)?.coroutineContext?.get(CoroutineName)?.name ?: "gốc"
+    val state = when {
+        isCancelled -&gt; "cancelled"
+        isCompleted -&gt; "completed"
+        else -&gt; "active"
+    }
+    return listOf("  ".repeat(depth) + "$name: $state") + children.flatMap { it.tree(depth + 1) }
+}
+
+suspend fun jobTreeExperiment(): List&lt;String&gt; = coroutineScope {
+    val log = mutableListOf&lt;String&gt;()
+    val root = Job(coroutineContext.job)
+    val scope = CoroutineScope(coroutineContext + root)
+    val screen = scope.launch(CoroutineName("màn hình")) {
+        launch(CoroutineName("tải ảnh")) { delay(10_000) }
+        launch(CoroutineName("tải chữ")) { delay(10_000) }
+    }
+    delay(10)
+    log += root.tree()
+    screen.cancel()
+    log += "--- ngay sau screen.cancel()"
+    log += root.tree()
+    screen.join()
+    log += "--- sau join()"
+    log += root.tree()
+    root.cancel()
+    log
+}
+</code></pre></div>
+<div class="code terminal"><div class="file">Output thật (JVM)</div><pre><code>
+gốc: active
+  màn hình: active
+    tải ảnh: active
+    tải chữ: active
+--- ngay sau screen.cancel()
+gốc: active
+  màn hình: cancelled
+    tải ảnh: cancelled
+    tải chữ: cancelled
+--- sau join()
+gốc: active
+</code></pre></div>
+<p>Ngay sau <code>cancel()</code> các Job đã mang cờ cancelled nhưng còn nằm trong cây, vì các <code>finally</code> chưa chạy. Sau <code>join()</code> chúng được gỡ đi. Vậy <code>cancel()</code> không đợi; cần chắc việc đã dừng thì dùng <code>cancelAndJoin()</code>.</p>
+
+<h3>Flow bên trong: chỉ là lời gọi hàm</h3>
+<p>Bỏ hết trang trí, Flow là hai interface một hàm: <code>Flow.collect(collector)</code> và <code>FlowCollector.emit(value)</code>. <code>flow { }</code> lưu khối lệnh, đến <code>collect</code> mới chạy nó với collector của bạn. <code>map</code> là một Flow mới mà <code>collect</code> của nó collect nguồn, biến đổi, rồi <code>emit</code> tiếp. Không coroutine mới, không hàng đợi:</p>
+<div class="code" data-src="course/p4/coroutines/Internals.kt#flow-threads"><div class="file">Internals.kt</div><pre><code>
+/** flow không có gì ma thuật: emit là lời gọi hàm thẳng vào collector. */
+suspend fun flowThreads(upstream: CoroutineDispatcher?): List&lt;String&gt; {
+    val log = mutableListOf&lt;String&gt;()
+    var numbers: Flow&lt;Int&gt; = flow {
+        for (i in 1..3) {
+            log += "emit $i trên ${threadName()}"
+            emit(i)
+            log += "emit $i trở về"
+        }
+    }.map { it * 10 }
+    if (upstream != null) numbers = numbers.flowOn(upstream)
+    numbers.collect {
+        log += "collect $it trên ${threadName()}"
+    }
+    return log
+}
+</code></pre></div>
+<div class="code terminal"><div class="file">Output thật (JVM): flow thường, rồi flowOn(Default)</div><pre><code>
+emit 1 trên Test worker
+collect 10 trên Test worker
+emit 1 trở về
+emit 2 trên Test worker
+collect 20 trên Test worker
+emit 2 trở về
+...
+
+emit 1 trên DefaultDispatcher-worker-1
+emit 1 trở về
+emit 2 trên DefaultDispatcher-worker-1
+emit 2 trở về
+emit 3 trên DefaultDispatcher-worker-1
+emit 3 trở về
+collect 10 trên Test worker
+collect 20 trên Test worker
+collect 30 trên Test worker
+</code></pre></div>
+<p>Ở bản đầu, <code>emit</code> chỉ trở về sau khi <code>collect</code> xử lý xong: người phát tự động đi theo tốc độ người nhận. Đó là <b>backpressure</b> (áp lực ngược) miễn phí, nhờ suspend. Ở bản sau, <code>emit</code> trở về ngay, hai bên chạy độc lập.</p>
+<p>Vì collector được gọi thẳng, <code>flow { }</code> có một <b>bất biến</b>: phải emit trong đúng context đang collect. <code>SafeCollector</code> kiểm tra điều đó:</p>
+<div class="code" data-src="/app/src/test/java/com/example/myapplication/course/p4/CoroutinesInternalsTest.kt#invariant-test"><div class="file">CoroutinesInternalsTest.kt</div><pre><code>
+@Test
+fun `emit tu context khac bi SafeCollector chan`() = runBlocking {
+    val wrong = flow { withContext(Dispatchers.Default) { emit(1) } }
+    val error = assertThrows(IllegalStateException::class.java) {
+        runBlocking { wrong.collect {} }
+    }
+    println("--- invariant")
+    println(error.message)
+}
+</code></pre></div>
+<div class="code terminal"><div class="file">Output thật (JVM, rút gọn địa chỉ object)</div><pre><code>
+Flow invariant is violated:
+    Flow was collected in [..., BlockingCoroutine{Active}, BlockingEventLoop],
+    but emission happened in [..., DispatchedCoroutine{Active}, Dispatchers.Default].
+    Please refer to 'flow' documentation or use 'flowOn' instead
+</code></pre></div>
+
+<h3>flowOn, channel và operator fusion</h3>
+<p><code>flowOn</code> không thể “đổi thread” giữa chừng một chuỗi lời gọi. Nó chạy phần <i>phía trên</i> trong một coroutine khác và chuyển giá trị qua <code>Channel</code>, một hàng đợi có suspend ở hai đầu. <code>buffer()</code> cũng vậy, chỉ khác là không đổi dispatcher.</p>
+<figure class="diagram">
+<svg viewBox="0 0 720 240" width="720" role="img" aria-label="Flow thường chạy trong một coroutine; flowOn và buffer tách thành hai coroutine nối bằng Channel">
+<defs><marker id="g5-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8a93a6"/></marker></defs>
+<g font-family="sans-serif"><text x="20" y="22" text-anchor="start" font-size="12" fill="currentColor">flow thường: emit gọi thẳng vào collect, cùng coroutine</text><rect x="20" y="35" width="160" height="50" rx="8" fill="#cfe9dc" stroke="#2e7d5b" stroke-width="2"/><text x="100.0" y="65" text-anchor="middle" font-size="13" fill="#1d2330">flow { emit }</text><line x1="180" y1="60" x2="268" y2="60" stroke="#8a93a6" stroke-width="2" marker-end="url(#g5-a)"/><rect x="270" y="35" width="160" height="50" rx="8" fill="#cfe9dc" stroke="#2e7d5b" stroke-width="2"/><text x="350.0" y="65" text-anchor="middle" font-size="13" fill="#1d2330">map</text><line x1="430" y1="60" x2="518" y2="60" stroke="#8a93a6" stroke-width="2" marker-end="url(#g5-a)"/><rect x="520" y="35" width="160" height="50" rx="8" fill="#cfe9dc" stroke="#2e7d5b" stroke-width="2"/><text x="600.0" y="65" text-anchor="middle" font-size="13" fill="#1d2330">collect { }</text><text x="20" y="125" text-anchor="start" font-size="12" fill="currentColor">flowOn / buffer: hai coroutine, ở giữa là một Channel</text><rect x="20" y="140" width="200" height="60" rx="8" fill="#f8e6c4" stroke="#b7791f" stroke-width="2"/><text x="120.0" y="165" text-anchor="middle" font-size="13" fill="#1d2330">coroutine A</text><text x="120.0" y="185" text-anchor="middle" font-size="13" fill="#1d2330">flow, map</text><line x1="220" y1="170" x2="278" y2="170" stroke="#8a93a6" stroke-width="2" marker-end="url(#g5-a)"/><rect x="280" y="140" width="160" height="60" rx="8" fill="#d6e4fb" stroke="#2f6fd6" stroke-width="2"/><text x="360.0" y="165" text-anchor="middle" font-size="13" fill="#1d2330">Channel</text><text x="360.0" y="185" text-anchor="middle" font-size="13" fill="#1d2330">đệm 64</text><line x1="440" y1="170" x2="498" y2="170" stroke="#8a93a6" stroke-width="2" marker-end="url(#g5-a)"/><rect x="500" y="140" width="200" height="60" rx="8" fill="#cfe9dc" stroke="#2e7d5b" stroke-width="2"/><text x="600.0" y="165" text-anchor="middle" font-size="13" fill="#1d2330">coroutine B</text><text x="600.0" y="185" text-anchor="middle" font-size="13" fill="#1d2330">collect</text><text x="250" y="225" text-anchor="middle" font-size="12" fill="#8a93a6">send treo khi đầy</text><text x="470" y="225" text-anchor="middle" font-size="12" fill="#8a93a6">receive treo khi rỗng</text></g>
+</svg>
+<figcaption><b>Hình 5.</b> Chỉ khi có flowOn hoặc buffer mới xuất hiện coroutine thứ hai và hàng đợi.</figcaption>
+</figure>
+<p>Nếu mỗi toán tử tạo một channel riêng thì <code>flowOn(IO).buffer(10)</code> sẽ có hai coroutine và hai hàng đợi. Thư viện tránh điều đó bằng <b>operator fusion</b> (gộp toán tử): kết quả của <code>flowOn</code>/<code>buffer</code> là <code>ChannelFlow</code>, hiện thực <code>FusibleFlow</code>; toán tử kế tiếp gọi <code>fuse(...)</code> để sửa cấu hình thay vì bọc thêm. <code>toString</code> cho thấy cấu hình sau khi gộp:</p>
+<div class="code" data-src="/app/src/test/java/com/example/myapplication/course/p4/CoroutinesInternalsTest.kt#fusion-test"><div class="file">CoroutinesInternalsTest.kt</div><pre><code>
+@Test
+fun `cac toan tu dem duoc gop lam mot`() {
+    val source = flow { emit(1) }
+    show(
+        "fusion", listOf(
+            source.flowOn(Dispatchers.IO).buffer(10).toString(),
+            source.buffer(10).buffer(20).toString(),
+            source.flowOn(Dispatchers.IO).flowOn(Dispatchers.Default).toString(),
+            source.buffer(Channel.UNLIMITED).conflate().toString(),
+        ).map { it.substringAfter(" -&gt; ") }
+    )
+}
+</code></pre></div>
+<div class="code terminal"><div class="file">Output thật (JVM), theo thứ tự bốn dòng trên</div><pre><code>
+ChannelFlowOperatorImpl[context=Dispatchers.IO, capacity=10]
+ChannelFlowOperatorImpl[capacity=30]
+ChannelFlowOperatorImpl[context=Dispatchers.IO]
+ChannelFlowOperatorImpl[capacity=0, onBufferOverflow=DROP_OLDEST]
+</code></pre></div>
+<p>Đọc ra ba luật: hai <code>buffer</code> thì cộng dung lượng; hai <code>flowOn</code> thì <b>cái đầu tiên</b> (gần nguồn) thắng, cái sau chỉ áp cho những gì nằm giữa (ở đây không có gì); <code>conflate()</code> là <code>buffer(CONFLATED)</code>, tức “chỉ giữ giá trị mới nhất”, và ghi đè cấu hình đệm trước đó. Khi không chỉ định, dung lượng đệm mặc định là 64. Một đường tắt nữa: <code>flowOn</code> chỉ thêm phần tử không phải dispatcher (ví dụ <code>CoroutineName</code>) thì không tạo channel.</p>
+
+<h3>Backpressure: bốn câu trả lời</h3>
+<p>Khi người phát nhanh hơn người xử lý, bạn phải chọn: bắt người phát chờ, xếp hàng, vứt bớt, hay bỏ việc đang làm dở.</p>
+<div class="code" data-src="course/p4/coroutines/Internals.kt#backpressure"><div class="file">Internals.kt</div><pre><code>
+enum class Strategy { NONE, BUFFER, CONFLATE, LATEST }
+
+/** Phát 5 giá trị, mỗi 100 ms một cái; xử lý mỗi cái mất 300 ms. */
+suspend fun backpressure(strategy: Strategy, now: () -&gt; Long): String {
+    val source = flow {
+        for (i in 1..5) {
+            delay(100)
+            emit(i)
+        }
+    }
+    val done = mutableListOf&lt;Int&gt;()
+    val start = now()
+    suspend fun slow(value: Int) {
+        delay(300)
+        done += value
+    }
+    when (strategy) {
+        Strategy.NONE -&gt; source.collect { slow(it) }
+        Strategy.BUFFER -&gt; source.buffer().collect { slow(it) }
+        Strategy.CONFLATE -&gt; source.conflate().collect { slow(it) }
+        Strategy.LATEST -&gt; source.collectLatest { slow(it) }
+    }
+    return "${strategy.name}: xử lý $done, ${now() - start} ms"
+}
+</code></pre></div>
+<div class="code terminal"><div class="file">Output thật (runTest, thời gian ảo)</div><pre><code>
+NONE: xử lý [1, 2, 3, 4, 5], 2000 ms
+BUFFER: xử lý [1, 2, 3, 4, 5], 1600 ms
+CONFLATE: xử lý [1, 3, 5], 1000 ms
+LATEST: xử lý [5], 800 ms
+</code></pre></div>
+<figure class="diagram">
+<svg viewBox="0 0 780 205" width="780" role="img" aria-label="Dòng thời gian của bốn chiến lược: collect thường, buffer, conflate, collectLatest">
+<defs><marker id="g6-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8a93a6"/></marker></defs>
+<g font-family="sans-serif"><text x="100" y="39" text-anchor="end" font-size="12" fill="currentColor">NONE</text><rect x="110.0" y="20" width="118.0" height="28" rx="8" fill="#eef0f4" stroke="#8a93a6" stroke-width="2"/><text x="169.0" y="39" text-anchor="middle" font-size="12" fill="#1d2330">1</text><rect x="230.0" y="20" width="118.0" height="28" rx="8" fill="#eef0f4" stroke="#8a93a6" stroke-width="2"/><text x="289.0" y="39" text-anchor="middle" font-size="12" fill="#1d2330">2</text><rect x="350.0" y="20" width="118.0" height="28" rx="8" fill="#eef0f4" stroke="#8a93a6" stroke-width="2"/><text x="409.0" y="39" text-anchor="middle" font-size="12" fill="#1d2330">3</text><rect x="470.0" y="20" width="118.0" height="28" rx="8" fill="#eef0f4" stroke="#8a93a6" stroke-width="2"/><text x="529.0" y="39" text-anchor="middle" font-size="12" fill="#1d2330">4</text><rect x="590.0" y="20" width="118.0" height="28" rx="8" fill="#eef0f4" stroke="#8a93a6" stroke-width="2"/><text x="649.0" y="39" text-anchor="middle" font-size="12" fill="#1d2330">5</text><text x="100" y="79" text-anchor="end" font-size="12" fill="currentColor">BUFFER</text><rect x="140.0" y="60" width="88.0" height="28" rx="8" fill="#d6e4fb" stroke="#2f6fd6" stroke-width="2"/><text x="184.0" y="79" text-anchor="middle" font-size="12" fill="#1d2330">1</text><rect x="230.0" y="60" width="88.0" height="28" rx="8" fill="#d6e4fb" stroke="#2f6fd6" stroke-width="2"/><text x="274.0" y="79" text-anchor="middle" font-size="12" fill="#1d2330">2</text><rect x="320.0" y="60" width="88.0" height="28" rx="8" fill="#d6e4fb" stroke="#2f6fd6" stroke-width="2"/><text x="364.0" y="79" text-anchor="middle" font-size="12" fill="#1d2330">3</text><rect x="410.0" y="60" width="88.0" height="28" rx="8" fill="#d6e4fb" stroke="#2f6fd6" stroke-width="2"/><text x="454.0" y="79" text-anchor="middle" font-size="12" fill="#1d2330">4</text><rect x="500.0" y="60" width="88.0" height="28" rx="8" fill="#d6e4fb" stroke="#2f6fd6" stroke-width="2"/><text x="544.0" y="79" text-anchor="middle" font-size="12" fill="#1d2330">5</text><text x="100" y="119" text-anchor="end" font-size="12" fill="currentColor">CONFLATE</text><rect x="140.0" y="100" width="88.0" height="28" rx="8" fill="#cfe9dc" stroke="#2e7d5b" stroke-width="2"/><text x="184.0" y="119" text-anchor="middle" font-size="12" fill="#1d2330">1</text><rect x="230.0" y="100" width="88.0" height="28" rx="8" fill="#cfe9dc" stroke="#2e7d5b" stroke-width="2"/><text x="274.0" y="119" text-anchor="middle" font-size="12" fill="#1d2330">3</text><rect x="320.0" y="100" width="88.0" height="28" rx="8" fill="#cfe9dc" stroke="#2e7d5b" stroke-width="2"/><text x="364.0" y="119" text-anchor="middle" font-size="12" fill="#1d2330">5</text><text x="100" y="159" text-anchor="end" font-size="12" fill="currentColor">LATEST</text><rect x="140.0" y="140" width="28.0" height="28" rx="8" fill="#f6d5d0" stroke="#c0392b" stroke-width="2"/><text x="154.0" y="159" text-anchor="middle" font-size="12" fill="#1d2330">1</text><rect x="170.0" y="140" width="28.0" height="28" rx="8" fill="#f6d5d0" stroke="#c0392b" stroke-width="2"/><text x="184.0" y="159" text-anchor="middle" font-size="12" fill="#1d2330">2</text><rect x="200.0" y="140" width="28.0" height="28" rx="8" fill="#f6d5d0" stroke="#c0392b" stroke-width="2"/><text x="214.0" y="159" text-anchor="middle" font-size="12" fill="#1d2330">3</text><rect x="230.0" y="140" width="28.0" height="28" rx="8" fill="#f6d5d0" stroke="#c0392b" stroke-width="2"/><text x="244.0" y="159" text-anchor="middle" font-size="12" fill="#1d2330">4</text><rect x="260.0" y="140" width="88.0" height="28" rx="8" fill="#cfe9dc" stroke="#2e7d5b" stroke-width="2"/><text x="304.0" y="159" text-anchor="middle" font-size="12" fill="#1d2330">5</text><text x="110.0" y="195" text-anchor="middle" font-size="11" fill="#8a93a6">0</text><text x="260.0" y="195" text-anchor="middle" font-size="11" fill="#8a93a6">500</text><text x="410.0" y="195" text-anchor="middle" font-size="11" fill="#8a93a6">1000</text><text x="560.0" y="195" text-anchor="middle" font-size="11" fill="#8a93a6">1500</text><text x="710.0" y="195" text-anchor="middle" font-size="11" fill="#8a93a6">2000</text><text x="760" y="195" text-anchor="middle" font-size="11" fill="#8a93a6">ms</text></g>
+</svg>
+<figcaption><b>Hình 6.</b> Cùng nguồn 100 ms và người xử lý 300 ms: chờ, xếp hàng, bỏ bớt, hoặc hủy làm lại. Ô đỏ là việc bị hủy.</figcaption>
+</figure>
+<p><code>BUFFER</code> không làm người xử lý nhanh hơn, chỉ cho người phát làm song song. Nếu nguồn nhanh hơn mãi mãi, đệm đầy và người phát lại phải chờ. <code>conflate</code> hợp với dữ liệu mà bản mới làm bản cũ vô nghĩa (vị trí, tiến độ). <code>collectLatest</code> hợp với việc đắt và lỗi thời khi có đầu vào mới (tìm kiếm), nhưng nếu nguồn phát liên tục nhanh hơn thời gian xử lý thì không việc nào xong. <code>StateFlow</code> (bài 2.3) vốn đã conflate, nên thêm <code>conflate()</code> vào nó không có tác dụng.</p>
+
+<h2>2. Thực hành từng bước</h2>
+<ol class="steps">
+<li><b>Mã để đọc bytecode.</b> Tạo <code>course/p4/coroutines/Cps.kt</code> với ba hàm và <code>SummaryMachine</code> (đã xem ở trên). Build, chạy lệnh <code>javap</code>, đối chiếu từng đoạn của máy viết tay với bytecode: <code>label</code> ↔ <code>label</code>, <code>savedUser</code> ↔ <code>L$0</code>, <code>result</code> ↔ <code>result</code>.</li>
+<li><b>Cầu nối callback.</b> <code>Bridge.kt</code>: SDK giả chạy trên thread riêng và hủy được, rồi hàm <code>await</code> 10 dòng.</li>
+<li><b>Các thí nghiệm.</b> <code>Internals.kt</code>. Mỗi hàm trả về chuỗi hoặc danh sách để test và màn hình dùng chung; hàm backpressure nhận đồng hồ <code>now</code> làm tham số nên test dùng được thời gian ảo.</li>
+<li><b>Test và đọc output.</b>
+<div class="code terminal"><div class="file">Terminal</div><pre><code>
+./gradlew :app:testDebugUnitTest --tests "com.example.myapplication.course.p4.CoroutinesInternalsTest"
+</code></pre></div>
+Output của <code>println</code> nằm trong <code>app/build/test-results/testDebugUnitTest/*.xml</code>, hoặc xem thẳng trong Android Studio.</li>
+<li><b>Ba màn hình demo</b> trong <code>Demos.kt</code>: máy trạng thái bấm từng bước, cầu nối có nút hủy, cây Job cùng backpressure.
+<div class="code" data-src="course/p4/coroutines/Demos.kt"><div class="file">Demos.kt</div><pre><code>
+package com.example.myapplication.course.p4.coroutines
+
+import android.os.SystemClock
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.unit.dp
+import kotlin.coroutines.Continuation
+import kotlin.coroutines.EmptyCoroutineContext
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.launch
+
+@Composable
+private fun Screen(title: String, content: @Composable ColumnScope.() -&gt; Unit) {
+    Scaffold { insets -&gt;
+        Column(
+            Modifier.fillMaxSize().padding(insets).padding(16.dp)
+                .verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(title, style = MaterialTheme.typography.titleLarge)
+            content()
+        }
+    }
+}
+
+@Composable
+private fun Lines(lines: List&lt;String&gt;) = Column {
+    lines.forEach { Text(it, fontFamily = FontFamily.Monospace) }
+}
+
+/** Một lần chạy của state machine viết tay; mỗi lần bấm là một lần "server trả lời". */
+private class Run {
+    val log = mutableStateListOf&lt;String&gt;()
+    var step by mutableIntStateOf(0)
+    private val user = Gate()
+    private val orders = Gate()
+    private val machine = SummaryMachine(
+        user, orders,
+        Continuation(EmptyCoroutineContext) { log += "completion nhận: ${it.getOrNull()}" },
+    ) { log += it }
+
+    init {
+        val first = machine.invokeSuspend()
+        log += "trả về $first"
+    }
+
+    fun answer() {
+        if (step == 0) user.open("user7") else orders.open(5)
+        step++
+    }
+}
+
+@Composable
+fun StateMachineDemo() {
+    var run by remember { mutableStateOf(Run()) }
+    Screen("State machine viết tay") {
+        Lines(run.log)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(onClick = { run.answer() }, enabled = run.step &lt; 2) { Text("Server trả lời") }
+            OutlinedButton(onClick = { run = Run() }) { Text("Làm lại") }
+        }
+    }
+}
+
+@Composable
+fun BridgeDemo() {
+    val log = remember { mutableStateListOf&lt;String&gt;() }
+    val scope = rememberCoroutineScope()
+    var job by remember { mutableStateOf&lt;Job?&gt;(null) }
+    val sdk = remember { FakeSdk { log += it } }
+
+    fun load(id: Int) {
+        job = scope.launch {
+            log += "chờ #$id…"
+            try {
+                log += "nhận: ${sdk.await(id)}"
+            } catch (e: CancellationException) {
+                log += "coroutine bị hủy"
+                throw e
+            } catch (e: java.io.IOException) {
+                log += "lỗi: ${e.message}"
+            }
+        }
+    }
+    LaunchedEffect(Unit) { load(1) }
+
+    Screen("Callback thành suspend") {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(onClick = { load(2) }) { Text("Tải") }
+            OutlinedButton(onClick = { job?.cancel() }) { Text("Hủy") }
+            OutlinedButton(onClick = { load(-1) }) { Text("Lỗi") }
+        }
+        Lines(log)
+    }
+}
+
+@Composable
+fun FlowInternalsDemo() {
+    var round by remember { mutableIntStateOf(1) }
+    val results = remember { mutableStateListOf&lt;String&gt;() }
+    val tree = remember { mutableStateListOf&lt;String&gt;() }
+    LaunchedEffect(round) {
+        results.clear()
+        tree.clear()
+        tree += jobTreeExperiment()
+        // Chạy song song cho đỡ phải chờ; in ra theo đúng thứ tự
+        Strategy.entries.map { async { backpressure(it, SystemClock::elapsedRealtime) } }
+            .forEach { results += it.await() }
+    }
+    Screen("Cây Job và backpressure") {
+        Lines(tree)
+        Text("Phát mỗi 100 ms, xử lý 300 ms", style = MaterialTheme.typography.titleMedium)
+        Lines(results)
+        Button(onClick = { round++ }) { Text("Chạy lại") }
+    }
+}
+</code></pre></div></li>
+<li><b>Đăng ký</b> ba id <code>0402-state-machine</code>, <code>0402-bridge</code>, <code>0402-flow</code> trong <code>Lesson0402.kt</code>.</li>
+</ol>
+
+<h2>3. Chạy thử</h2>
+<div class="code terminal"><div class="file">Terminal</div><pre><code>
+./gradlew installDebug
+adb shell am start -n com.example.myapplication/.MainActivity --es demo 0402-state-machine
+</code></pre></div>
+<div class="phones">
+<figure class="phone-wrap"><div class="phone"><img src="../assets/img/0402-state-machine.png" alt="Log của state machine viết tay đang dừng ở label 0"></div><figcaption><b>Hình 7.</b> Máy đang “ngủ” sau label 0.<br><code>0402-state-machine</code></figcaption></figure>
+<figure class="phone-wrap"><div class="phone"><img src="../assets/img/0402-bridge.png" alt="Demo bọc callback thành suspend: ba nút Tải, Hủy, Lỗi và log chờ #1, nhận sản phẩm #1"></div><figcaption><b>Hình 8.</b> Callback thành suspend: lượt tải #1 tự chạy lúc mở.<br><code>0402-bridge</code></figcaption></figure>
+<figure class="phone-wrap"><div class="phone"><img src="../assets/img/0402-flow.png" alt="Cây Job và kết quả bốn chiến lược backpressure"></div><figcaption><b>Hình 9.</b> Cây Job và backpressure.<br><code>0402-flow</code></figcaption></figure>
+</div>
+<video src="../assets/video/0402-bridge.mp4" controls muted loop playsinline></video>
+<p>Màn thứ nhất: mỗi lần bấm “Server trả lời” là một lần <code>resume</code>; xem <code>label</code> tăng. Màn thứ hai: bấm “Tải” rồi “Hủy” trước 1,5 giây, log phải có cả <code>sdk: request #2 đã hủy</code> lẫn <code>coroutine bị hủy</code>. Màn thứ ba chạy trên thiết bị nên thời gian lệch vài mili giây so với thời gian ảo, nhưng danh sách được xử lý phải giống.</p>
+<p>Thử nghiệm: trong <code>Bridge.kt</code> xóa dòng <code>invokeOnCancellation</code> rồi bấm Hủy. Coroutine vẫn dừng ngay, nhưng dòng “sdk: … đã hủy” biến mất: SDK vẫn làm nốt một việc không ai cần.</p>
+
+<h2>4. Lỗi thường gặp</h2>
+<details class="error"><summary><code>IllegalStateException: Already resumed, but proposed with update …</code></summary><p>Callback được gọi nhiều hơn một lần (listener cập nhật vị trí, chẳng hạn) hoặc cả <code>onSuccess</code> lẫn <code>onError</code> cùng chạy. Nhiều giá trị thì dùng <code>callbackFlow</code>; API lỗi thì tự chặn lần gọi thứ hai.</p></details>
+<details class="error"><summary><code>Flow invariant is violated: Flow was collected in … but emission happened in …</code></summary><p>Gọi <code>emit</code> bên trong <code>withContext</code> hoặc trong coroutine khác. Bỏ <code>withContext</code>, dùng <code>flowOn</code> bên ngoài; nguồn thật sự phát từ nhiều coroutine thì dùng <code>channelFlow</code>.</p></details>
+<details class="error"><summary>Hủy rồi mà hàm suspend tự viết không dừng</summary><p>Bạn dùng <code>suspendCoroutine</code>. Đổi sang <code>suspendCancellableCoroutine</code> và thêm <code>invokeOnCancellation</code>.</p></details>
+<details class="error"><summary><code>CoroutineExceptionHandler</code> không được gọi, app vẫn crash</summary><p>Handler gắn vào coroutine con. Con chuyển lỗi cho cha, không hỏi handler của mình. Đặt handler ở scope hoặc ở <code>launch</code> ngoài cùng, hoặc bắt bằng <code>try/catch</code> ngay trong coroutine. Với <code>async</code> gốc, lỗi nằm trong <code>Deferred</code> và handler cũng không được gọi.</p></details>
+<details class="error"><summary><code>flowOn</code> đặt rồi mà <code>collect</code> vẫn chạy trên main</summary><p>Đúng thiết kế: <code>flowOn</code> chỉ tác động lên phía <i>trên</i> nó. Muốn xử lý nặng chạy nền thì đưa nó vào <code>map</code>/<code>onEach</code> đứng trước <code>flowOn</code>.</p></details>
+<details class="error"><summary>Giá trị ThreadLocal thành <code>null</code> sau một <code>delay</code></summary><p>Coroutine resume trên thread khác. Bọc bằng <code>asContextElement</code>, và đổi giá trị bằng <code>withContext(threadLocal.asContextElement(mới))</code> thay vì <code>set()</code>.</p></details>
+
+<h2>5. Bài tập</h2>
+<div class="exercise"><div class="lv">Dễ</div><p>Cho chuỗi sau, đoán thread của từng dòng rồi chạy kiểm tra: <code>flow { A; emit(1) }.map { B }.flowOn(Dispatchers.Default).map { C }.collect { D }</code> (gọi từ test).</p>
+<details><summary>Gợi ý</summary><p><code>flowOn</code> chia chuỗi làm hai nửa.</p></details>
+<details><summary>Lời giải</summary><p><code>A</code>, <code>B</code> trên <code>DefaultDispatcher-worker-*</code>; <code>C</code>, <code>D</code> trên thread gọi test (<code>Test worker</code>). Kiểm tra bằng cách in <code>Thread.currentThread().name</code> ở bốn chỗ trong <code>runBlocking</code>.</p></details></div>
+<div class="exercise"><div class="lv">Trung bình</div><p>Gọi song song hai SDK: <code>slow.await(1)</code> (5 giây) và <code>fast.await(-1)</code> (100 ms, luôn lỗi). Đảm bảo khi cái nhanh hỏng thì request chậm bị hủy ở tầng SDK.</p>
+<details><summary>Gợi ý</summary><p>Structured concurrency đã làm hộ, nếu bạn đặt đúng scope.</p></details>
+<details><summary>Lời giải</summary><div class="code"><div class="file">Kotlin</div><pre><code>
+val log = mutableListOf&lt;String&gt;()
+val fast = FakeSdk(delayMillis = 100) { log += it }
+val slow = FakeSdk(delayMillis = 5_000) { log += it }
+val error = runCatching {
+    coroutineScope {
+        val x = async { slow.await(1) }
+        val y = async { fast.await(-1) }
+        x.await() + y.await()
+    }
+}.exceptionOrNull()
+// error là IOException("id âm"), log = [sdk: request #1 đã hủy]
+</code></pre></div><p><code>y</code> hỏng → <code>childCancelled</code> làm scope hủy → <code>x</code> bị hủy → <code>invokeOnCancellation</code> chạy. Thay bằng <code>supervisorScope</code> và xem request chậm chạy đến cùng.</p></details></div>
+<div class="exercise"><div class="lv">Khó</div><p>Không dùng <code>kotlinx.coroutines</code>, viết <code>fun &lt;T&gt; runSuspend(block: suspend () -&gt; T): T</code> chặn thread hiện tại đến khi <code>block</code> xong. Đây là bản tí hon của <code>runBlocking</code>.</p>
+<details><summary>Gợi ý</summary><p><code>block.startCoroutine(completion)</code> trong <code>kotlin.coroutines</code>, và một <code>CountDownLatch</code>.</p></details>
+<details><summary>Lời giải</summary><div class="code"><div class="file">Kotlin</div><pre><code>
+fun &lt;T&gt; runSuspend(block: suspend () -&gt; T): T {
+    val latch = CountDownLatch(1)
+    var outcome: Result&lt;T&gt;? = null
+    block.startCoroutine(Continuation(EmptyCoroutineContext) {
+        outcome = it
+        latch.countDown()
+    })
+    latch.await()
+    return outcome!!.getOrThrow()
+}
+
+@Test fun run() {
+    val sdk = FakeSdk(delayMillis = 100) {}
+    assertEquals("sản phẩm #1 + sản phẩm #2",
+        runSuspend { sdk.await(1) + " + " + sdk.await(2) })
+}
+</code></pre></div><p>Hạn chế so với <code>runBlocking</code>: context rỗng nên không có dispatcher, mã sau mỗi lần resume chạy trên thread của SDK; không có event loop, không có cây Job. Thử in tên thread sau <code>await</code> để thấy.</p></details></div>
+
+<h2>6. Tự kiểm tra</h2>
+<ul class="checklist">
+<li><label><input type="checkbox"> Tôi giải thích được vì sao hàm suspend trả về <code>Object</code> và <code>COROUTINE_SUSPENDED</code> dùng để làm gì.</label></li>
+<li><label><input type="checkbox"> Tôi chỉ ra được trong <code>javap</code> chỗ cất biến và chỗ nhảy theo <code>label</code>.</label></li>
+<li><label><input type="checkbox"> Tôi bọc được một API callback hủy được, resume đúng một lần.</label></li>
+<li><label><input type="checkbox"> Tôi nói được <code>Default</code>, <code>IO</code>, <code>limitedParallelism</code> liên quan nhau ra sao.</label></li>
+<li><label><input type="checkbox"> Tôi giải thích được hủy và ngoại lệ bằng <code>childCancelled</code>.</label></li>
+<li><label><input type="checkbox"> Tôi biết toán tử nào tạo channel và chúng được gộp thế nào.</label></li>
+<li><label><input type="checkbox"> Tôi chọn được giữa buffer, conflate và collectLatest cho một bài toán cụ thể.</label></li>
+</ul>
+
+<div class="pager" id="pager"></div>
+</main>
+<script src="../assets/course.js"></script>
+</body>
+</html>

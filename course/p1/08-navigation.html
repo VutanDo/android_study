@@ -1,0 +1,737 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bài 1.8 · Navigation Compose — Khóa học Android</title>
+<link rel="stylesheet" href="../assets/style.css">
+<style>
+figure.diagram svg text { font-family: var(--font); }
+.code .file { padding-right: 90px; }
+</style>
+</head>
+<body data-root="../" data-lesson="0108">
+<nav class="sidebar" id="sidebar"></nav>
+<main>
+  <div class="breadcrumb">Phần 1 · Cơ bản › Bài 8</div>
+  <h1>Navigation Compose</h1>
+  <p class="lead">App thật có nhiều màn hình. Bài này dạy bạn chuyển màn, quay lại đúng chỗ, gửi dữ liệu giữa các màn và làm thanh điều hướng dưới đáy — và quan trọng hơn: hiểu thứ đang xảy ra bên dưới mỗi lần bấm.</p>
+  <div class="meta"><span class="tag">Cơ bản</span><span class="tag">⏱ 75 phút</span></div>
+
+  <div class="goals">
+    <h3>🎯 Sau bài này bạn sẽ</h3>
+    <ul>
+      <li>Vẽ được <b>back stack</b> (ngăn xếp màn hình) sau một chuỗi thao tác, và giải thích vai trò của <code>NavController</code>, <code>NavHost</code>.</li>
+      <li>Khai báo route an toàn kiểu (type-safe) bằng <code>@Serializable</code>, truyền tham số và đọc bằng <code>toRoute()</code>.</li>
+      <li>Giải thích được vì sao nên truyền id chứ không truyền cả object.</li>
+      <li>Dùng đúng <code>popUpTo</code>, <code>launchSingleTop</code>, <code>saveState</code>/<code>restoreState</code>.</li>
+      <li>Làm <code>NavigationBar</code> ba tab, mỗi tab giữ được trạng thái, và biết deep link là gì.</li>
+    </ul>
+  </div>
+
+  <h2>1. Khái niệm</h2>
+  <h3>Vấn đề: một biến <code>screen</code> không đủ</h3>
+  <p>Với kiến thức từ <a href="05-state.html">bài 1.5</a>, bạn có thể "chuyển màn" mà không cần thư viện nào: giữ một state rồi dùng <code>when</code>.</p>
+  <div class="code"><div class="file">Cách ngây thơ</div><pre><code>
+var screen by rememberSaveable { mutableStateOf("home") }
+when (screen) {
+    "home" -&gt; HomeScreen(onOpenProfile = { screen = "profile" })
+    "profile" -&gt; ProfileScreen(onEditAddress = { screen = "address" })
+    "address" -&gt; AddressScreen()
+}
+</code></pre></div>
+  <p>Chạy được, cho đến khi người dùng bấm <b>Back</b>. Hệ thống không biết gì về biến <code>screen</code> của bạn, nên Back đóng luôn Activity: người dùng đang ở màn sửa địa chỉ thì bị văng ra ngoài app. Bạn có thể vá bằng <code>BackHandler</code> và một bảng "từ màn nào thì về màn nào", nhưng bảng đó sai ngay khi cùng một màn được mở từ hai nơi. Bạn còn phải tự lo: giữ vị trí cuộn của màn cũ, hiệu ứng chuyển cảnh, khôi phục sau khi xoay máy, mở thẳng một màn từ đường link.</p>
+  <p>Điều còn thiếu là <b>lịch sử</b>. Không chỉ "đang ở đâu" mà "đã đi qua những đâu". Cấu trúc hợp với lịch sử là <b>ngăn xếp</b> (stack): vào sau, ra trước, giống chồng đĩa. Mở màn mới là đặt thêm một chiếc đĩa lên trên; Back là nhấc chiếc trên cùng ra. Chồng đó gọi là <b>back stack</b>. Ví von này đúng ở chỗ thứ tự vào ra, nhưng sai ở một điểm: "chiếc đĩa" không chỉ là tên màn hình, nó còn mang theo tham số và dữ liệu tạm của màn đó (xem Hình 4).</p>
+  <figure class="diagram">
+<svg viewBox="0 0 720 230" width="720" role="img" aria-label="Không có navigation: một biến quyết định màn hình; có navigation: một chồng các màn hình">
+<defs><marker id="f1-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8a93a6"/></marker></defs>
+<g font-family="sans-serif">
+<text x="175" y="22" text-anchor="middle" font-size="14" fill="currentColor" font-weight="700">Cách ngây thơ: một biến</text>
+<rect x="95" y="40" width="160" height="44" rx="9" fill="#d6e4fb" stroke="#2f6fd6" stroke-width="2"/>
+<text x="175.0" y="67.0" text-anchor="middle" font-size="13" fill="#1d2330">var screen</text>
+<path d="M175,84 L175,108" fill="none" stroke="#8a93a6" stroke-width="2" marker-end="url(#f1-a)"/>
+<rect x="40" y="112" width="270" height="44" rx="9" fill="#eef0f4" stroke="#8a93a6" stroke-width="2"/>
+<text x="175.0" y="139.0" text-anchor="middle" font-size="13" fill="#1d2330">when (screen) { … }</text>
+<text x="175" y="185" text-anchor="middle" font-size="13" fill="currentColor">Chỉ nhớ màn HIỆN TẠI.</text>
+<text x="175" y="205" text-anchor="middle" font-size="13" fill="currentColor">Back → đi đâu? Không biết.</text>
+<line x1="355" y1="15" x2="355" y2="215" stroke="#8a93a6" stroke-dasharray="4 4"/>
+<text x="540" y="22" text-anchor="middle" font-size="14" fill="currentColor" font-weight="700">Back stack: một chồng</text>
+<rect x="455" y="40" width="170" height="40" rx="9" fill="#d6e4fb" stroke="#2f6fd6" stroke-width="2"/>
+<text x="540.0" y="65.0" text-anchor="middle" font-size="13" fill="#1d2330">Sửa địa chỉ</text>
+<rect x="455" y="86" width="170" height="40" rx="9" fill="#eef0f4" stroke="#8a93a6" stroke-width="2"/>
+<text x="540.0" y="111.0" text-anchor="middle" font-size="13" fill="#1d2330">Cá nhân</text>
+<rect x="455" y="132" width="170" height="40" rx="9" fill="#eef0f4" stroke="#8a93a6" stroke-width="2"/>
+<text x="540.0" y="157.0" text-anchor="middle" font-size="13" fill="#1d2330">Trang chủ</text>
+<text x="648" y="65" text-anchor="start" font-size="12" fill="currentColor">đang thấy</text>
+<text x="540" y="205" text-anchor="middle" font-size="13" fill="currentColor">Back → bỏ cái trên cùng, lộ cái dưới.</text>
+</g>
+</svg>
+<figcaption><b>Hình 1.</b> Một biến chỉ nhớ hiện tại; back stack nhớ cả đường đã đi, nên Back luôn có câu trả lời.</figcaption>
+</figure>
+
+  <h3>Ba nhân vật</h3>
+  <table>
+    <tr><th>Thành phần</th><th>Vai trò</th><th>Ví dụ đời thường</th></tr>
+    <tr><td><b>Route</b> (địa chỉ màn hình)</td><td>Một object/class Kotlin định danh màn hình và mang tham số của nó</td><td>Địa chỉ nhà</td></tr>
+    <tr><td><b>NavController</b> (bộ điều khiển)</td><td>Giữ back stack, nhận lệnh <code>navigate</code>, <code>popBackStack</code></td><td>Người lái xe</td></tr>
+    <tr><td><b>NavHost</b> (vùng chứa)</td><td>Composable hiển thị màn ở đỉnh stack; chứa bản đồ "route nào vẽ giao diện nào"</td><td>Khung ảnh và cuốn bản đồ</td></tr>
+  </table>
+  <p>Cuốn bản đồ đó có tên là <b>navigation graph</b> (đồ thị điều hướng). Trong Compose bạn viết nó ngay bên trong khối <code>NavHost { … }</code>: mỗi dòng <code>composable&lt;Route&gt; { … }</code> là một địa điểm. Nó chỉ là khai báo; chưa màn nào được vẽ cho đến khi route tương ứng nằm ở đỉnh stack.</p>
+  <p>Khi bạn bấm nút, chuyện xảy ra theo đúng bốn bước ở Hình 2. Hãy để ý chiều đi: màn hình <b>gửi yêu cầu</b>, NavController sửa dữ liệu (back stack), còn NavHost quan sát dữ liệu đó và vẽ lại. Đây chính là vòng "state đổi → UI vẽ lại" của bài 1.5, chỉ khác là state ở đây là cả một ngăn xếp.</p>
+  <figure class="diagram">
+<svg viewBox="0 0 720 250" width="720" role="img" aria-label="Trình tự khi bấm nút: onClick gọi navigate, NavController thêm entry vào back stack, NavHost đọc entry mới và vẽ">
+<defs><marker id="f2-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8a93a6"/></marker></defs>
+<g font-family="sans-serif">
+<rect x="15" y="10" width="130" height="36" rx="9" fill="#d6e4fb" stroke="#2f6fd6" stroke-width="2"/>
+<text x="80.0" y="33.0" text-anchor="middle" font-size="13" fill="#1d2330">Màn hình</text>
+<line x1="80" y1="46" x2="80" y2="240" stroke="#8a93a6" stroke-dasharray="4 5"/>
+<rect x="205" y="10" width="130" height="36" rx="9" fill="#cfe9dc" stroke="#2e7d5b" stroke-width="2"/>
+<text x="270.0" y="33.0" text-anchor="middle" font-size="13" fill="#1d2330">NavController</text>
+<line x1="270" y1="46" x2="270" y2="240" stroke="#8a93a6" stroke-dasharray="4 5"/>
+<rect x="405" y="10" width="130" height="36" rx="9" fill="#f8e6c4" stroke="#b7791f" stroke-width="2"/>
+<text x="470.0" y="33.0" text-anchor="middle" font-size="13" fill="#1d2330">Back stack</text>
+<line x1="470" y1="46" x2="470" y2="240" stroke="#8a93a6" stroke-dasharray="4 5"/>
+<rect x="575" y="10" width="130" height="36" rx="9" fill="#cfe9dc" stroke="#2e7d5b" stroke-width="2"/>
+<text x="640.0" y="33.0" text-anchor="middle" font-size="13" fill="#1d2330">NavHost</text>
+<line x1="640" y1="46" x2="640" y2="240" stroke="#8a93a6" stroke-dasharray="4 5"/>
+<path d="M80,80 L267,80" fill="none" stroke="#8a93a6" stroke-width="2" marker-end="url(#f2-a)"/>
+<text x="175" y="72" text-anchor="middle" font-size="12" fill="currentColor">1. navigate(route)</text>
+<path d="M270,120 L467,120" fill="none" stroke="#8a93a6" stroke-width="2" marker-end="url(#f2-a)"/>
+<text x="370" y="112" text-anchor="middle" font-size="12" fill="currentColor">2. thêm một entry</text>
+<path d="M470,160 L637,160" fill="none" stroke="#8a93a6" stroke-width="2" marker-end="url(#f2-a)"/>
+<text x="556" y="152" text-anchor="middle" font-size="12" fill="currentColor">3. đỉnh đổi</text>
+<path d="M640,200 L83,200" fill="none" stroke="#8a93a6" stroke-width="2" stroke-dasharray="6 4" marker-end="url(#f2-a)"/>
+<text x="360" y="192" text-anchor="middle" font-size="12" fill="currentColor">4. vẽ composable&lt;Route&gt; tương ứng, có hiệu ứng chuyển cảnh</text>
+<text x="360" y="232" text-anchor="middle" font-size="12" fill="currentColor">Màn hình không tự "mở" màn khác: nó chỉ gửi yêu cầu.</text>
+</g>
+</svg>
+<figcaption><b>Hình 2.</b> navigate() không vẽ gì cả: nó chỉ đổi back stack, NavHost phản ứng theo.</figcaption>
+</figure>
+  <p>Một hệ quả quan trọng: <code>navigate()</code> là một <b>hành động</b>, không phải một mô tả giao diện. Nếu bạn gọi nó thẳng trong thân composable, mỗi lần recomposition (Compose gọi lại hàm để vẽ lại) sẽ thêm một màn nữa. Chỉ gọi nó từ callback như <code>onClick</code>, hoặc từ <code>LaunchedEffect</code> (chạy một lần khi vào màn, học kỹ ở Phần 3).</p>
+
+  <h3>Back stack sau từng thao tác</h3>
+  <p>Đi qua một ví dụ cụ thể, vì gần như mọi lỗi điều hướng đều đến từ việc hình dung sai chồng này. App có màn danh sách và màn chi tiết; màn chi tiết có nút "sản phẩm kế tiếp".</p>
+  <figure class="diagram">
+<svg viewBox="0 0 720 250" width="720" role="img" aria-label="Back stack sau bốn thao tác: mở app, mở danh sách chi tiết 1, chi tiết 2, rồi Back">
+<defs><marker id="f3-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8a93a6"/></marker></defs>
+<g font-family="sans-serif">
+<text x="90" y="24" text-anchor="middle" font-size="13" fill="currentColor" font-weight="700">1. Mở app</text>
+<rect x="20" y="180" width="140" height="40" rx="9" fill="#d6e4fb" stroke="#2f6fd6" stroke-width="2"/>
+<text x="90.0" y="205.0" text-anchor="middle" font-size="13" fill="#1d2330">Danh sách</text>
+<text x="270" y="24" text-anchor="middle" font-size="13" fill="currentColor" font-weight="700">2. bấm sản phẩm 1</text>
+<rect x="200" y="180" width="140" height="40" rx="9" fill="#eef0f4" stroke="#8a93a6" stroke-width="2"/>
+<text x="270.0" y="205.0" text-anchor="middle" font-size="13" fill="#1d2330">Danh sách</text>
+<rect x="200" y="132" width="140" height="40" rx="9" fill="#d6e4fb" stroke="#2f6fd6" stroke-width="2"/>
+<text x="270.0" y="157.0" text-anchor="middle" font-size="13" fill="#1d2330">Chi tiết(1)</text>
+<path d="M164,200 L194,200" fill="none" stroke="#8a93a6" stroke-width="2" marker-end="url(#f3-a)"/>
+<text x="450" y="24" text-anchor="middle" font-size="13" fill="currentColor" font-weight="700">3. "kế tiếp"</text>
+<rect x="380" y="180" width="140" height="40" rx="9" fill="#eef0f4" stroke="#8a93a6" stroke-width="2"/>
+<text x="450.0" y="205.0" text-anchor="middle" font-size="13" fill="#1d2330">Danh sách</text>
+<rect x="380" y="132" width="140" height="40" rx="9" fill="#eef0f4" stroke="#8a93a6" stroke-width="2"/>
+<text x="450.0" y="157.0" text-anchor="middle" font-size="13" fill="#1d2330">Chi tiết(1)</text>
+<rect x="380" y="84" width="140" height="40" rx="9" fill="#d6e4fb" stroke="#2f6fd6" stroke-width="2"/>
+<text x="450.0" y="109.0" text-anchor="middle" font-size="13" fill="#1d2330">Chi tiết(2)</text>
+<path d="M344,200 L374,200" fill="none" stroke="#8a93a6" stroke-width="2" marker-end="url(#f3-a)"/>
+<text x="630" y="24" text-anchor="middle" font-size="13" fill="currentColor" font-weight="700">4. Back</text>
+<rect x="560" y="180" width="140" height="40" rx="9" fill="#eef0f4" stroke="#8a93a6" stroke-width="2"/>
+<text x="630.0" y="205.0" text-anchor="middle" font-size="13" fill="#1d2330">Danh sách</text>
+<rect x="560" y="132" width="140" height="40" rx="9" fill="#d6e4fb" stroke="#2f6fd6" stroke-width="2"/>
+<text x="630.0" y="157.0" text-anchor="middle" font-size="13" fill="#1d2330">Chi tiết(1)</text>
+<path d="M524,200 L554,200" fill="none" stroke="#8a93a6" stroke-width="2" marker-end="url(#f3-a)"/>
+<text x="360" y="243" text-anchor="middle" font-size="12" fill="currentColor">Ô xanh = đỉnh stack = màn đang thấy. Cùng một route có thể nằm nhiều lần, mỗi lần là một entry riêng.</text>
+</g>
+</svg>
+<figcaption><b>Hình 3.</b> navigate luôn đặt thêm lên đỉnh, kể cả khi màn cùng loại đã có; popBackStack luôn bỏ đỉnh.</figcaption>
+</figure>
+  <p>Ở bước 3, <code>navigate(Chi tiết(2))</code> không "sửa" màn chi tiết đang có mà tạo một màn mới đè lên. Vì vậy bước 4, Back đưa bạn về chi tiết sản phẩm 1, không phải danh sách. Đó có thể là điều bạn muốn (trình duyệt web làm vậy), hoặc không; phần popUpTo bên dưới cho bạn quyền chọn.</p>
+  <p>Khi chồng chỉ còn màn gốc (<code>startDestination</code>) và người dùng bấm Back, NavHost không chặn nữa: Back được trả cho Activity và app rời màn hình. Bạn không phải viết gì. Nhưng nếu tự tay gọi <code>popBackStack()</code> trên màn gốc, chồng rỗng và bạn nhìn thấy một màn trắng.</p>
+
+  <h3>Mỗi tờ trong chồng là một NavBackStackEntry</h3>
+  <p>Thư viện gọi mỗi phần tử trong back stack là <code>NavBackStackEntry</code>. Nó không chỉ ghi "đây là màn Chi tiết" mà còn là một "hộp đồ riêng" cho đúng lần mở đó:</p>
+  <figure class="diagram">
+<svg viewBox="0 0 720 210" width="720" role="img" aria-label="Mỗi entry trong back stack giữ route, tham số, lifecycle và saved state riêng">
+<defs><marker id="f4-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8a93a6"/></marker></defs>
+<g font-family="sans-serif">
+<rect x="20" y="70" width="170" height="60" rx="9" fill="#f8e6c4" stroke="#b7791f" stroke-width="2"/>
+<text x="105.0" y="95.0" text-anchor="middle" font-size="13" fill="#1d2330" font-weight="700">NavBackStackEntry</text>
+<text x="105.0" y="115.0" text-anchor="middle" font-size="13" fill="#1d2330">một "tờ đĩa"</text>
+<rect x="330" y="8" width="370" height="42" rx="9" fill="#d6e4fb" stroke="#2f6fd6" stroke-width="2"/>
+<text x="515.0" y="34.0" text-anchor="middle" font-size="13" fill="#1d2330">Route + tham số  ·  toRoute&lt;...&gt;()</text>
+<path d="M190,100 L327,29" fill="none" stroke="#8a93a6" stroke-width="2" marker-end="url(#f4-a)"/>
+<rect x="330" y="58" width="370" height="42" rx="9" fill="#cfe9dc" stroke="#2e7d5b" stroke-width="2"/>
+<text x="515.0" y="84.0" text-anchor="middle" font-size="13" fill="#1d2330">Saved state  ·  rememberSaveable</text>
+<path d="M190,100 L327,79" fill="none" stroke="#8a93a6" stroke-width="2" marker-end="url(#f4-a)"/>
+<rect x="330" y="108" width="370" height="42" rx="9" fill="#cfe9dc" stroke="#2e7d5b" stroke-width="2"/>
+<text x="515.0" y="134.0" text-anchor="middle" font-size="13" fill="#1d2330">Lifecycle riêng  ·  RESUMED khi ở đỉnh</text>
+<path d="M190,100 L327,129" fill="none" stroke="#8a93a6" stroke-width="2" marker-end="url(#f4-a)"/>
+<rect x="330" y="158" width="370" height="42" rx="9" fill="#eef0f4" stroke="#8a93a6" stroke-width="2"/>
+<text x="515.0" y="184.0" text-anchor="middle" font-size="13" fill="#1d2330">ViewModel riêng  ·  học ở Phần 2</text>
+<path d="M190,100 L327,179" fill="none" stroke="#8a93a6" stroke-width="2" marker-end="url(#f4-a)"/>
+</g>
+</svg>
+<figcaption><b>Hình 4.</b> Hai lần mở cùng một màn là hai entry, hai bộ dữ liệu tạm, hai lifecycle.</figcaption>
+</figure>
+  <p>Chuyện này giải thích một thắc mắc hay gặp. Khi bạn mở màn B từ màn A, composable của A bị gỡ khỏi màn hình sau khi hiệu ứng chuyển cảnh xong. Quay lại, A được <b>gọi lại từ đầu</b>. Biến <code>remember</code> trong A vì thế mất; biến <code>rememberSaveable</code> thì còn, vì giá trị được cất trong entry của A và lấy ra khi A xuất hiện lại. Entry bị pop thì hộp đồ của nó bị vứt. <code>rememberLazyListState()</code> cũng dùng cơ chế lưu này, nên danh sách giữ được vị trí cuộn khi bạn Back về.</p>
+  <p>Bản thân back stack cũng được <code>rememberNavController()</code> lưu lại, nên xoay máy hay bị hệ thống thu hồi tiến trình rồi mở lại, người dùng vẫn ở đúng màn đó.</p>
+  <div class="callout info"><span class="title">💡 Ghi nhớ</span>Muốn <b>đi tới</b> thì <code>navigate</code>, muốn <b>về</b> thì <code>popBackStack</code>. Đừng <code>navigate</code> để "quay về" màn trước: bạn sẽ chồng thêm một bản sao và nút Back trở nên khó hiểu.</div>
+
+  <h3>Route type-safe: địa chỉ là kiểu Kotlin</h3>
+  <p>Bản cũ của Navigation dùng chuỗi: <code>navigate("detail/$id")</code> ở bên gửi, <code>"detail/{id}"</code> ở bên nhận, rồi tự ép kiểu. Gõ sai một ký tự là crash lúc chạy, và trình biên dịch không giúp được gì. Từ Navigation 2.8, bạn khai báo route bằng một kiểu Kotlin có annotation <code>@Serializable</code> (của thư viện kotlinx.serialization): màn không cần tham số dùng <code>data object</code>, màn có tham số dùng <code>data class</code>. Thư viện đọc "bản mô tả" mà plugin serialization sinh ra lúc biên dịch để tự đổi object thành địa chỉ nội bộ và đổi ngược lại. Bạn không phải viết chuỗi nào; thiếu tham số hay sai kiểu là lỗi biên dịch.</p>
+  <p>Bài này dùng <code>navigation-compose</code> 2.10.2. Bạn có thể gặp "Navigation 3" khi đọc tài liệu: đó là một thư viện khác, thiết kế lại cách giữ back stack. Khóa học dùng Navigation 2 type-safe vì đây là thứ bạn sẽ thấy trong phần lớn codebase hiện có.</p>
+
+  <h2>2. Thực hành từng bước</h2>
+  <p>Làm trong một project Compose của riêng bạn (mẫu "Empty Activity"). Code dưới đây lấy từ package <code>course/p1/nav</code> của khóa học, đã bỏ phần import: để Android Studio tự thêm (<kbd>Option</kbd>+<kbd>Return</kbd> trên macOS, <kbd>Alt</kbd>+<kbd>Enter</kbd> trên Windows/Linux).</p>
+  <ol class="steps">
+    <li><b>Thêm dependency.</b> Cần thư viện điều hướng và kotlinx.serialization (thư viện + plugin). Code bên dưới còn dùng <code>dropUnlessResumed</code> (artifact <code>lifecycle-runtime-compose</code>) và vài icon (<code>material-icons-core</code>, đã thêm ở bài 1.4).
+<div class="code"><div class="file">gradle/libs.versions.toml (thêm vào các mục có sẵn)</div><pre><code>
+[versions]
+navigationCompose = "2.10.2"
+kotlinxSerialization = "1.9.0"
+lifecycleRuntimeKtx = "2.11.1"   # mẫu project thường đã có dòng này
+
+[libraries]
+androidx-navigation-compose = { group = "androidx.navigation", name = "navigation-compose", version.ref = "navigationCompose" }
+androidx-lifecycle-runtime-compose = { group = "androidx.lifecycle", name = "lifecycle-runtime-compose", version.ref = "lifecycleRuntimeKtx" }
+androidx-compose-material-icons-core = { group = "androidx.compose.material", name = "material-icons-core" }
+kotlinx-serialization-json = { group = "org.jetbrains.kotlinx", name = "kotlinx-serialization-json", version.ref = "kotlinxSerialization" }
+
+[plugins]
+kotlin-serialization = { id = "org.jetbrains.kotlin.plugin.serialization", version.ref = "kotlin" }
+</code></pre></div>
+<div class="code"><div class="file">app/build.gradle.kts</div><pre><code>
+plugins {
+    // ... các plugin cũ
+    alias(libs.plugins.kotlin.serialization)
+}
+dependencies {
+    implementation(libs.androidx.navigation.compose)
+    implementation(libs.kotlinx.serialization.json)
+    implementation(libs.androidx.lifecycle.runtime.compose)
+    implementation(libs.androidx.compose.material.icons.core)
+}
+</code></pre></div>
+      <p>Nếu <code>build.gradle.kts</code> ở gốc project liệt kê plugin với <code>apply false</code>, thêm cả <code>alias(libs.plugins.kotlin.serialization) apply false</code> vào đó. Rồi bấm <b>Sync</b>. Plugin serialization là phần sinh code lúc biên dịch; chỉ thêm thư viện mà quên plugin thì route không có "bản mô tả".</p>
+    </li>
+    <li><b>Hai route không tham số.</b> <code>data object</code> vì mỗi màn chỉ có một địa chỉ duy nhất.
+      <div class="code" data-src="course/p1/nav/BasicDemo.kt#basic-routes"><div class="file">BasicDemo.kt — route</div><pre><code>
+// Mỗi màn hình là một "route" (địa chỉ). Màn không cần tham số -&gt; data object.
+@Serializable data object HomeRoute
+@Serializable data object AboutRoute
+</code></pre></div>
+    </li>
+    <li><b>NavController và NavHost.</b> Đọc theo ba ý: tạo người lái, khai báo bản đồ, gửi lệnh trong <code>onClick</code>.
+      <div class="code" data-src="course/p1/nav/BasicDemo.kt#basic-host"><div class="file">BasicDemo.kt — NavHost</div><pre><code>
+@Composable
+fun BasicNavDemo() {
+    // NavController: "người lái", giữ back stack và ra lệnh chuyển màn
+    val navController = rememberNavController()
+
+    Scaffold { innerPadding -&gt;
+        // NavHost: "khung ảnh", hiển thị màn hình đang nằm trên đỉnh back stack
+        NavHost(
+            navController = navController,
+            startDestination = HomeRoute,
+            modifier = Modifier.padding(innerPadding),
+        ) {
+            composable&lt;HomeRoute&gt; {
+                CenterColumn {
+                    Text("Trang chủ", style = MaterialTheme.typography.headlineMedium)
+                    Text("Back stack: [ Trang chủ ]")
+                    // dropUnlessResumed: bấm đúp nhanh cũng chỉ mở 1 màn
+                    Button(onClick = dropUnlessResumed { navController.navigate(AboutRoute) }) {
+                        Text("Mở màn Giới thiệu")
+                    }
+                }
+            }
+            composable&lt;AboutRoute&gt; {
+                CenterColumn {
+                    Text("Giới thiệu", style = MaterialTheme.typography.headlineMedium)
+                    Text("Back stack: [ Trang chủ, Giới thiệu ]")
+                    OutlinedButton(onClick = dropUnlessResumed { navController.popBackStack() }) {
+                        Text("Quay lại")
+                    }
+                }
+            }
+        }
+    }
+}
+</code></pre></div>
+      <div class="code" data-src="course/p1/nav/BasicDemo.kt#basic-column"><div class="file">BasicDemo.kt — khung căn giữa</div><pre><code>
+@Composable
+private fun CenterColumn(content: @Composable () -&gt; Unit) {
+    Column(
+        modifier = Modifier.fillMaxSize().padding(24.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) { content() }
+}
+</code></pre></div>
+      <p><code>rememberNavController()</code> giữ cùng một controller qua các lần recomposition (và lưu back stack của nó). <code>startDestination</code> là tờ đĩa đầu tiên. <code>modifier = Modifier.padding(innerPadding)</code> để nội dung không chui dưới thanh trạng thái.</p>
+      <p><code>dropUnlessResumed { … }</code> (từ <code>lifecycle-runtime-compose</code>) bọc callback và <b>bỏ qua</b> cú bấm nếu màn hiện tại chưa ở trạng thái RESUMED. Trong lúc hiệu ứng chuyển cảnh đang chạy, màn cũ không còn RESUMED; nhờ vậy bấm đúp thật nhanh không mở hai màn, hay pop hai lần. Gọi nó ngay trong thân composable, không gọi bên trong <code>onClick</code>.</p>
+    </li>
+    <li><b>Dữ liệu cho ví dụ danh sách → chi tiết.</b> Đây là "kho dữ liệu chung" tạm thời; ở Phần 2 nó sẽ là database.
+      <div class="code" data-src="course/p1/nav/ArgsDemo.kt#args-data"><div class="file">ArgsDemo.kt — dữ liệu</div><pre><code>
+data class Product(val id: Int, val name: String, val price: String, val description: String)
+
+val products = listOf(
+    Product(1, "Bàn phím cơ", "890.000 đ", "Switch nâu, gõ êm, đèn nền trắng."),
+    Product(2, "Chuột không dây", "350.000 đ", "Pin dùng 12 tháng, kết nối Bluetooth."),
+    Product(3, "Tai nghe chụp tai", "1.200.000 đ", "Chống ồn, gập gọn được."),
+    Product(4, "Đèn bàn LED", "240.000 đ", "3 mức sáng, cổng sạc USB."),
+)
+</code></pre></div>
+    </li>
+    <li><b>Route có tham số.</b> Chỉ một số nguyên.
+      <div class="code" data-src="course/p1/nav/ArgsDemo.kt#args-routes"><div class="file">ArgsDemo.kt — route</div><pre><code>
+@Serializable data object ProductListRoute
+
+// Route có tham số -&gt; data class. Chỉ truyền id, không truyền cả Product.
+@Serializable data class ProductDetailRoute(val productId: Int)
+</code></pre></div>
+    </li>
+    <li><b>Bản đồ: gửi và nhận.</b> Bên gửi tạo object route; bên nhận gọi <code>toRoute()</code> trên entry để lấy lại đúng object đó.
+      <div class="code" data-src="course/p1/nav/ArgsDemo.kt#args-host"><div class="file">ArgsDemo.kt — NavHost</div><pre><code>
+@Composable
+fun ArgsNavDemo(navController: NavHostController = rememberNavController()) {
+    NavHost(navController = navController, startDestination = ProductListRoute) {
+        composable&lt;ProductListRoute&gt; {
+            ProductListScreen(
+                onProductClick = { id -&gt; navController.navigate(ProductDetailRoute(id)) },
+            )
+        }
+        composable&lt;ProductDetailRoute&gt; { backStackEntry -&gt;
+            // Đọc tham số từ back stack entry, đúng kiểu, không cần ép kiểu
+            val route = backStackEntry.toRoute&lt;ProductDetailRoute&gt;()
+            ProductDetailScreen(
+                productId = route.productId,
+                onBack = dropUnlessResumed { navController.popBackStack() },
+            )
+        }
+    }
+}
+</code></pre></div>
+      <p>Tham số của <code>ArgsNavDemo</code> có giá trị mặc định là <code>rememberNavController()</code>: app gọi <code>ArgsNavDemo()</code> như bình thường, còn test hoặc preview có thể đưa controller riêng vào.</p>
+    </li>
+    <li><b>Hai màn hình.</b> Chú ý chữ ký: chúng nhận dữ liệu và callback, không nhận <code>NavController</code>.
+      <div class="code" data-src="course/p1/nav/ArgsDemo.kt#args-list"><div class="file">ArgsDemo.kt — danh sách</div><pre><code>
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun ProductListScreen(onProductClick: (Int) -&gt; Unit) {
+    Scaffold(topBar = { TopAppBar(title = { Text("Sản phẩm") }) }) { innerPadding -&gt;
+        LazyColumn(Modifier.padding(innerPadding)) {
+            items(products, key = { it.id }) { product -&gt;
+                ListItem(
+                    headlineContent = { Text(product.name) },
+                    supportingContent = { Text(product.price) },
+                    modifier = Modifier.clickable(
+                        onClick = dropUnlessResumed { onProductClick(product.id) },
+                    ),
+                )
+                HorizontalDivider()
+            }
+        }
+    }
+}
+</code></pre></div>
+      <div class="code" data-src="course/p1/nav/ArgsDemo.kt#args-detail"><div class="file">ArgsDemo.kt — chi tiết</div><pre><code>
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun ProductDetailScreen(productId: Int, onBack: () -&gt; Unit) {
+    // Có id -&gt; tự tìm dữ liệu. Sau này sẽ là truy vấn database.
+    val product = products.firstOrNull { it.id == productId }
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text("Chi tiết #$productId") },
+                navigationIcon = {
+                    IconButton(onClick = onBack) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Quay lại")
+                    }
+                },
+            )
+        },
+    ) { innerPadding -&gt;
+        Column(
+            modifier = Modifier.fillMaxSize().padding(innerPadding).padding(24.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            if (product == null) {
+                Text("Không tìm thấy sản phẩm")
+            } else {
+                Text(product.name, style = MaterialTheme.typography.headlineMedium)
+                Text(
+                    product.price,
+                    style = MaterialTheme.typography.titleLarge,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+                Text(product.description)
+            }
+        }
+    }
+}
+</code></pre></div>
+      <p>Đây là state hoisting của bài 1.5 áp dụng cho điều hướng: màn hình nói "người dùng muốn xem sản phẩm 3", còn việc đi đâu do NavHost quyết. Muốn đổi đích, bạn sửa một chỗ; muốn preview màn chi tiết, chỉ cần gọi <code>ProductDetailScreen(productId = 1, onBack = {})</code>.</p>
+      <p>Màn chi tiết cũng phải tính đến <code>product == null</code>. Một id hợp lệ lúc gửi có thể không còn lúc nhận: bản ghi bị xóa, hoặc đường link bên ngoài mang số bậy.</p>
+    </li>
+    <li><b>Gọi từ Activity.</b>
+<div class="code"><div class="file">MainActivity.kt (project của bạn)</div><pre><code>
+setContent {
+    MyApplicationTheme {
+        ArgsNavDemo()   // hoặc BasicNavDemo()
+    }
+}
+</code></pre></div>
+    </li>
+  </ol>
+
+  <h3>Vì sao chỉ truyền id, không truyền cả object?</h3>
+  <p>Phản xạ tự nhiên là gửi luôn <code>Product</code> sang màn chi tiết cho đỡ phải tra. Đừng. Route là một phần của back stack, mà back stack được lưu vào <code>Bundle</code> (gói dữ liệu nhỏ hệ thống giữ hộ app). Nhét object vào route nghĩa là chụp một <b>bản sao</b> tại thời điểm bấm. Nếu giá sản phẩm đổi sau đó, màn chi tiết vẫn hiện giá cũ. Gửi id thì màn chi tiết tra kho mỗi lần vẽ, luôn thấy dữ liệu mới nhất.</p>
+  <figure class="diagram">
+<svg viewBox="0 0 720 200" width="720" role="img" aria-label="Gửi id qua route, hai màn cùng đọc một kho dữ liệu">
+<defs><marker id="f5-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8a93a6"/></marker></defs>
+<g font-family="sans-serif">
+<rect x="20" y="25" width="180" height="55" rx="9" fill="#d6e4fb" stroke="#2f6fd6" stroke-width="2"/>
+<text x="110.0" y="57.5" text-anchor="middle" font-size="13" fill="#1d2330">Màn danh sách</text>
+<rect x="520" y="25" width="180" height="55" rx="9" fill="#d6e4fb" stroke="#2f6fd6" stroke-width="2"/>
+<text x="610.0" y="57.5" text-anchor="middle" font-size="13" fill="#1d2330">Màn chi tiết</text>
+<path d="M200,52 L517,52" fill="none" stroke="#8a93a6" stroke-width="2" marker-end="url(#f5-a)"/>
+<text x="360" y="42" text-anchor="middle" font-size="13" fill="currentColor">route: productId = 2</text>
+<rect x="250" y="135" width="220" height="50" rx="9" fill="#cfe9dc" stroke="#2e7d5b" stroke-width="2"/>
+<text x="360.0" y="165.0" text-anchor="middle" font-size="13" fill="#1d2330">Kho dữ liệu (nguồn sự thật)</text>
+<path d="M110,80 L247,150" fill="none" stroke="#8a93a6" stroke-width="2" marker-end="url(#f5-a)"/>
+<path d="M610,80 L473,150" fill="none" stroke="#8a93a6" stroke-width="2" marker-end="url(#f5-a)"/>
+<text x="610" y="135" text-anchor="middle" font-size="13" fill="currentColor">tra theo id</text>
+</g>
+</svg>
+<figcaption><b>Hình 5.</b> Route chỉ mang "số thứ tự"; dữ liệu nằm một chỗ duy nhất và cả hai màn cùng đọc.</figcaption>
+</figure>
+  <div class="compare">
+    <div class="bad-side"><div class="label">❌ Gửi cả object</div>
+<div class="code"><pre><code>
+@Serializable
+data class DetailRoute(val product: Product)
+</code></pre></div>
+      <p>Không biên dịch được nếu <code>Product</code> không <code>@Serializable</code>. Thêm annotation rồi vẫn còn phải viết <code>NavType</code> riêng và khai báo qua <code>typeMap</code>. Dữ liệu là bản sao cũ, object lớn làm Bundle phình.</p></div>
+    <div class="good-side"><div class="label">✅ Gửi id</div>
+<div class="code"><pre><code>
+@Serializable
+data class ProductDetailRoute(val productId: Int)
+</code></pre></div>
+      <p>Nhẹ, luôn đọc dữ liệu mới, khôi phục tốt sau khi tiến trình bị thu hồi, và khớp tự nhiên với deep link.</p></div>
+  </div>
+  <p>Tham số hợp lệ cho route là những thứ nhỏ để <b>tìm</b> dữ liệu hoặc <b>cấu hình</b> màn: id, từ khóa tìm kiếm, cờ "chế độ chỉnh sửa". Các kiểu cơ bản (<code>Int</code>, <code>Long</code>, <code>Boolean</code>, <code>String</code>, enum…) dùng được ngay. Tham số có giá trị mặc định là tùy chọn: <code>data class SearchRoute(val query: String = "")</code> có thể gọi <code>SearchRoute()</code>.</p>
+
+  <h3>popUpTo, launchSingleTop và nút Back</h3>
+  <p>Đăng nhập xong, bấm Back không nên quay lại form đăng nhập. Ta vừa đi tới, vừa <b>gỡ</b> màn cũ trong cùng một lệnh. Khối lambda sau <code>navigate(route)</code> là nơi chỉnh cách đi:</p>
+  <figure class="diagram">
+<svg viewBox="0 0 720 230" width="720" role="img" aria-label="popUpTo inclusive gỡ màn Đăng nhập khỏi back stack trước khi thêm màn Chào mừng">
+<defs><marker id="f6-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8a93a6"/></marker></defs>
+<g font-family="sans-serif">
+<text x="110" y="22" text-anchor="middle" font-size="14" fill="currentColor" font-weight="700">Trước</text>
+<rect x="30" y="120" width="160" height="40" rx="9" fill="#d6e4fb" stroke="#2f6fd6" stroke-width="2"/>
+<text x="110.0" y="145.0" text-anchor="middle" font-size="13" fill="#1d2330">Đăng nhập</text>
+<text x="360" y="22" text-anchor="middle" font-size="14" fill="currentColor" font-weight="700">popUpTo(Login) inclusive</text>
+<rect x="280" y="120" width="160" height="40" rx="9" fill="#f6d5d0" stroke="#c0392b" stroke-width="2"/>
+<text x="360.0" y="145.0" text-anchor="middle" font-size="13" fill="#1d2330">Đăng nhập ✕</text>
+<text x="610" y="22" text-anchor="middle" font-size="14" fill="currentColor" font-weight="700">Sau navigate</text>
+<rect x="530" y="120" width="160" height="40" rx="9" fill="#cfe9dc" stroke="#2e7d5b" stroke-width="2"/>
+<text x="610.0" y="145.0" text-anchor="middle" font-size="13" fill="#1d2330">Chào mừng</text>
+<path d="M192,140 L276,140" fill="none" stroke="#8a93a6" stroke-width="2" marker-end="url(#f6-a)"/>
+<path d="M442,140 L526,140" fill="none" stroke="#8a93a6" stroke-width="2" marker-end="url(#f6-a)"/>
+<text x="360" y="195" text-anchor="middle" font-size="13" fill="currentColor">Không có popUpTo: stack là [Đăng nhập, Chào mừng] và Back quay lại form đăng nhập.</text>
+</g>
+</svg>
+<figcaption><b>Hình 6.</b> popUpTo(X) gỡ mọi thứ nằm trên X; inclusive = true gỡ luôn X.</figcaption>
+</figure>
+  <div class="code" data-src="course/p1/nav/LoginDemo.kt#login"><div class="file">LoginDemo.kt</div><pre><code>
+@Serializable data object LoginRoute
+@Serializable data object WelcomeRoute
+
+@Composable
+fun LoginNavDemo() {
+    val navController = rememberNavController()
+
+    Scaffold { innerPadding -&gt;
+        NavHost(
+            navController = navController,
+            startDestination = LoginRoute,
+            modifier = Modifier.padding(innerPadding),
+        ) {
+            composable&lt;LoginRoute&gt; {
+                Column(
+                    modifier = Modifier.fillMaxSize().padding(24.dp),
+                    verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Text("Đăng nhập", style = MaterialTheme.typography.headlineMedium)
+                    Button(
+                        onClick = dropUnlessResumed {
+                            navController.navigate(WelcomeRoute) {
+                                // Gỡ cả màn Login khỏi back stack
+                                popUpTo(LoginRoute) { inclusive = true }
+                            }
+                        },
+                    ) { Text("Đăng nhập (giả lập)") }
+                }
+            }
+            composable&lt;WelcomeRoute&gt; {
+                Column(
+                    modifier = Modifier.fillMaxSize().padding(24.dp),
+                    verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Text("Chào mừng!", style = MaterialTheme.typography.headlineMedium)
+                    Text("Bấm Back: bạn không bị đưa về màn Đăng nhập.")
+                }
+            }
+        }
+    }
+}
+</code></pre></div>
+  <table>
+    <tr><th>Tùy chọn</th><th>Tác dụng</th><th>Dùng khi</th></tr>
+    <tr><td><code>popUpTo&lt;Route&gt;</code> / <code>popUpTo(route)</code></td><td>Trước khi đi tới, gỡ các màn nằm trên <code>Route</code></td><td>Kết thúc một luồng nhiều bước</td></tr>
+    <tr><td><code>inclusive = true</code></td><td>Gỡ luôn cả <code>Route</code></td><td>Đăng nhập, màn chào</td></tr>
+    <tr><td><code>launchSingleTop = true</code></td><td>Nếu đỉnh stack đã là đúng màn đó thì không tạo thêm bản sao (tham số mới được cập nhật vào màn đang có)</td><td>Tab, mở từ thông báo</td></tr>
+    <tr><td><code>saveState</code> / <code>restoreState</code></td><td>Cất chồng bị gỡ, lấy lại khi quay về</td><td>Bottom bar</td></tr>
+  </table>
+  <p>Chiều ngược lại cũng chỉ định được đích: <code>navController.popBackStack&lt;ProductListRoute&gt;(inclusive = false)</code> gỡ mọi thứ phía trên danh sách. Nếu route đó không có trong stack, không có gì bị gỡ và hàm trả về <code>false</code>.</p>
+  <div class="callout info"><span class="title">💡 Nút Back hệ thống</span><code>NavHost</code> tự xử lý: còn màn bên dưới thì pop, hết thì nhường cho Activity. Chỉ khi cần can thiệp (ví dụ hỏi "bỏ thay đổi?") mới dùng <code>BackHandler(enabled = …)</code>, sẽ gặp ở <a href="10-du-an-notes-2.html">bài 1.10</a>.</div>
+
+  <h3>Bottom NavigationBar nhiều tab</h3>
+  <p>Thanh dưới phải đứng yên khi nội dung đổi, nên nó nằm <b>ngoài</b> <code>NavHost</code>: một <code>Scaffold</code> giữ thanh, <code>NavHost</code> nằm trong phần nội dung. Có hai câu hỏi cần trả lời.</p>
+  <p><b>Tab nào đang sáng?</b> Đừng tạo biến <code>selectedTab</code>: người dùng bấm Back thì stack đổi mà biến không đổi, thanh dưới chỉ sai tab. Hãy <b>suy ra</b> từ back stack. <code>currentBackStackEntryAsState()</code> biến "đỉnh stack" thành Compose State, đổi màn là thanh tự vẽ lại. <code>hierarchy</code> là màn hiện tại cùng các graph cha của nó, nên tab vẫn sáng khi sau này mỗi tab có nhiều màn con.</p>
+  <p><b>Bấm tab thì stack ra sao?</b> Nếu chỉ <code>navigate</code>, bấm qua lại mười lần tạo chồng mười màn, và Back phải bấm mười lần. Công thức chuẩn là Hình 7: gỡ về màn gốc và cất phần bị gỡ, không chồng trùng, lấy lại phần đã cất của tab đích.</p>
+  <figure class="diagram">
+<svg viewBox="0 0 720 240" width="720" role="img" aria-label="Đổi tab: cất chồng của tab cũ, khôi phục chồng của tab mới">
+<defs><marker id="f7-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8a93a6"/></marker></defs>
+<g font-family="sans-serif">
+<text x="130" y="22" text-anchor="middle" font-size="13" fill="currentColor" font-weight="700">Đang ở tab Trang chủ</text>
+<rect x="50" y="120" width="160" height="40" rx="9" fill="#cfe9dc" stroke="#2e7d5b" stroke-width="2"/>
+<text x="130.0" y="145.0" text-anchor="middle" font-size="13" fill="#1d2330">Feed (gốc)</text>
+<rect x="50" y="72" width="160" height="40" rx="9" fill="#d6e4fb" stroke="#2f6fd6" stroke-width="2"/>
+<text x="130.0" y="97.0" text-anchor="middle" font-size="13" fill="#1d2330">Bài viết 7</text>
+<path d="M215,110 L285,110" fill="none" stroke="#8a93a6" stroke-width="2" marker-end="url(#f7-a)"/>
+<text x="250" y="140" text-anchor="middle" font-size="12" fill="currentColor">bấm "Cá nhân"</text>
+<text x="360" y="22" text-anchor="middle" font-size="13" fill="currentColor" font-weight="700">popUpTo(gốc) saveState</text>
+<rect x="290" y="120" width="160" height="40" rx="9" fill="#cfe9dc" stroke="#2e7d5b" stroke-width="2"/>
+<text x="370.0" y="145.0" text-anchor="middle" font-size="13" fill="#1d2330">Feed (gốc)</text>
+<rect x="290" y="190" width="160" height="36" rx="9" fill="#f8e6c4" stroke="#b7791f" stroke-width="2"/>
+<text x="370.0" y="213.0" text-anchor="middle" font-size="13" fill="#1d2330">đã cất: Bài viết 7</text>
+<path d="M370,162 L370,187" fill="none" stroke="#8a93a6" stroke-width="2" marker-end="url(#f7-a)"/>
+<path d="M455,110 L525,110" fill="none" stroke="#8a93a6" stroke-width="2" marker-end="url(#f7-a)"/>
+<text x="590" y="22" text-anchor="middle" font-size="13" fill="currentColor" font-weight="700">Tab mới ở trên gốc</text>
+<rect x="530" y="120" width="160" height="40" rx="9" fill="#cfe9dc" stroke="#2e7d5b" stroke-width="2"/>
+<text x="610.0" y="145.0" text-anchor="middle" font-size="13" fill="#1d2330">Feed (gốc)</text>
+<rect x="530" y="72" width="160" height="40" rx="9" fill="#d6e4fb" stroke="#2f6fd6" stroke-width="2"/>
+<text x="610.0" y="97.0" text-anchor="middle" font-size="13" fill="#1d2330">Cá nhân</text>
+<text x="590" y="200" text-anchor="middle" font-size="12" fill="currentColor">Quay lại "Trang chủ":</text>
+<text x="590" y="220" text-anchor="middle" font-size="12" fill="currentColor">restoreState lấy lại Bài viết 7</text>
+</g>
+</svg>
+<figcaption><b>Hình 7.</b> Mỗi tab có một chồng riêng được cất đi và lấy lại, chỉ có một chồng "sống" tại một thời điểm.</figcaption>
+</figure>
+  <div class="code" data-src="course/p1/nav/BottomBarDemo.kt#tabs"><div class="file">BottomBarDemo.kt — route và tab</div><pre><code>
+@Serializable data object FeedRoute
+@Serializable data object FavoriteRoute
+@Serializable data object ProfileRoute
+
+private data class TopTab(val route: Any, val label: String, val icon: ImageVector)
+
+private val tabs = listOf(
+    TopTab(FeedRoute, "Trang chủ", Icons.Filled.Home),
+    TopTab(FavoriteRoute, "Yêu thích", Icons.Filled.Favorite),
+    TopTab(ProfileRoute, "Cá nhân", Icons.Filled.Person),
+)
+</code></pre></div>
+  <div class="code" data-src="course/p1/nav/BottomBarDemo.kt#bottom-bar"><div class="file">BottomBarDemo.kt — thanh dưới</div><pre><code>
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun BottomBarDemo() {
+    val navController = rememberNavController()
+    // Đọc dưới dạng State: đổi màn -&gt; thanh dưới tự vẽ lại
+    val backStackEntry by navController.currentBackStackEntryAsState()
+    val currentDestination = backStackEntry?.destination
+
+    Scaffold(
+        topBar = { TopAppBar(title = { Text("Bottom navigation") }) },
+        bottomBar = {
+            NavigationBar {
+                tabs.forEach { tab -&gt;
+                    val selected = currentDestination?.hierarchy
+                        ?.any { it.hasRoute(tab.route::class) } == true
+                    NavigationBarItem(
+                        selected = selected,
+                        onClick = {
+                            navController.navigate(tab.route) {
+                                // Không chồng tab lên nhau: lùi về màn gốc trước
+                                popUpTo(navController.graph.findStartDestination().id) {
+                                    saveState = true // cất trạng thái tab đang rời
+                                }
+                                launchSingleTop = true // bấm lại tab hiện tại: không tạo thêm
+                                restoreState = true // lấy lại trạng thái tab đã cất
+                            }
+                        },
+                        icon = { Icon(tab.icon, contentDescription = null) },
+                        label = { Text(tab.label) },
+                    )
+                }
+            }
+        },
+    ) { innerPadding -&gt;
+        NavHost(
+            navController = navController,
+            startDestination = FeedRoute,
+            modifier = Modifier
+                .padding(innerPadding)
+                .consumeWindowInsets(innerPadding),
+        ) {
+            composable&lt;FeedRoute&gt; { CounterTab("Trang chủ") }
+            composable&lt;FavoriteRoute&gt; { CounterTab("Yêu thích") }
+            composable&lt;ProfileRoute&gt; { CounterTab("Cá nhân") }
+        }
+    }
+}
+</code></pre></div>
+  <div class="code" data-src="course/p1/nav/BottomBarDemo.kt#counter-tab"><div class="file">BottomBarDemo.kt — nội dung tab</div><pre><code>
+@Composable
+private fun CounterTab(name: String) {
+    // rememberSaveable + saveState/restoreState: đổi tab rồi quay lại vẫn còn số đếm
+    var count by rememberSaveable { mutableIntStateOf(0) }
+    Column(
+        modifier = Modifier.fillMaxSize(),
+        verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Text(name, style = MaterialTheme.typography.headlineMedium)
+        Text("Bạn đã bấm $count lần")
+        Button(onClick = { count++ }) { Text("Bấm +1") }
+    }
+}
+</code></pre></div>
+  <p><code>consumeWindowInsets(innerPadding)</code> báo cho các composable bên trong rằng khoảng thanh hệ thống đã được chừa rồi, tránh một <code>Scaffold</code> lồng bên trong chừa thêm lần nữa.</p>
+
+  <h3>Deep link: vào thẳng một màn từ bên ngoài (giới thiệu)</h3>
+  <p><b>Deep link</b> là đường dẫn mở thẳng một màn trong app: bấm link sản phẩm trong email, hay chạm vào thông báo. Vì route đã là kiểu Kotlin, bạn chỉ cần khai báo phần gốc của địa chỉ; tên tham số được lấy từ class:</p>
+<div class="code"><div class="file">ArgsDemo.kt (mở rộng, không có trong demo)</div><pre><code>
+composable&lt;ProductDetailRoute&gt;(
+    deepLinks = listOf(
+        // khớp https://example.com/product/2  -&gt;  productId = 2
+        navDeepLink&lt;ProductDetailRoute&gt;(basePath = "https://example.com/product"),
+    ),
+) { entry -&gt; /* như cũ */ }
+</code></pre></div>
+  <p>Đoạn trên mới là nửa trong app. Để hệ điều hành chuyển link tới app, Activity còn cần một <code>intent-filter</code> trong <code>AndroidManifest.xml</code>, và muốn link <code>https</code> mở thẳng app không hỏi thì phải xác minh bạn sở hữu tên miền (App Links). Khóa học chưa đi vào phần đó. Điều cần nhớ lúc này: deep link là lý do nữa để route chỉ mang id, vì một địa chỉ web không chứa nổi cả object, và để màn đích phải xử lý được id không tồn tại.</p>
+
+  <h3>Ranh giới: khi nào không cần Navigation</h3>
+  <p>Không phải mọi thay đổi giao diện là một "màn". Hộp thoại xác nhận, bottom sheet lọc, hay chuyển giữa trạng thái "đang tải / có dữ liệu / lỗi" chỉ nên là state và <code>when</code>/<code>if</code>. Câu hỏi để phân biệt: <b>người dùng có mong Back đưa họ ra khỏi nó và trở lại đúng chỗ cũ không, và nó có đáng một địa chỉ riêng không?</b> Cả hai đều có thì tạo route. Cái giá của việc tạo route thừa là logic bị chia ra nhiều entry, khó chia sẻ state giữa chúng.</p>
+
+  <h2>3. Chạy thử</h2>
+  <p>Trong project của bạn, bấm Run. Bạn nào chạy project của khóa học thì mở thẳng từng demo bằng terminal (đây chỉ là tiện ích của khóa học):</p>
+<div class="code terminal"><div class="file">Terminal</div><pre><code>
+./gradlew installDebug
+adb shell am start -S -n com.example.myapplication/.MainActivity --es demo 0108-basic
+adb shell am start -S -n com.example.myapplication/.MainActivity --es demo 0108-bottom-bar
+</code></pre></div>
+  <figure class="phone-wrap">
+    <div class="phone"><video src="../assets/video/0108-args.mp4" controls muted loop playsinline></video></div>
+    <figcaption><b>Hình 8.</b> <code>0108-args</code>: bấm một sản phẩm, Back, bấm sản phẩm khác.</figcaption>
+  </figure>
+  <div class="phones">
+    <figure class="phone-wrap"><div class="phone"><img src="../assets/img/0108-basic.png" alt="Màn Trang chủ có nút mở màn Giới thiệu"></div><figcaption><b>Hình 9.</b> <code>0108-basic</code></figcaption></figure>
+    <figure class="phone-wrap"><div class="phone"><img src="../assets/img/0108-args.png" alt="Danh sách sản phẩm"></div><figcaption><b>Hình 10.</b> <code>0108-args</code></figcaption></figure>
+    <figure class="phone-wrap"><div class="phone"><img src="../assets/img/0108-detail.png" alt="Chi tiết sản phẩm số 2"></div><figcaption><b>Hình 11.</b> <code>0108-detail</code>: nhận <code>productId = 2</code>.</figcaption></figure>
+    <figure class="phone-wrap"><div class="phone"><img src="../assets/img/0108-popupto.png" alt="Màn đăng nhập giả lập"></div><figcaption><b>Hình 12.</b> <code>0108-popupto</code></figcaption></figure>
+    <figure class="phone-wrap"><div class="phone"><img src="../assets/img/0108-bottom-bar.png" alt="Thanh điều hướng ba tab"></div><figcaption><b>Hình 13.</b> <code>0108-bottom-bar</code></figcaption></figure>
+  </div>
+  <p>Ba thí nghiệm, mỗi cái kiểm chứng một ý ở trên. Hãy đoán kết quả trước khi chạy.</p>
+  <ol>
+    <li><b>Bỏ popUpTo.</b> Trong <code>LoginNavDemo</code>, xóa khối lambda sau <code>navigate(WelcomeRoute)</code>. Đăng nhập rồi Back: bạn quay lại màn đăng nhập, vì stack là <code>[Login, Welcome]</code>.</li>
+    <li><b>Đổi rememberSaveable thành remember</b> trong <code>CounterTab</code>. Bấm +1 vài lần, sang tab khác rồi quay lại: số về 0. Composable của tab bị gỡ khi rời đi, chỉ giá trị được cất trong entry mới sống.</li>
+    <li><b>Bỏ saveState và restoreState</b> (giữ <code>rememberSaveable</code>). Số của tab "Yêu thích" và "Cá nhân" cũng về 0, vì entry của chúng bị pop và hộp đồ bị vứt. Tab "Trang chủ" là màn gốc, không bao giờ bị pop, nên vẫn giữ số.</li>
+  </ol>
+
+  <h2>4. Lỗi thường gặp</h2>
+  <details class="error"><summary>Crash: SerializationException: Serializer for class 'HomeRoute' is not found</summary><p>Thông báo đầy đủ còn thêm: <i>Please ensure that class is marked as '@Serializable' and that the serialization compiler plugin is applied</i>. Đúng hai nguyên nhân đó: quên <code>@Serializable</code> trên route, hoặc chưa bật plugin <code>kotlin.serialization</code> rồi Sync lại.</p></details>
+  <details class="error"><summary>Lỗi biên dịch: Serializer was not found for type 'Product'</summary><p>Route chứa một class không <code>@Serializable</code>. Cách sửa tốt nhất không phải thêm annotation mà là đổi tham số thành id. Nếu thêm annotation, lúc chạy bạn sẽ gặp tiếp <code>IllegalArgumentException: Route … could not find any NavType for argument …</code>.</p></details>
+  <details class="error"><summary>Crash: Destination with route XRoute cannot be found in navigation graph</summary><p>Bạn <code>navigate</code> tới một route chưa có <code>composable&lt;XRoute&gt;</code> trong <code>NavHost</code> này. Hay gặp khi có hai NavHost lồng nhau và gọi nhầm controller.</p></details>
+  <details class="error"><summary>Bấm đúp mở hai màn, hoặc bấm Back nhanh ra màn trắng</summary><p>Bọc callback bằng <code>dropUnlessResumed { … }</code>. Đừng tự gọi <code>popBackStack()</code> trên màn gốc.</p></details>
+  <details class="error"><summary>App mở màn liên tục, nháy không dừng</summary><p>Gọi <code>navigate()</code> thẳng trong thân composable: mỗi recomposition lại điều hướng. Chỉ gọi trong <code>onClick</code> hoặc <code>LaunchedEffect</code>.</p></details>
+  <details class="error"><summary>Đổi tab bị mất dữ liệu đã nhập</summary><p>Thiếu <code>saveState = true</code> / <code>restoreState = true</code>, hoặc dùng <code>remember</code> thay cho <code>rememberSaveable</code>.</p></details>
+  <details class="error"><summary>Nội dung bị thanh dưới che</summary><p>Chưa áp <code>innerPadding</code> của <code>Scaffold</code> cho <code>NavHost</code>.</p></details>
+
+  <h2>5. Bài tập</h2>
+  <div class="exercise"><div class="lv">Dễ</div><p>Thêm màn "Cài đặt" vào demo cơ bản, mở từ Trang chủ, có nút quay lại. <b>Kiểm tra:</b> từ Cài đặt bấm Back hệ thống phải về Trang chủ.</p>
+    <details><summary>Gợi ý</summary><p>Ba việc: một <code>data object</code>, một dòng <code>composable&lt;…&gt;</code>, một nút gọi <code>navigate</code>.</p></details>
+    <details><summary>Lời giải</summary>
+<div class="code"><pre><code>
+@Serializable data object SettingsRoute
+
+// Trong NavHost:
+composable&lt;SettingsRoute&gt; {
+    CenterColumn {
+        Text("Cài đặt")
+        OutlinedButton(onClick = dropUnlessResumed { navController.popBackStack() }) { Text("Quay lại") }
+    }
+}
+
+// Ở Trang chủ:
+Button(onClick = dropUnlessResumed { navController.navigate(SettingsRoute) }) { Text("Cài đặt") }
+</code></pre></div>
+    </details></div>
+  <div class="exercise"><div class="lv">Trung bình</div><p>Ở màn chi tiết thêm bộ đếm "số lượng mua" (nút −/+, dùng state hoisting của bài 1.5) và nhận số lượng ban đầu qua route, mặc định 1. <b>Kiểm tra:</b> chỉnh thành 3, xoay máy, vẫn là 3; Back ra rồi vào lại thì về 1.</p>
+    <details><summary>Gợi ý</summary><p>Số đang chỉnh là state của entry: dùng <code>rememberSaveable</code> với giá trị khởi đầu lấy từ route.</p></details>
+    <details><summary>Lời giải</summary>
+<div class="code"><pre><code>
+@Serializable
+data class ProductDetailRoute(val productId: Int, val quantity: Int = 1)
+
+// Trong ProductDetailScreen, nhận thêm initialQuantity: Int
+var quantity by rememberSaveable { mutableIntStateOf(initialQuantity) }
+Row(verticalAlignment = Alignment.CenterVertically) {
+    OutlinedButton(onClick = { if (quantity &gt; 1) quantity-- }) { Text("−") }
+    Text("Số lượng: $quantity", Modifier.padding(horizontal = 16.dp))
+    OutlinedButton(onClick = { quantity++ }) { Text("+") }
+}
+
+// Trong NavHost
+ProductDetailScreen(
+    productId = route.productId,
+    initialQuantity = route.quantity,
+    onBack = dropUnlessResumed { navController.popBackStack() },
+)
+</code></pre></div>
+      <p>Vào lại là 1 vì Back đã pop entry, hộp đồ chứa số 3 bị vứt.</p>
+    </details></div>
+  <div class="exercise"><div class="lv">Khó</div><p>Thêm nút "Sản phẩm kế tiếp" ở màn chi tiết. Bấm nhiều lần rồi Back <b>một lần</b> phải về thẳng danh sách. Sau đó trả lời: nếu dùng <code>launchSingleTop = true</code> thay vì <code>popUpTo</code> thì có đạt yêu cầu không?</p>
+    <details><summary>Gợi ý</summary><p>Vẽ stack trước và sau mỗi lần bấm, như Hình 3.</p></details>
+    <details><summary>Lời giải</summary>
+<div class="code"><pre><code>
+// Trong NavHost, truyền thêm onNext cho màn chi tiết
+onNext = dropUnlessResumed {
+    val nextId = route.productId % products.size + 1
+    navController.navigate(ProductDetailRoute(nextId)) {
+        popUpTo&lt;ProductListRoute&gt;() // inclusive = false: giữ lại danh sách
+    }
+}
+</code></pre></div>
+      <p><code>launchSingleTop</code> cũng đạt yêu cầu về Back: đỉnh đã là màn chi tiết nên không có entry mới, chỉ tham số được thay. Khác biệt: entry cũ được dùng tiếp, nên <code>rememberSaveable</code> (như bộ đếm số lượng) <b>giữ giá trị của sản phẩm trước</b>. Với <code>popUpTo</code> + navigate bạn được một entry mới tinh. Ở đây <code>popUpTo</code> đúng ý hơn.</p>
+    </details></div>
+
+  <h2>6. Tự kiểm tra</h2>
+  <ul class="checklist">
+    <li><label><input type="checkbox"> Tôi vẽ được back stack sau một chuỗi navigate/pop.</label></li>
+    <li><label><input type="checkbox"> Tôi giải thích được vì sao <code>remember</code> mất giá trị khi quay lại màn, còn <code>rememberSaveable</code> thì không.</label></li>
+    <li><label><input type="checkbox"> Tôi khai báo route có tham số và đọc bằng <code>toRoute()</code>.</label></li>
+    <li><label><input type="checkbox"> Tôi giải thích được vì sao chỉ truyền id.</label></li>
+    <li><label><input type="checkbox"> Tôi biết khi nào dùng <code>popUpTo</code> và <code>launchSingleTop</code>.</label></li>
+    <li><label><input type="checkbox"> Tôi làm được bottom bar giữ trạng thái từng tab.</label></li>
+    <li><label><input type="checkbox"> Tôi nói được deep link là gì và cần những phần nào.</label></li>
+  </ul>
+
+  <div class="pager" id="pager"></div>
+</main>
+<script src="../assets/course.js"></script>
+</body>
+</html>

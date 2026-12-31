@@ -1,0 +1,636 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bài 3.3 · Animation, Canvas, custom layout — Khóa học Android</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body data-root="../" data-lesson="0303">
+<nav class="sidebar" id="sidebar"></nav>
+<main>
+<div class="breadcrumb">Phần 3 · Nâng cao › Bài 3</div>
+<h1>Animation, Canvas, custom layout</h1>
+<p class="lead">Làm giao diện chuyển động có ý nghĩa: chọn đúng API, bám theo ngón tay, tự vẽ biểu đồ, và giữ mỗi frame rẻ.</p>
+<div class="meta"><span class="tag">Nâng cao</span><span class="tag">⏱ 180 phút</span></div>
+
+<div class="goals"><h3>🎯 Sau bài này bạn sẽ</h3><ul>
+<li>Chọn đúng API animation cho từng tình huống và giải thích được lý do.</li>
+<li>Dùng <code>tween</code>, <code>spring</code>, <code>keyframes</code> và biết cái nào chịu được việc bị ngắt giữa chừng.</li>
+<li>Viết được cử chỉ kéo-vuốt có quán tính bằng <code>pointerInput</code> và <code>Animatable</code>.</li>
+<li>Tự vẽ biểu đồ bằng <code>Canvas</code>, <code>drawWithCache</code> và viết một <code>Layout</code> đơn giản.</li>
+<li>Giữ animation mượt bằng cách đọc state ở pha layout hoặc pha vẽ.</li>
+</ul></div>
+
+<h2>1. Khái niệm</h2>
+
+<h3>Animation trong Compose là state đổi theo từng frame</h3>
+<p>Ở <a href="../p1/05-state.html">bài 1.5</a> bạn đã biết: đổi state thì giao diện được vẽ lại. Nhưng một lần đổi chỉ cho một lần nhảy: nút đang ở bên trái, frame sau đã ở bên phải. Mắt người không kịp hiểu vật nào đã đi đâu. <b>Animation</b> (hiệu ứng chuyển động) là chèn các giá trị trung gian vào giữa hai trạng thái, mỗi frame một giá trị. Màn hình 60 Hz có khoảng 16 ms cho mỗi frame, màn 120 Hz chỉ còn hơn 8 ms.</p>
+<p>Trong Compose không có “đối tượng animation” gắn lên một widget như ở hệ View. Thay vào đó bạn có một <code>State</code> mà thư viện tự cập nhật mỗi frame, và giao diện đọc nó như mọi state khác. Đằng sau là một coroutine (bài 2.2) chờ tín hiệu frame kế tiếp, tính giá trị theo thời gian đã trôi, ghi vào state, rồi lặp lại cho tới khi đến đích. Từ mô hình này suy ra được hai điều quan trọng cho cả bài. Thứ nhất, animation bị hủy được, vì nó là coroutine. Thứ hai, chi phí mỗi frame phụ thuộc vào việc bạn <i>đọc</i> state đó ở đâu.</p>
+
+<h3>Chọn API: bắt đầu từ thứ đang thay đổi</h3>
+<p>Compose có nhiều API animation và chúng không thay thế nhau. Hình 1 là bản đồ để khỏi chọn mò.</p>
+<figure class="diagram"><svg viewBox="0 0 740 365" width="740" role="img" aria-label="Bảng chọn API animation theo thứ đang thay đổi"><defs><marker id="f1-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8a93a6"/></marker></defs><g font-family="sans-serif">
+<rect x="250" y="10" width="260" height="40" rx="9" fill="#eef0f4" stroke="#8a93a6" stroke-width="2"/><text x="380.0" y="35.0" text-anchor="middle" font-size="14" font-weight="700" fill="#1d2330">Cái gì đang đổi?</text><line x1="30" y1="30" x2="248" y2="30" stroke="#8a93a6" stroke-width="2"/><line x1="30" y1="30" x2="30" y2="343" stroke="#8a93a6" stroke-width="2"/><rect x="60" y="68" width="320" height="38" rx="9" fill="#eef0f4" stroke="#8a93a6" stroke-width="2"/><text x="220.0" y="92.0" text-anchor="middle" font-size="14" font-weight="700" fill="#1d2330">Một giá trị theo state</text><rect x="440" y="68" width="280" height="38" rx="9" fill="#cfe9dc" stroke="#2e7d5b" stroke-width="2"/><text x="580.0" y="92.0" text-anchor="middle" font-size="14" font-weight="700" fill="#1d2330">animate*AsState</text><line x1="30" y1="87" x2="58" y2="87" stroke="#8a93a6" stroke-width="2" marker-end="url(#f1-a)"/><line x1="380" y1="87" x2="438" y2="87" stroke="#8a93a6" stroke-width="2" marker-end="url(#f1-a)"/><rect x="60" y="118" width="320" height="38" rx="9" fill="#eef0f4" stroke="#8a93a6" stroke-width="2"/><text x="220.0" y="142.0" text-anchor="middle" font-size="14" font-weight="700" fill="#1d2330">Nhiều giá trị cùng một state</text><rect x="440" y="118" width="280" height="38" rx="9" fill="#cfe9dc" stroke="#2e7d5b" stroke-width="2"/><text x="580.0" y="142.0" text-anchor="middle" font-size="14" font-weight="700" fill="#1d2330">updateTransition</text><line x1="30" y1="137" x2="58" y2="137" stroke="#8a93a6" stroke-width="2" marker-end="url(#f1-a)"/><line x1="380" y1="137" x2="438" y2="137" stroke="#8a93a6" stroke-width="2" marker-end="url(#f1-a)"/><rect x="60" y="168" width="320" height="38" rx="9" fill="#eef0f4" stroke="#8a93a6" stroke-width="2"/><text x="220.0" y="192.0" text-anchor="middle" font-size="14" font-weight="700" fill="#1d2330">Ẩn / hiện một khối</text><rect x="440" y="168" width="280" height="38" rx="9" fill="#d6e4fb" stroke="#2f6fd6" stroke-width="2"/><text x="580.0" y="192.0" text-anchor="middle" font-size="14" font-weight="700" fill="#1d2330">AnimatedVisibility</text><line x1="30" y1="187" x2="58" y2="187" stroke="#8a93a6" stroke-width="2" marker-end="url(#f1-a)"/><line x1="380" y1="187" x2="438" y2="187" stroke="#8a93a6" stroke-width="2" marker-end="url(#f1-a)"/><rect x="60" y="218" width="320" height="38" rx="9" fill="#eef0f4" stroke="#8a93a6" stroke-width="2"/><text x="220.0" y="242.0" text-anchor="middle" font-size="14" font-weight="700" fill="#1d2330">Thay nội dung này bằng nội dung khác</text><rect x="440" y="218" width="280" height="38" rx="9" fill="#d6e4fb" stroke="#2f6fd6" stroke-width="2"/><text x="580.0" y="242.0" text-anchor="middle" font-size="14" font-weight="700" fill="#1d2330">Crossfade, AnimatedContent</text><line x1="30" y1="237" x2="58" y2="237" stroke="#8a93a6" stroke-width="2" marker-end="url(#f1-a)"/><line x1="380" y1="237" x2="438" y2="237" stroke="#8a93a6" stroke-width="2" marker-end="url(#f1-a)"/><rect x="60" y="268" width="320" height="38" rx="9" fill="#eef0f4" stroke="#8a93a6" stroke-width="2"/><text x="220.0" y="292.0" text-anchor="middle" font-size="14" font-weight="700" fill="#1d2330">Lặp mãi khi còn hiển thị</text><rect x="440" y="268" width="280" height="38" rx="9" fill="#f8e6c4" stroke="#b7791f" stroke-width="2"/><text x="580.0" y="292.0" text-anchor="middle" font-size="14" font-weight="700" fill="#1d2330">rememberInfiniteTransition</text><line x1="30" y1="287" x2="58" y2="287" stroke="#8a93a6" stroke-width="2" marker-end="url(#f1-a)"/><line x1="380" y1="287" x2="438" y2="287" stroke="#8a93a6" stroke-width="2" marker-end="url(#f1-a)"/><rect x="60" y="318" width="320" height="38" rx="9" fill="#eef0f4" stroke="#8a93a6" stroke-width="2"/><text x="220.0" y="342.0" text-anchor="middle" font-size="14" font-weight="700" fill="#1d2330">Theo ngón tay, ngắt, chạy tiếp</text><rect x="440" y="318" width="280" height="38" rx="9" fill="#f6d5d0" stroke="#c0392b" stroke-width="2"/><text x="580.0" y="342.0" text-anchor="middle" font-size="14" font-weight="700" fill="#1d2330">Animatable (coroutine)</text><line x1="30" y1="337" x2="58" y2="337" stroke="#8a93a6" stroke-width="2" marker-end="url(#f1-a)"/><line x1="380" y1="337" x2="438" y2="337" stroke="#8a93a6" stroke-width="2" marker-end="url(#f1-a)"/>
+</g></svg><figcaption><b>Hình 1.</b> Chọn API từ câu hỏi “cái gì đổi và ai điều khiển”, không phải từ hiệu ứng bạn thấy trên màn hình.</figcaption></figure>
+<p><b><code>animate*AsState</code></b> (<code>animateDpAsState</code>, <code>animateColorAsState</code>, <code>animateFloatAsState</code>…) là lựa chọn đầu tiên. Bạn chỉ khai báo giá trị đích theo state hiện tại, không phải ra lệnh “bắt đầu” hay “dừng”. Khi đích đổi lúc đang chạy dở, nó đi tiếp từ giá trị hiện tại sang đích mới. Một chi tiết hay bị quên: ở lần composition đầu tiên, giá trị bằng luôn đích, nên <b>không có gì chuyển động khi màn hình vừa mở</b>.</p>
+<div class="code" data-src="course/p3/anim/Basics.kt#as-state"><div class="file">Basics.kt</div><pre><code>
+var liked by rememberSaveable { mutableStateOf(true) }
+val color by animateColorAsState(
+    targetValue = if (liked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
+    label = "color",
+)
+val size by animateDpAsState(
+    targetValue = if (liked) 56.dp else 36.dp,
+    animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy),
+    label = "size",
+)
+Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+    Box(Modifier.size(size).background(color, CircleShape))
+    Button(onClick = { liked = !liked }) { Text(if (liked) "Bỏ thích" else "Thích") }
+}
+</code></pre></div>
+<p><b><code>AnimatedVisibility</code></b> dùng khi một khối xuất hiện hoặc biến mất. Với <code>if (visible) { … }</code> thường, khi <code>visible</code> thành <code>false</code> khối rời composition ngay, không còn gì để làm mờ. <code>AnimatedVisibility</code> giữ khối lại cho tới khi hiệu ứng <code>exit</code> chạy xong rồi mới gỡ. Các hiệu ứng ghép bằng dấu <code>+</code>.</p>
+<div class="code" data-src="course/p3/anim/Basics.kt#visibility"><div class="file">Basics.kt</div><pre><code>
+var expanded by rememberSaveable { mutableStateOf(true) }
+TextButton(onClick = { expanded = !expanded }) {
+    Text(if (expanded) "Ẩn chi tiết" else "Xem chi tiết")
+}
+AnimatedVisibility(
+    visible = expanded,
+    enter = fadeIn() + expandVertically(),
+    exit = fadeOut() + shrinkVertically(),
+) {
+    Text("Giao trong 30 phút. Miễn phí cho đơn từ 100.000đ.")
+}
+</code></pre></div>
+<p><b><code>Crossfade</code></b> và <b><code>AnimatedContent</code></b> dùng khi một nội dung <i>thay chỗ</i> nội dung khác. Trong lúc chuyển, cả hai cùng tồn tại: bản cũ đang đi ra, bản mới đang đi vào. Vì thế lambda nhận một tham số là trạng thái mà <i>bản đó</i> phải vẽ, và bạn phải dùng tham số này, không dùng biến bên ngoài. <code>Crossfade</code> chỉ làm mờ chéo. <code>AnimatedContent</code> cho bạn viết <code>transitionSpec</code> tùy ý (trượt, phóng, đổi kích thước khung) và cho biết trạng thái cũ, mới để chọn hướng.</p>
+<div class="code" data-src="course/p3/anim/Basics.kt#crossfade"><div class="file">Basics.kt</div><pre><code>
+var grid by rememberSaveable { mutableStateOf(false) }
+Row(verticalAlignment = Alignment.CenterVertically) {
+    Text("Dạng lưới", Modifier.weight(1f))
+    Switch(checked = grid, onCheckedChange = { grid = it })
+}
+Crossfade(targetState = grid, label = "mode") { showGrid -&gt;
+    // Dùng showGrid (tham số của lambda), KHÔNG dùng grid.
+    Text(if (showGrid) "▦ ▦ ▦   Đang xem dạng lưới" else "☰   Đang xem dạng danh sách")
+}
+</code></pre></div>
+<p><b><code>updateTransition</code></b> dùng khi nhiều thuộc tính cùng phụ thuộc một state, ví dụ chọn một miếng biểu đồ thì miếng đó dày lên và các miếng khác mờ đi. Bạn tạo một <code>Transition</code> từ state, rồi khai báo từng thuộc tính bằng <code>transition.animateDp</code>, <code>animateFloat</code>… Chúng chạy trên cùng một đồng hồ, và transition chỉ coi là xong khi thuộc tính chậm nhất xong. Viết ba lời gọi <code>animate*AsState</code> rời nhau vẫn ra hình tương tự, nhưng không có chỗ nào biết “cả nhóm đã xong chưa”. Android Studio cũng gom một Transition vào một mục trong công cụ Animation Preview (tên menu có thể khác tùy phiên bản).</p>
+<p><b><code>rememberInfiniteTransition</code></b> cho chuyển động lặp mãi: chấm ghi âm nhấp nháy, khung xương đang tải. Nó không có đích cuối. Animation chạy chừng nào composable còn trong composition, nên hãy đặt nó sau một điều kiện <code>if</code> và chỉ bật khi thật sự cần: chạy mãi nghĩa là thiết bị phải vẽ liên tục và tốn pin.</p>
+<div class="code" data-src="course/p3/anim/Basics.kt#infinite"><div class="file">Basics.kt</div><pre><code>
+@Composable
+fun PulsingDot() {
+    val transition = rememberInfiniteTransition(label = "pulse")
+    val scale = transition.animateFloat(
+        initialValue = 1f,
+        targetValue = 1.4f,
+        animationSpec = infiniteRepeatable(tween(600), RepeatMode.Reverse),
+        label = "scale",
+    )
+    val color = MaterialTheme.colorScheme.error
+    Box(
+        Modifier
+            .size(32.dp)
+            .graphicsLayer {
+                scaleX = scale.value
+                scaleY = scale.value
+            }
+            .drawBehind { drawCircle(color) },
+    )
+}
+</code></pre></div>
+<p><b><code>Animatable</code></b> là mức thấp nhất trong số này: một hộp giữ giá trị, có các hàm <code>suspend</code> để điều khiển. <code>animateTo(đích)</code> chạy tới đích, <code>snapTo(giá trị)</code> nhảy ngay không hiệu ứng, <code>animateDecay(vận tốc)</code> trượt theo quán tính, <code>stop()</code> dừng. Gọi một trong các hàm này khi hàm trước đang chạy thì hàm trước bị hủy (nó ném <code>CancellationException</code>). Đây là thứ bạn cần khi người dùng cầm tay điều khiển, hoặc khi muốn chạy lần lượt nhiều bước: gọi <code>animateTo</code> hai lần liên tiếp trong một coroutine là được chuỗi hai chặng.</p>
+
+<h3>AnimationSpec: chuyển động theo luật nào</h3>
+<p>Hầu hết API ở trên nhận một <code>animationSpec</code>, mô tả giá trị đi từ đầu đến đích ra sao.</p>
+<p><code>tween(durationMillis, delayMillis, easing)</code> chạy trong đúng thời lượng đã cho, mặc định 300 ms. <b>Easing</b> (đường cong tốc độ) quyết định nhanh chậm ở từng đoạn: <code>LinearEasing</code> đều đều, nhìn máy móc; <code>FastOutSlowInEasing</code> (mặc định) tăng tốc nhanh rồi hãm từ từ; <code>LinearOutSlowInEasing</code> hợp cho vật đi vào màn hình; <code>FastOutLinearInEasing</code> hợp cho vật đi ra. Bạn có thể tự định nghĩa bằng <code>CubicBezierEasing</code>.</p>
+<p><code>spring(dampingRatio, stiffness)</code> mô phỏng lò xo, không có thời lượng cố định. <code>stiffness</code> (độ cứng) càng lớn càng nhanh về đích; mặc định là <code>StiffnessMedium</code> (1500), còn <code>StiffnessLow</code> (200) thong thả hơn. <code>dampingRatio</code> (độ cản) bằng 1 (<code>DampingRatioNoBouncy</code>, mặc định) thì không nảy; càng gần 0 càng nảy nhiều. Vì là mô phỏng vật lý, spring nhận được <b>vận tốc ban đầu</b>, nên nó nối tiếp mượt khi bị đổi đích hoặc khi ngón tay vừa buông.</p>
+<figure class="diagram"><svg viewBox="0 0 720 235" width="720" role="img" aria-label="So sánh spring và tween khi đích đổi giữa chừng"><defs><marker id="f2-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8a93a6"/></marker></defs><g font-family="sans-serif">
+<text x="20" y="24" text-anchor="start" font-size="14" fill="currentColor" font-weight="700">Đổi đích giữa chừng</text><line x1="60" y1="200" x2="700" y2="200" stroke="#8a93a6" stroke-width="2"/><line x1="60" y1="40" x2="60" y2="200" stroke="#8a93a6" stroke-width="2"/><text x="45" y="68" text-anchor="middle" font-size="12" fill="currentColor">B</text><text x="45" y="196" text-anchor="middle" font-size="12" fill="currentColor">A</text><text x="690" y="220" text-anchor="middle" font-size="12" fill="currentColor">thời gian</text><line x1="300" y1="40" x2="300" y2="200" stroke="#c0392b" stroke-width="2" stroke-dasharray="5 4"/><text x="300" y="220" text-anchor="middle" font-size="12" fill="currentColor">đích đổi về A</text><path d="M60,195 C160,190 200,80 300,70" fill="none" stroke="#8a93a6" stroke-width="3"/><path d="M300,70 C360,30 420,190 620,195" fill="none" stroke="#2e7d5b" stroke-width="3"/><path d="M300,70 C380,75 420,190 560,195" fill="none" stroke="#b7791f" stroke-width="3" stroke-dasharray="8 5"/><text x="410" y="55" text-anchor="start" font-size="12" fill="currentColor">spring: giữ vận tốc, trôi thêm rồi quay lại</text><text x="470" y="150" text-anchor="start" font-size="12" fill="currentColor">tween: đổi vận tốc đột ngột</text>
+</g></svg><figcaption><b>Hình 2.</b> Spring mang theo vận tốc hiện có sang đích mới nên đường cong liền; tween bắt đầu một đường cong mới từ vị trí hiện tại. (Đường cong vẽ sơ đồ.)</figcaption></figure>
+<p><code>keyframes { }</code> cho bạn chỉ định giá trị tại các mốc thời gian, dùng cho chuyển động có “kịch bản” như rung khi sai mật khẩu. Cú pháp <code>-24f at 50</code> nghĩa là tại mili giây thứ 50 giá trị là -24; <code>using LinearEasing</code> đặt easing cho chặng bắt đầu từ mốc đó.</p>
+<div class="code" data-src="course/p3/anim/Basics.kt#shake"><div class="file">Basics.kt</div><pre><code>
+val offsetX = remember { Animatable(0f) }
+val scope = rememberCoroutineScope()
+Button(
+    onClick = {
+        scope.launch {
+            offsetX.animateTo(
+                targetValue = 0f,
+                animationSpec = keyframes {
+                    durationMillis = 400
+                    -24f at 50 using LinearEasing
+                    24f at 150
+                    -16f at 250
+                    8f at 330
+                },
+            )
+        }
+    },
+    // offset { } đọc offsetX ở pha layout: không recomposition mỗi frame.
+    modifier = Modifier.offset { IntOffset(offsetX.value.dp.toPx().roundToInt(), 0) },
+) { Text("Sai mật khẩu: rung") }
+</code></pre></div>
+<p>Quy tắc chọn thực dụng: cử chỉ và những thứ hay bị ngắt thì dùng <code>spring</code>; chuyển cảnh cần khớp thời lượng giữa nhiều phần thì dùng <code>tween</code>; kịch bản nhiều mốc thì <code>keyframes</code>. Nếu người dùng tắt animation trong cài đặt hệ thống, các API animation của Compose tính theo hệ số đó và nhảy thẳng tới đích, nên đừng đặt logic quan trọng phụ thuộc vào việc người dùng nhìn thấy chuyển động.</p>
+
+<h3>Ba pha, và vì sao chỗ đọc state quyết định độ mượt</h3>
+<p>Mỗi frame Compose làm tối đa ba việc theo thứ tự: <b>composition</b> (chạy các composable để biết có gì trên màn hình), <b>layout</b> (đo và đặt chỗ) và <b>drawing</b> (vẽ). Compose ghi nhớ state được đọc trong pha nào, và khi state đổi nó chỉ làm lại từ pha đó trở đi.</p>
+<figure class="diagram"><svg viewBox="0 0 720 195" width="720" role="img" aria-label="Ba pha của Compose và pha bị làm lại tùy chỗ đọc state"><defs><marker id="f3-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8a93a6"/></marker></defs><g font-family="sans-serif">
+<rect x="20" y="70" width="180" height="70" rx="9" fill="#f8e6c4" stroke="#b7791f" stroke-width="2"/><text x="110.0" y="100.0" text-anchor="middle" font-size="14" font-weight="700" fill="#1d2330">1. Composition</text><text x="110.0" y="120.0" text-anchor="middle" font-size="12" font-weight="400" fill="#1d2330">chạy gì, cây UI nào</text><rect x="270" y="70" width="180" height="70" rx="9" fill="#d6e4fb" stroke="#2f6fd6" stroke-width="2"/><text x="360.0" y="100.0" text-anchor="middle" font-size="14" font-weight="700" fill="#1d2330">2. Layout</text><text x="360.0" y="120.0" text-anchor="middle" font-size="12" font-weight="400" fill="#1d2330">đo và đặt chỗ</text><rect x="520" y="70" width="180" height="70" rx="9" fill="#cfe9dc" stroke="#2e7d5b" stroke-width="2"/><text x="610.0" y="100.0" text-anchor="middle" font-size="14" font-weight="700" fill="#1d2330">3. Drawing</text><text x="610.0" y="120.0" text-anchor="middle" font-size="12" font-weight="400" fill="#1d2330">vẽ lên canvas</text><line x1="200" y1="105" x2="268" y2="105" stroke="#8a93a6" stroke-width="2" marker-end="url(#f3-a)"/><line x1="450" y1="105" x2="518" y2="105" stroke="#8a93a6" stroke-width="2" marker-end="url(#f3-a)"/><text x="110" y="35" text-anchor="middle" font-size="12" fill="currentColor">Modifier.offset(x = v.value.dp)</text><text x="360" y="35" text-anchor="middle" font-size="12" fill="currentColor">Modifier.offset { v.value }</text><text x="610" y="35" text-anchor="middle" font-size="12" fill="currentColor">graphicsLayer { }, Canvas { }</text><line x1="110" y1="42" x2="110" y2="68" stroke="#8a93a6" stroke-width="2" marker-end="url(#f3-a)"/><line x1="360" y1="42" x2="360" y2="68" stroke="#8a93a6" stroke-width="2" marker-end="url(#f3-a)"/><line x1="610" y1="42" x2="610" y2="68" stroke="#8a93a6" stroke-width="2" marker-end="url(#f3-a)"/><text x="110" y="175" text-anchor="middle" font-size="12" fill="currentColor">làm lại cả 1, 2, 3</text><text x="360" y="175" text-anchor="middle" font-size="12" fill="currentColor">bỏ qua 1</text><text x="610" y="175" text-anchor="middle" font-size="12" fill="currentColor">bỏ qua 1 và 2</text>
+</g></svg><figcaption><b>Hình 3.</b> State được đọc ở pha nào thì Compose làm lại từ pha đó. Đẩy việc đọc càng về sau, mỗi frame càng rẻ.</figcaption></figure>
+<p>Một animation đổi giá trị 60 lần mỗi giây. Nếu bạn viết <code>Modifier.offset(x = x.value.dp)</code>, giá trị được đọc ngay trong thân composable, nên cả composable đó chạy lại 60 lần mỗi giây, kéo theo những gì nó gọi. Viết <code>Modifier.offset { IntOffset(…) }</code> thì lambda chỉ chạy ở pha layout. Viết <code>Modifier.graphicsLayer { translationX = x.value }</code> còn tốt hơn: nội dung đã được vẽ vào một lớp riêng, mỗi frame hệ thống chỉ dời, xoay, phóng hoặc làm mờ lớp đó, không đo lại và không vẽ lại nội dung.</p>
+<div class="compare">
+<div class="bad-side"><div class="label">❌ Recomposition mỗi frame</div><div class="code"><div class="file">Kotlin</div><pre><code>
+val x by animateFloatAsState(target)
+Box(Modifier.offset(x = x.dp))
+</code></pre></div><p><code>x</code> được đọc trong composition.</p></div>
+<div class="good-side"><div class="label">✅ Chỉ làm lại layout</div><div class="code"><div class="file">Kotlin</div><pre><code>
+val x = animateFloatAsState(target)
+Box(Modifier.offset {
+    IntOffset(x.value.dp.roundToPx(), 0)
+})
+</code></pre></div><p>Giữ nguyên <code>State</code>, đọc <code>.value</code> trong lambda.</p></div>
+</div>
+<p>Để ý chữ <code>=</code> thay cho <code>by</code>. Với <code>by</code>, mỗi lần nhắc tên biến là một lần đọc; bạn chỉ cần lỡ dùng nó ngoài lambda là mất tối ưu. Giữ đối tượng <code>State</code> làm cho việc đọc hiện rõ thành <code>.value</code>. Tối ưu này không phải lúc nào cũng cần: một hiệu ứng 300 ms trên một nút nhỏ thì cách viết thường vẫn mượt. Nó đáng làm với animation chạy liên tục, theo ngón tay, hoặc nằm trên cây giao diện lớn. Và nhớ đo trên bản release: bản debug chậm hơn đáng kể, cách đo sẽ học ở <a href="07-performance.html">bài 3.7</a>.</p>
+
+<h3>Cử chỉ: pointerInput, vận tốc và quán tính</h3>
+<p><code>clickable</code> chỉ biết “đã bấm”. Muốn biết ngón tay đang ở đâu, bạn dùng <code>Modifier.pointerInput(key) { }</code>. Khối bên trong là một coroutine nhận sự kiện chạm; hàm <code>detectDragGestures</code> gói sẵn việc nhận ra một cú kéo và gọi bốn callback: bắt đầu, di chuyển, kết thúc, bị hủy (ví dụ danh sách cha giành lấy cử chỉ). Khi <code>key</code> đổi, coroutine cũ bị hủy và khối chạy lại. Khi key không đổi, khối <b>không</b> chạy lại, nên mọi biến nó đã “chụp” từ lần đầu vẫn là bản cũ.</p>
+<p>Kéo theo tay chưa đủ tự nhiên. Vật thật khi bị hất thì còn trôi tiếp. Để làm được điều đó cần <b>vận tốc</b> lúc nhấc tay: <code>VelocityTracker</code> nhận các vị trí kèm thời điểm rồi tính ra pixel mỗi giây. Có vận tốc rồi, <b>decay animation</b> (chuyển động tắt dần) mô phỏng ma sát: không có đích, chỉ có vận tốc đầu giảm dần về 0. <code>rememberSplineBasedDecay()</code> dùng đúng đường cong mà danh sách cuộn của Android dùng; <code>exponentialDecay()</code> là lựa chọn đơn giản khi giá trị không tính bằng pixel.</p>
+<p>Decay còn trả lời được một câu hỏi rất có ích: “nếu thả ra thì vật sẽ dừng ở đâu?”, qua <code>calculateTargetValue</code>. Nhờ vậy một cú hất ngắn nhưng nhanh cũng tính là vuốt, còn kéo chậm quá nửa rồi hất ngược lại thì không. Nếu chỉ so quãng đường đã kéo với ngưỡng, người dùng phải lê thẻ đi thật xa mới được.</p>
+<figure class="diagram"><svg viewBox="0 0 740 265" width="740" role="img" aria-label="Vòng đời của một lần vuốt thẻ: đứng yên, kéo, nhấc tay, bay ra hoặc bật về"><defs><marker id="f5-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8a93a6"/></marker></defs><g font-family="sans-serif">
+<rect x="10" y="80" width="150" height="60" rx="9" fill="#eef0f4" stroke="#8a93a6" stroke-width="2"/><text x="85.0" y="105.0" text-anchor="middle" font-size="14" font-weight="700" fill="#1d2330">Đang đứng yên</text><text x="85.0" y="125.0" text-anchor="middle" font-size="12" font-weight="400" fill="#1d2330">x = 0</text><rect x="220" y="80" width="150" height="60" rx="9" fill="#d6e4fb" stroke="#2f6fd6" stroke-width="2"/><text x="295.0" y="105.0" text-anchor="middle" font-size="14" font-weight="700" fill="#1d2330">Đang kéo</text><text x="295.0" y="125.0" text-anchor="middle" font-size="12" font-weight="400" fill="#1d2330">snapTo mỗi sự kiện</text><rect x="430" y="80" width="150" height="60" rx="9" fill="#f8e6c4" stroke="#b7791f" stroke-width="2"/><text x="505.0" y="105.0" text-anchor="middle" font-size="14" font-weight="700" fill="#1d2330">Nhấc tay</text><text x="505.0" y="125.0" text-anchor="middle" font-size="12" font-weight="400" fill="#1d2330">dự đoán bằng decay</text><rect x="600" y="10" width="130" height="60" rx="9" fill="#cfe9dc" stroke="#2e7d5b" stroke-width="2"/><text x="665.0" y="35.0" text-anchor="middle" font-size="14" font-weight="700" fill="#1d2330">Bay ra</text><text x="665.0" y="55.0" text-anchor="middle" font-size="12" font-weight="400" fill="#1d2330">rồi sang thẻ mới</text><rect x="600" y="150" width="130" height="60" rx="9" fill="#f6d5d0" stroke="#c0392b" stroke-width="2"/><text x="665.0" y="175.0" text-anchor="middle" font-size="14" font-weight="700" fill="#1d2330">Bật về 0</text><text x="665.0" y="195.0" text-anchor="middle" font-size="12" font-weight="400" fill="#1d2330">spring + vận tốc</text><line x1="160" y1="110" x2="218" y2="110" stroke="#8a93a6" stroke-width="2" marker-end="url(#f5-a)"/><line x1="370" y1="110" x2="428" y2="110" stroke="#8a93a6" stroke-width="2" marker-end="url(#f5-a)"/><line x1="540" y1="80" x2="598" y2="48" stroke="#8a93a6" stroke-width="2" marker-end="url(#f5-a)"/><line x1="540" y1="140" x2="598" y2="172" stroke="#8a93a6" stroke-width="2" marker-end="url(#f5-a)"/><text x="560" y="45" text-anchor="middle" font-size="12" fill="currentColor">quá nửa</text><text x="560" y="185" text-anchor="middle" font-size="12" fill="currentColor">chưa tới</text><path d="M600,195 C450,250 300,230 295,144" fill="none" stroke="#8a93a6" stroke-width="2" stroke-dasharray="6 4" marker-end="url(#f5-a)"/><text x="420" y="250" text-anchor="middle" font-size="12" fill="currentColor">ngón tay chạm lại: animation đang chạy bị hủy, kéo tiếp từ chỗ hiện tại</text>
+</g></svg><figcaption><b>Hình 4.</b> Một <code>Animatable</code> phục vụ cả hai chế độ: bám ngón tay bằng <code>snapTo</code>, tự chạy bằng <code>animateTo</code> hoặc <code>animateDecay</code>.</figcaption></figure>
+
+<h3>Shared element: một vật đi qua hai màn hình</h3>
+<p>Bấm vào ảnh nhỏ trong danh sách, ảnh lớn dần và bay lên đầu màn chi tiết. Thực ra đó là hai composable khác nhau. <code>SharedTransitionLayout</code> tạo một lớp phủ chung cho cả hai; bạn gắn cùng một <b>key</b> cho ảnh nhỏ và ảnh lớn bằng <code>Modifier.sharedElement</code>. Trong lúc <code>AnimatedContent</code> chuyển cảnh, thư viện đo vị trí và kích thước ở hai đầu rồi vẽ một bản trên lớp phủ, nội suy từ khung này sang khung kia.</p>
+<p>Hai biến thể: <code>sharedElement</code> cho nội dung giống hệt nhau (cùng một ảnh), <code>sharedBounds</code> cho hai nội dung khác nhau nằm trong cùng một vùng (chữ cỡ nhỏ thành chữ cỡ lớn, thẻ thành cả màn hình), khi đó khung được nội suy còn nội dung cũ mờ đi và nội dung mới hiện ra. Về độ ổn định: trong mã nguồn Compose animation 1.13 mà dự án này dùng, các API shared transition không còn gắn annotation thử nghiệm, nên demo biên dịch mà không cần <code>@OptIn</code>. Nhiều bài viết cũ ghi <code>@OptIn(ExperimentalSharedTransitionApi::class)</code> vì ở các bản trước chúng còn là experimental. Với Navigation Compose (bài 1.8), mỗi đích <code>composable { }</code> cũng cung cấp sẵn một <code>AnimatedVisibilityScope</code> để dùng theo cách tương tự.</p>
+
+<h3>Canvas: tự vẽ khi không có component nào vừa ý</h3>
+<p><code>Canvas(modifier) { … }</code> cho bạn một <code>DrawScope</code>: vùng vẽ có <code>size</code> tính bằng pixel, gốc tọa độ ở góc trên trái, trục y hướng xuống. Các hàm chính: <code>drawCircle</code>, <code>drawRect</code>, <code>drawLine</code>, <code>drawArc</code> và <code>drawPath</code> (đường tự do gồm <code>moveTo</code>, <code>lineTo</code>, <code>cubicTo</code>). <code>DrawScope</code> cũng là một <code>Density</code> nên bạn đổi được <code>44.dp.toPx()</code> ngay tại chỗ; đừng viết số pixel cứng vì mỗi máy một mật độ.</p>
+<figure class="diagram"><svg viewBox="0 0 720 285" width="720" role="img" aria-label="Hình học của drawArc: góc bắt đầu, góc quét và khung chữ nhật thụt vào nửa nét vẽ"><defs><marker id="f4-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8a93a6"/></marker></defs><g font-family="sans-serif">
+<circle cx="180" cy="140" r="90" fill="none" stroke="#d6e4fb" stroke-width="34"/><path d="M180,50 A90,90 0 0 1 270,140" fill="none" stroke="#2e7d5b" stroke-width="34"/><rect x="90" y="50" width="180" height="180" fill="none" stroke="#c0392b" stroke-width="2" stroke-dasharray="5 4"/><rect x="73" y="33" width="214" height="214" fill="none" stroke="#8a93a6" stroke-width="2"/><text x="180" y="25" text-anchor="middle" font-size="12" fill="currentColor">-90° (12 giờ)</text><text x="315" y="144" text-anchor="start" font-size="12" fill="currentColor">0°</text><text x="180" y="270" text-anchor="middle" font-size="12" fill="currentColor">90°</text><text x="45" y="144" text-anchor="middle" font-size="12" fill="currentColor">180°</text><text x="380" y="60" text-anchor="start" font-size="13" fill="currentColor">Khung liền: kích thước Canvas</text><text x="380" y="90" text-anchor="start" font-size="13" fill="currentColor">Khung đứt: hình chữ nhật topLeft + size</text><text x="380" y="110" text-anchor="start" font-size="13" fill="currentColor">đưa cho drawArc, thụt vào nửa nét</text><text x="380" y="150" text-anchor="start" font-size="13" fill="currentColor">sweepAngle = 90: quét theo chiều kim đồng hồ</text><text x="380" y="180" text-anchor="start" font-size="13" fill="currentColor">useCenter = false + style = Stroke</text><text x="380" y="200" text-anchor="start" font-size="13" fill="currentColor">→ chỉ vẽ cung, không vẽ hình quạt</text>
+</g></svg><figcaption><b>Hình 5.</b> Nét vẽ nằm đè lên hai bên đường cung, nên khung đưa cho <code>drawArc</code> phải nhỏ hơn Canvas đúng một bề dày nét.</figcaption></figure>
+<p>Khối vẽ chạy lại mỗi khi state nó đọc thay đổi, có thể là mỗi frame. Tạo <code>Path</code>, <code>Brush</code> hay danh sách tọa độ bên trong sẽ cấp phát bộ nhớ liên tục. <code>Modifier.drawWithCache { }</code> tách làm hai phần: phần ngoài chuẩn bị đối tượng và chỉ chạy lại khi kích thước đổi (hoặc state đọc ở phần đó đổi), phần <code>onDrawBehind</code> mới vẽ.</p>
+<p>Một điều Canvas không tự làm: trợ năng. Với TalkBack, một Canvas là khoảng trống. Hãy mô tả dữ liệu bằng <code>Modifier.semantics { contentDescription = … }</code> và, nếu người dùng cần chọn từng phần, cung cấp các phần tử thật (chú giải bấm được) thay vì chỉ cho chạm vào hình.</p>
+
+<h3>Custom layout: tự đo và đặt chỗ</h3>
+<p><code>Row</code>, <code>Column</code>, <code>Box</code> (bài 1.4) đều được dựng trên cùng một hàm <code>Layout</code>. Khi không cái nào diễn đạt được cách xếp bạn muốn, bạn viết một cái. Quy trình luôn gồm ba bước: <b>đo</b> từng con với một <code>Constraints</code> (rộng, cao tối thiểu và tối đa), nhận về <code>Placeable</code>; <b>quyết định</b> kích thước của chính mình trong giới hạn cha cho; <b>đặt</b> từng <code>Placeable</code> vào tọa độ. Luật quan trọng: trong một lượt layout, mỗi con chỉ được đo một lần, gọi lần hai sẽ crash. Luật này giữ cho cây sâu không bị đo lặp theo cấp số nhân.</p>
+<div class="code" data-src="course/p3/anim/Donut.kt#custom-layout"><div class="file">Donut.kt</div><pre><code>
+/** Xếp con vào hai cột rộng bằng nhau, hết cột thì xuống hàng. */
+@Composable
+fun TwoColumns(modifier: Modifier = Modifier, content: @Composable () -&gt; Unit) {
+    Layout(content = content, modifier = modifier) { measurables, constraints -&gt;
+        // 1. Đo: mỗi con được đúng nửa chiều rộng, cao tùy ý. Mỗi con chỉ được đo MỘT lần.
+        val cell = constraints.maxWidth / 2
+        val placeables = measurables.map {
+            it.measure(Constraints(minWidth = cell, maxWidth = cell))
+        }
+        // 2. Tính kích thước của chính mình: hàng cao bằng con cao nhất trong hàng.
+        val rows = placeables.chunked(2)
+        val rowHeights = rows.map { row -&gt; row.maxOf { it.height } }
+        val height = rowHeights.sum().coerceIn(constraints.minHeight, constraints.maxHeight)
+        // 3. Đặt chỗ.
+        layout(constraints.maxWidth, height) {
+            var y = 0
+            rows.forEachIndexed { r, row -&gt;
+                row.forEachIndexed { c, placeable -&gt; placeable.placeRelative(c * cell, y) }
+                y += rowHeights[r]
+            }
+        }
+    }
+}
+</code></pre></div>
+<p><code>placeRelative</code> tự lật vị trí theo chiều viết phải-sang-trái. Nếu bạn chỉ muốn chỉnh cách đo một composable duy nhất, dùng <code>Modifier.layout { measurable, constraints -> }</code>. Và trước khi tự viết, hãy kiểm tra <code>FlowRow</code>, <code>LazyVerticalGrid</code> đã đủ chưa; layout tự viết ở trên đơn giản có chủ ý, nó giả định chiều rộng có giới hạn (đừng đặt trong một hàng cuộn ngang).</p>
+
+<h2>2. Thực hành từng bước</h2>
+<p>Ta dựng ba màn: biểu đồ vòng chi tiêu, chồng thẻ vuốt, và danh sách đồ uống chuyển cảnh sang chi tiết. Màn <code>0303-basics</code> gom các đoạn ở mục Khái niệm để bạn bấm thử. Code nằm trong gói <code>course/p3/anim/</code>, không cần thêm dependency.</p>
+<ol class="steps">
+<li><b>Tách phần tính toán khỏi phần vẽ.</b> Góc quét là phép tính thuần, nên để thành hàm riêng và test được.
+<div class="code" data-src="course/p3/anim/Donut.kt#angles"><div class="file">Donut.kt</div><pre><code>
+/** Đổi số tiền thành góc quét (độ). Tổng bằng 0 thì mọi góc bằng 0, tránh chia cho 0. */
+fun sweepAngles(values: List&lt;Float&gt;): List&lt;Float&gt; {
+    val total = values.sum()
+    return values.map { if (total &gt; 0f) it / total * 360f else 0f }
+}
+</code></pre></div></li>
+<li><b>Ba loại animation cho một biểu đồ.</b> “Mọc ra” lúc mở là việc chạy một lần, dùng <code>Animatable</code> trong <code>LaunchedEffect</code> (bài 3.2). Đổi tháng là giá trị theo state, dùng <code>animateFloatAsState</code>. Chọn miếng làm đổi nhiều thuộc tính, dùng <code>updateTransition</code>. <code>key(i)</code> giữ cho mỗi phần tử trong vòng lặp có chỗ nhớ riêng ổn định.
+<div class="code" data-src="course/p3/anim/Donut.kt#donut-state"><div class="file">Donut.kt</div><pre><code>
+// Vòng tròn "mọc ra" một lần khi màn hình xuất hiện.
+val entrance = remember { Animatable(0f) }
+LaunchedEffect(Unit) {
+    entrance.animateTo(1f, tween(durationMillis = 900, easing = FastOutSlowInEasing))
+}
+
+// Animate SỐ TIỀN, không animate góc: góc tính lại từ số tiền nên tổng luôn đúng 360°.
+// Giữ State (dùng "=", không dùng "by") để chỉ đọc giá trị trong pha vẽ.
+val values: List&lt;State&lt;Float&gt;&gt; = amounts.mapIndexed { i, amount -&gt;
+    key(i) {
+        animateFloatAsState(amount.toFloat(), spring(stiffness = Spring.StiffnessLow), label = "v$i")
+    }
+}
+
+// Một Transition điều phối mọi thuộc tính phụ thuộc vào "miếng đang chọn".
+val transition = updateTransition(selected, label = "selected")
+val widths = colors.indices.map { i -&gt;
+    key(i) { transition.animateDp(label = "w$i") { if (it == i) 44.dp else 30.dp } }
+}
+val alphas = colors.indices.map { i -&gt;
+    key(i) { transition.animateFloat(label = "a$i") { if (it == null || it == i) 1f else 0.3f } }
+}
+</code></pre></div></li>
+<li><b>Vẽ cung.</b> Mọi <code>.value</code> được đọc bên trong khối <code>Canvas</code>, nên trong suốt animation chỉ pha vẽ làm lại.
+<div class="code" data-src="course/p3/anim/Donut.kt#donut-draw"><div class="file">Donut.kt</div><pre><code>
+Canvas(modifier.semantics { contentDescription = "Biểu đồ chi tiêu: $description" }) {
+    val maxStroke = 44.dp.toPx()
+    // Nét vẽ nằm giữa đường tròn, nên phải thụt vào nửa nét để không tràn ra ngoài.
+    val topLeft = Offset(maxStroke / 2, maxStroke / 2)
+    val arcSize = Size(size.width - maxStroke, size.height - maxStroke)
+    var start = -90f // 0° là hướng 3 giờ; -90° là 12 giờ
+    sweepAngles(values.map { it.value }).forEachIndexed { i, angle -&gt;
+        val sweep = angle * entrance.value
+        drawArc(
+            color = colors[i],
+            startAngle = start,
+            sweepAngle = (sweep - 2f).coerceAtLeast(0f), // chừa khe 2° giữa hai miếng
+            useCenter = false,
+            topLeft = topLeft,
+            size = arcSize,
+            alpha = alphas[i].value,
+            style = Stroke(width = widths[i].value.toPx()),
+        )
+        start += sweep
+    }
+}
+</code></pre></div></li>
+<li><b>Số ở giữa.</b> <code>Text</code> nhận <code>String</code>, nên muốn số chạy thì bắt buộc recomposition. Cách giảm thiệt hại là thu nhỏ phạm vi: đưa animation vào một composable con.
+<div class="code" data-src="course/p3/anim/Donut.kt#center"><div class="file">Donut.kt</div><pre><code>
+@Composable
+private fun CenterTotal(total: Int, selected: Int?) {
+    // Chữ cần recomposition để đổi, nên tách riêng: chỉ composable nhỏ này chạy lại mỗi frame.
+    val shown by animateIntAsState(total, tween(500), label = "total")
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Text("${shown}k", style = MaterialTheme.typography.headlineMedium)
+        Text(selected?.let { categories[it] } ?: "Tổng cộng", style = MaterialTheme.typography.bodyMedium)
+    }
+}
+</code></pre></div></li>
+<li><b>Đường xu hướng bằng drawPath.</b> Đường đầy đủ và danh sách điểm chỉ tính một lần cho mỗi kích thước. <code>PathMeasure.getSegment</code> cắt ra đoạn đầu dài theo <code>progress</code>.
+<div class="code" data-src="course/p3/anim/Donut.kt#trend"><div class="file">Donut.kt</div><pre><code>
+@Composable
+private fun TrendLine(points: List&lt;Float&gt;, modifier: Modifier = Modifier) {
+    val progress = remember { Animatable(0f) }
+    LaunchedEffect(Unit) { progress.animateTo(1f, tween(1200)) }
+    val color = MaterialTheme.colorScheme.primary
+
+    Spacer(
+        modifier
+            .semantics { contentDescription = "Xu hướng chi tiêu: ${points.joinToString()} triệu đồng" }
+            .drawWithCache {
+                // Khối này chỉ chạy lại khi kích thước đổi (hoặc state đọc Ở ĐÂY đổi).
+                val pad = 6.dp.toPx()
+                val min = points.min()
+                val range = (points.max() - min).coerceAtLeast(0.001f)
+                val dots = points.mapIndexed { i, v -&gt;
+                    Offset(
+                        x = pad + i * (size.width - 2 * pad) / (points.size - 1),
+                        y = pad + (1 - (v - min) / range) * (size.height - 2 * pad),
+                    )
+                }
+                val full = Path().apply {
+                    moveTo(dots[0].x, dots[0].y)
+                    dots.drop(1).forEach { lineTo(it.x, it.y) }
+                }
+                val measure = PathMeasure().apply { setPath(full, forceClosed = false) }
+                val visible = Path()
+                val stroke = Stroke(width = 3.dp.toPx(), cap = StrokeCap.Round)
+
+                onDrawBehind {
+                    // Chỉ khối này chạy mỗi frame: cắt đoạn đầu của đường theo progress.
+                    visible.reset()
+                    measure.getSegment(0f, measure.length * progress.value, visible, true)
+                    drawPath(visible, color, style = stroke)
+                    dots.forEach { if (it.x &lt;= size.width * progress.value) drawCircle(color, 5.dp.toPx(), it) }
+                }
+            },
+    )
+}
+</code></pre></div></li>
+<li><b>Luật vuốt.</b> Hàm thuần nhận điểm dự đoán và chiều rộng thẻ.
+<div class="code" data-src="course/p3/anim/SwipeCards.kt#decide"><div class="file">SwipeCards.kt</div><pre><code>
+enum class SwipeResult { BACK, LEFT, RIGHT }
+
+/** [projectedX] là nơi thẻ sẽ dừng nếu cứ trượt theo quán tính, không phải nơi ngón tay nhấc lên. */
+fun decideSwipe(projectedX: Float, width: Float): SwipeResult = when {
+    projectedX &gt; width / 2 -&gt; SwipeResult.RIGHT
+    projectedX &lt; -width / 2 -&gt; SwipeResult.LEFT
+    else -&gt; SwipeResult.BACK
+}
+</code></pre></div></li>
+<li><b>State của một thẻ.</b> <code>remember(index)</code> để thẻ mới bắt đầu ở giữa thay vì thừa hưởng vị trí ngoài màn hình của thẻ trước. <code>index</code> và <code>saved</code> là <code>rememberSaveable</code> nên còn nguyên khi xoay máy.
+<div class="code" data-src="course/p3/anim/SwipeCards.kt#swipe-state"><div class="file">SwipeCards.kt</div><pre><code>
+// Thẻ mới (index mới) nhận Animatable mới, bắt đầu từ 0.
+val x = remember(index) { Animatable(0f) }
+val y = remember(index) { Animatable(0f) }
+val scope = rememberCoroutineScope()
+val decay = rememberSplineBasedDecay&lt;Float&gt;()
+var cardWidth by remember { mutableIntStateOf(0) }
+
+fun finish(result: SwipeResult) {
+    if (result == SwipeResult.RIGHT) saved++
+    index++
+}
+</code></pre></div></li>
+<li><b>Cử chỉ.</b> Bốn điều cần để ý: <code>pointerInput(index)</code> chứ không phải <code>Unit</code>; nó đứng trước <code>graphicsLayer</code> để tọa độ ngón tay không bị dịch theo chính chuyển động của thẻ; khi kéo ta cộng dồn vào <code>dragX</code> rồi <code>snapTo</code>; khi buông, vận tốc được đưa vào animation tiếp theo.
+<div class="code" data-src="course/p3/anim/SwipeCards.kt#gesture"><div class="file">SwipeCards.kt</div><pre><code>
+Modifier
+    // pointerInput đứng TRƯỚC graphicsLayer: tọa độ ngón tay không bị dịch theo thẻ.
+    .pointerInput(index) {
+        val tracker = VelocityTracker()
+        var dragX = 0f
+        var dragY = 0f
+        fun springBack(vx: Float, vy: Float) {
+            val spec = spring&lt;Float&gt;(dampingRatio = Spring.DampingRatioMediumBouncy)
+            scope.launch { x.animateTo(0f, spec, initialVelocity = vx) }
+            scope.launch { y.animateTo(0f, spec, initialVelocity = vy) }
+        }
+        detectDragGestures(
+            onDragStart = {
+                tracker.resetTracking()
+                dragX = x.value // bắt lấy thẻ ngay chỗ nó đang bay
+                dragY = y.value
+            },
+            onDrag = { change, amount -&gt;
+                change.consume()
+                tracker.addPosition(change.uptimeMillis, change.position)
+                dragX += amount.x
+                dragY += amount.y
+                scope.launch { x.snapTo(dragX) }
+                scope.launch { y.snapTo(dragY) }
+            },
+            onDragCancel = { springBack(0f, 0f) },
+            onDragEnd = {
+                val velocity = tracker.calculateVelocity()
+                val width = size.width.toFloat()
+                val projected = decay.calculateTargetValue(dragX, velocity.x)
+                val result = decideSwipe(projected, width)
+                if (result == SwipeResult.BACK) {
+                    springBack(velocity.x, velocity.y)
+                } else {
+                    scope.launch {
+                        x.flyOut(sign(projected) * width * 1.5f, velocity.x, projected, decay)
+                        finish(result) // không chạy nếu bị ngắt giữa chừng
+                    }
+                }
+            },
+        )
+    }
+    .graphicsLayer {
+        translationX = x.value
+        translationY = y.value
+        rotationZ = x.value / size.width * 15f
+    },
+</code></pre></div></li>
+<li><b>Bay ra.</b> Đủ đà thì để <code>animateDecay</code> tự đưa thẻ đi, <code>updateBounds</code> chặn lại ở mép. Chưa đủ đà (đã kéo xa nhưng buông nhẹ) thì <code>animateTo</code> đẩy nốt. <code>finish</code> đứng sau lời gọi <code>suspend</code>: nếu người dùng tóm lại thẻ giữa chừng, coroutine bị hủy và thẻ không bị tính.
+<div class="code" data-src="course/p3/anim/SwipeCards.kt#fling-out"><div class="file">SwipeCards.kt</div><pre><code>
+/** Đưa thẻ ra khỏi màn hình về phía [limit] (dương: phải, âm: trái). */
+private suspend fun Animatable&lt;Float, *&gt;.flyOut(
+    limit: Float,
+    velocity: Float,
+    projected: Float,
+    decay: DecayAnimationSpec&lt;Float&gt;,
+) {
+    updateBounds(lowerBound = -abs(limit), upperBound = abs(limit))
+    if (abs(projected) &gt;= abs(limit)) {
+        animateDecay(velocity, decay) // đủ đà: để quán tính tự đưa đi, dừng khi chạm biên
+    } else {
+        animateTo(limit, spring(stiffness = Spring.StiffnessMediumLow), initialVelocity = velocity)
+    }
+}
+</code></pre></div></li>
+<li><b>Chuyển cảnh.</b> State chỉ là “đang mở món số mấy”, <code>null</code> là danh sách.
+<div class="code" data-src="course/p3/anim/SharedDemo.kt#shared-container"><div class="file">SharedDemo.kt</div><pre><code>
+SharedTransitionLayout(Modifier.padding(padding)) {
+    AnimatedContent(
+        targetState = openIndex,
+        transitionSpec = { fadeIn() togetherWith fadeOut() },
+        label = "screen",
+    ) { index -&gt;
+        // Dùng "index" của lambda: lúc chuyển cảnh, hai nội dung cũ và mới cùng tồn tại.
+        if (index == null) {
+            DrinkList(this@SharedTransitionLayout, this@AnimatedContent) { openIndex = it }
+        } else {
+            DrinkDetail(index, this@SharedTransitionLayout, this@AnimatedContent) { openIndex = null }
+        }
+    }
+}
+</code></pre></div>
+<div class="code" data-src="course/p3/anim/SharedDemo.kt#shared-list"><div class="file">SharedDemo.kt</div><pre><code>
+@Composable
+private fun DrinkList(
+    sharedScope: SharedTransitionScope,
+    visibilityScope: AnimatedVisibilityScope,
+    onOpen: (Int) -&gt; Unit,
+) = with(sharedScope) {
+    Column(Modifier.fillMaxSize()) {
+        Text("Thực đơn", Modifier.padding(16.dp), style = MaterialTheme.typography.headlineSmall)
+        drinks.forEachIndexed { i, drink -&gt;
+            ListItem(
+                leadingContent = {
+                    Cup(
+                        drink.color, 56.dp,
+                        Modifier.sharedElement(rememberSharedContentState("cup-$i"), visibilityScope),
+                    )
+                },
+                headlineContent = {
+                    Text(
+                        drink.name,
+                        Modifier.sharedBounds(rememberSharedContentState("name-$i"), visibilityScope),
+                    )
+                },
+                supportingContent = { Text(drink.price) },
+                modifier = Modifier.clickable { onOpen(i) },
+            )
+        }
+    }
+}
+</code></pre></div>
+<div class="code" data-src="course/p3/anim/SharedDemo.kt#shared-detail"><div class="file">SharedDemo.kt</div><pre><code>
+@Composable
+private fun DrinkDetail(
+    index: Int,
+    sharedScope: SharedTransitionScope,
+    visibilityScope: AnimatedVisibilityScope,
+    onClose: () -&gt; Unit,
+) = with(sharedScope) {
+    val drink = drinks[index]
+    Column(
+        Modifier.fillMaxSize().padding(16.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
+        TextButton(onClick = onClose, Modifier.align(Alignment.Start)) { Text("Quay lại") }
+        Cup(
+            drink.color, 220.dp,
+            Modifier.sharedElement(rememberSharedContentState("cup-$index"), visibilityScope),
+        )
+        Text(
+            drink.name,
+            Modifier.sharedBounds(rememberSharedContentState("name-$index"), visibilityScope),
+            style = MaterialTheme.typography.headlineMedium,
+        )
+        Text(drink.about)
+        QuantityPicker()
+    }
+}
+</code></pre></div></li>
+<li><b>Số lượng trượt theo hướng.</b> <code>transitionSpec</code> so <code>targetState</code> với <code>initialState</code> để biết đang tăng hay giảm.
+<div class="code" data-src="course/p3/anim/SharedDemo.kt#counter"><div class="file">SharedDemo.kt</div><pre><code>
+AnimatedContent(
+    targetState = quantity,
+    transitionSpec = {
+        // Tăng: số mới trồi từ dưới lên. Giảm: rơi từ trên xuống.
+        val direction = if (targetState &gt; initialState) 1 else -1
+        (slideInVertically { it * direction } + fadeIn()) togetherWith
+            (slideOutVertically { -it * direction } + fadeOut())
+    },
+    label = "quantity",
+) { shown -&gt;
+    Text("$shown", style = MaterialTheme.typography.headlineMedium)
+}
+</code></pre></div></li>
+<li><b>Test phần logic.</b> Chuyển động phải nhìn bằng mắt, nhưng các quyết định thì test trên JVM được.
+<div class="code" data-src="/app/src/test/java/com/example/myapplication/course/p3/AnimationLogicTest.kt#angle-test"><div class="file">AnimationLogicTest.kt</div><pre><code>
+@Test
+fun `goc quet ti le voi gia tri va tong bang 360`() {
+    val angles = sweepAngles(listOf(1f, 1f, 2f))
+    assertEquals(listOf(90f, 90f, 180f), angles)
+    assertEquals(360f, angles.sum(), 0.01f)
+}
+
+@Test
+fun `tong bang 0 khong sinh NaN`() {
+    assertEquals(listOf(0f, 0f), sweepAngles(listOf(0f, 0f)))
+}
+</code></pre></div>
+<div class="code" data-src="/app/src/test/java/com/example/myapplication/course/p3/AnimationLogicTest.kt#swipe-test"><div class="file">AnimationLogicTest.kt</div><pre><code>
+@Test
+fun `quyet dinh vuot theo diem du doan`() {
+    assertEquals(SwipeResult.BACK, decideSwipe(projectedX = 400f, width = 1000f))
+    assertEquals(SwipeResult.RIGHT, decideSwipe(projectedX = 900f, width = 1000f))
+    assertEquals(SwipeResult.LEFT, decideSwipe(projectedX = -501f, width = 1000f))
+}
+</code></pre></div></li>
+</ol>
+<div class="code terminal"><div class="file">Terminal</div><pre><code>
+./gradlew :app:testDebugUnitTest --tests "com.example.myapplication.course.p3.AnimationLogicTest"
+</code></pre></div>
+
+<h2>3. Chạy thử</h2>
+<div class="phones"><figure class="phone-wrap"><div class="phone"><img src="../assets/img/0303-donut.png" alt="Biểu đồ vòng chi tiêu tháng 12 với chú giải hai cột và đường xu hướng"></div><figcaption><b>Hình 6.</b> Biểu đồ sau khi mọc xong.<br><code>0303-donut</code></figcaption></figure><figure class="phone-wrap"><div class="phone"><video src="../assets/video/0303-donut.mp4" controls muted loop playsinline></video></div><figcaption><b>Hình 7.</b> Chọn một mục, rồi đổi tháng.<br><code>0303-donut</code></figcaption></figure></div>
+<p>Bấm “Ăn uống” trong chú giải: miếng tương ứng dày lên, ba miếng kia mờ, số ở giữa chạy tới giá trị mới, tất cả cùng lúc. Bấm “Đổi tháng” liên tục thật nhanh: các cung không giật về đầu mà lượn tiếp từ chỗ đang đứng. Thử đổi <code>spring(…)</code> trong <code>values</code> thành <code>tween(2000)</code> và bấm nhanh lại để thấy khác biệt của Hình 2.</p>
+<div class="phones"><figure class="phone-wrap"><div class="phone"><img src="../assets/img/0303-swipe.png" alt="Thẻ mẹo trên cùng với thẻ kế tiếp ló ra phía dưới và hai nút Bỏ qua, Lưu"></div><figcaption><b>Hình 8.</b> Thẻ kế tiếp ló ra phía dưới.<br><code>0303-swipe</code></figcaption></figure><figure class="phone-wrap"><div class="phone"><video src="../assets/video/0303-swipe.mp4" controls muted loop playsinline></video></div><figcaption><b>Hình 9.</b> Kéo nhẹ rồi buông: bật về. Hất nhanh: bay đi.<br><code>0303-swipe</code></figcaption></figure></div>
+<p>Kéo thẻ một đoạn ngắn thật chậm rồi buông: nó nảy về giữa. Cũng đoạn ngắn đó nhưng hất nhanh: thẻ bay đi. Trong lúc thẻ đang bật về, đặt ngón tay kéo tiếp: bạn bắt được nó tại chỗ. Thí nghiệm: chuyển <code>pointerInput</code> xuống <i>sau</i> <code>graphicsLayer</code> trong chuỗi modifier rồi kéo lại. Tọa độ bây giờ được đo trong hệ của chính tấm thẻ đang di chuyển, vận tốc và quãng kéo sai đi và thẻ có thể rung.</p>
+<div class="phones"><figure class="phone-wrap"><div class="phone"><img src="../assets/img/0303-shared.png" alt="Danh sách bốn đồ uống, mỗi dòng có biểu tượng ly tròn nhiều màu"></div><figcaption><b>Hình 10.</b> Màn danh sách.<br><code>0303-shared</code></figcaption></figure><figure class="phone-wrap"><div class="phone"><video src="../assets/video/0303-shared.mp4" controls muted loop playsinline></video></div><figcaption><b>Hình 11.</b> Ly bay sang màn chi tiết; bấm + và Back.<br><code>0303-shared</code></figcaption></figure></div>
+<p>Bấm một món: ly và tên di chuyển tới vị trí mới, phần còn lại mờ chéo. Bấm Back để xem chiều ngược. Thử bỏ hai dòng <code>sharedElement</code> (một ở danh sách, một ở chi tiết): vẫn chuyển cảnh được nhưng mắt mất mối liên hệ giữa dòng đã bấm và màn mới.</p>
+<div class="phones"><figure class="phone-wrap"><div class="phone"><img src="../assets/img/0303-basics.png" alt="Năm thẻ minh họa các API animation: chấm tròn đổi màu với nút Bỏ thích, đoạn chi tiết ẩn hiện, công tắc dạng lưới, nút Sai mật khẩu: rung và công tắc Đang ghi âm với chấm tròn"></div><figcaption><b>Hình 12.</b> Năm API trên một màn.<br><code>0303-basics</code></figcaption></figure></div>
+<p>Trên <code>0303-basics</code>, bật công tắc “Đang ghi âm” để thấy animation vô hạn, tắt đi thì nó dừng hẳn. Muốn biết composable nào đang recomposition liên tục, mở Layout Inspector của Android Studio trên bản debug và xem cột đếm recomposition (vị trí cột có thể khác tùy phiên bản).</p>
+
+<h2>4. Lỗi thường gặp</h2>
+<details class="error"><summary>Màn hình mở ra mà <code>animate*AsState</code> không hề chuyển động</summary><p>Lần composition đầu, giá trị khởi tạo chính là đích nên không có quãng đường nào để đi. Muốn hiệu ứng lúc xuất hiện, dùng <code>Animatable</code> bắt đầu từ 0 và gọi <code>animateTo</code> trong <code>LaunchedEffect(Unit)</code>, như biểu đồ ở trên.</p></details>
+<details class="error"><summary>Animation giật, Layout Inspector đếm recomposition tăng hàng trăm</summary><p>Giá trị animation được đọc trong thân composable (<code>Modifier.offset(x = v.dp)</code>, <code>Modifier.alpha(a)</code>, <code>background(color)</code>). Chuyển sang bản nhận lambda: <code>offset { }</code>, <code>graphicsLayer { alpha = a.value }</code>, <code>drawBehind { drawRect(color.value) }</code>. Thử trên bản release trước khi kết luận là chậm.</p></details>
+<details class="error"><summary>Trong <code>Crossfade</code>/<code>AnimatedContent</code>, nội dung cũ đổi ngay thành nội dung mới rồi mới mờ đi, hoặc app crash vì đọc dữ liệu <code>null</code></summary><p>Lambda đang đọc state bên ngoài thay vì tham số của nó. Bản đang đi ra cũng thấy state mới, ví dụ mở màn chi tiết bằng <code>openIndex!!</code> trong khi nó vừa thành <code>null</code>. Luôn vẽ theo tham số lambda. Trình kiểm tra lint cũng cảnh báo khi tham số này bị bỏ qua.</p></details>
+<details class="error"><summary>Sang thẻ thứ hai thì kéo không nhúc nhích</summary><p>Bạn viết <code>pointerInput(Unit)</code>. Khối chỉ chạy một lần nên vẫn điều khiển <code>Animatable</code> của thẻ đầu tiên. Đưa thứ định danh vào key: <code>pointerInput(index)</code>. Nếu chỉ callback thay đổi mà không muốn hủy cử chỉ đang dở, dùng <code>rememberUpdatedState</code> (bài 3.2).</p></details>
+<details class="error"><summary>Không biên dịch được: <code>animateTo</code> chỉ gọi được từ coroutine; hoặc lint <code>CoroutineCreationDuringComposition</code></summary><p>Đừng gọi trong thân composable, kể cả bọc bằng <code>scope.launch</code>: mỗi lần recomposition sẽ khởi động lại. Chạy khi xuất hiện thì dùng <code>LaunchedEffect</code>; chạy khi người dùng bấm thì <code>launch</code> bên trong <code>onClick</code>.</p></details>
+<details class="error"><summary>Shared element không bay, chỉ mờ chéo như thường</summary><p>Ba nguyên nhân hay gặp: key ở hai đầu không bằng nhau (nhớ đưa id vào key); <code>animatedVisibilityScope</code> không phải của <code>AnimatedContent</code> đang chuyển cảnh; hoặc một đầu nằm ngoài <code>SharedTransitionLayout</code>. Với hai phần tử trong lazy list, key còn phải duy nhất giữa các dòng.</p></details>
+
+<h2>5. Bài tập</h2>
+<div class="exercise"><div class="lv">Dễ</div><p>Trong thẻ <code>animate*AsState</code> của màn basics, cho hình tròn đổi thành hình vuông bo góc khi bỏ thích, chuyển dần trong 500 ms. Kiểm tra: bấm hai lần thật nhanh, hình không được giật.</p>
+<details><summary>Gợi ý</summary><p><code>RoundedCornerShape</code> nhận một <code>Dp</code>; animate chính số đó.</p></details>
+<details><summary>Lời giải</summary><div class="code"><div class="file">Kotlin</div><pre><code>
+val corner by animateDpAsState(
+    targetValue = if (liked) 28.dp else 8.dp,
+    animationSpec = tween(500),
+    label = "corner",
+)
+Box(Modifier.size(size).background(color, RoundedCornerShape(corner)))
+</code></pre></div><p>28 dp là nửa cạnh 56 dp nên lúc đang thích hình tròn hẳn. Đừng viết <code>size / 2</code>: <code>size</code> cũng đang animate, đích đổi ở mọi frame và tween cứ bị khởi động lại. Đích đổi giữa chừng thì tween đi tiếp từ giá trị hiện tại.</p></details></div>
+<div class="exercise"><div class="lv">Trung bình</div><p>Cho phép chạm thẳng vào vòng để chọn miếng. Viết hàm thuần <code>sliceAt(dx, dy, values)</code> (tọa độ tính từ tâm) trả về chỉ số miếng, kèm unit test (bài 1.11), rồi nối vào bằng <code>detectTapGestures</code>.</p>
+<details><summary>Gợi ý</summary><p><code>atan2(dy, dx)</code> cho góc tính từ hướng 3 giờ, theo chiều kim đồng hồ vì trục y hướng xuống. Cộng 90° để mốc 0 nằm ở 12 giờ.</p></details>
+<details><summary>Lời giải</summary><div class="code"><div class="file">Kotlin</div><pre><code>
+fun sliceAt(dx: Float, dy: Float, values: List&lt;Float&gt;): Int? {
+    val degrees = Math.toDegrees(atan2(dy, dx).toDouble()).toFloat()
+    val angle = (degrees + 90f + 360f) % 360f
+    var end = 0f
+    sweepAngles(values).forEachIndexed { i, sweep -&gt;
+        end += sweep
+        if (angle &lt; end) return i
+    }
+    return null
+}
+
+// trên Canvas; thêm amounts làm key để khối thấy dữ liệu mới
+Modifier.pointerInput(amounts) {
+    detectTapGestures { tap -&gt;
+        val dx = tap.x - size.width / 2f
+        val dy = tap.y - size.height / 2f
+        sliceAt(dx, dy, amounts.map { it.toFloat() })?.let(onSelect)
+    }
+}
+
+@Test
+fun `ba gio la dau mieng thu hai`() {
+    assertEquals(1, sliceAt(1f, 0f, listOf(1f, 1f, 1f, 1f)))
+    assertEquals(0, sliceAt(0f, -1f, listOf(1f, 1f, 1f, 1f)))
+}
+</code></pre></div><p><code>DonutChart</code> cần thêm tham số <code>onSelect</code>. Muốn chính xác hơn, bỏ qua cú chạm quá gần tâm hoặc ngoài vòng bằng cách so <code>hypot(dx, dy)</code> với bán kính.</p></details></div>
+<div class="exercise"><div class="lv">Khó</div><p>Thêm vuốt lên để “ghim” thẻ. Quyết định phải dựa trên điểm dự đoán của cả hai trục, và không được nhầm một cú vuốt chéo gần ngang thành vuốt lên. Viết test cho luật mới.</p>
+<details><summary>Gợi ý</summary><p>Dự đoán riêng <code>projectedX</code>, <code>projectedY</code>. Chỉ xét “lên” khi độ lớn trục dọc trội hơn trục ngang. Nhớ cho <code>y</code> bay ra thay vì <code>x</code>.</p></details>
+<details><summary>Lời giải</summary><div class="code"><div class="file">Kotlin</div><pre><code>
+enum class SwipeResult { BACK, LEFT, RIGHT, UP }
+
+fun decideSwipe(x: Float, y: Float, width: Float, height: Float): SwipeResult = when {
+    y &lt; -height / 2 &amp;&amp; abs(y) &gt; abs(x) -&gt; SwipeResult.UP
+    x &gt; width / 2 -&gt; SwipeResult.RIGHT
+    x &lt; -width / 2 -&gt; SwipeResult.LEFT
+    else -&gt; SwipeResult.BACK
+}
+
+// trong onDragEnd
+val px = decay.calculateTargetValue(dragX, velocity.x)
+val py = decay.calculateTargetValue(dragY, velocity.y)
+when (val result = decideSwipe(px, py, size.width.toFloat(), size.height.toFloat())) {
+    SwipeResult.BACK -&gt; springBack(velocity.x, velocity.y)
+    SwipeResult.UP -&gt; scope.launch {
+        y.flyOut(-size.height * 3f, velocity.y, py, decay)
+        finish(result)
+    }
+    else -&gt; scope.launch {
+        x.flyOut(sign(px) * size.width * 1.5f, velocity.x, px, decay)
+        finish(result)
+    }
+}
+
+@Test
+fun `cheo gan ngang van la ngang`() {
+    assertEquals(SwipeResult.RIGHT, decideSwipe(900f, -600f, 1000f, 1000f))
+    assertEquals(SwipeResult.UP, decideSwipe(100f, -900f, 1000f, 1000f))
+}
+</code></pre></div><p>Nhớ thêm nút “Ghim” để thao tác này không chỉ làm được bằng cử chỉ, và sửa test cũ theo chữ ký mới.</p></details></div>
+
+<h2>6. Tự kiểm tra</h2>
+<ul class="checklist">
+<li><label><input type="checkbox"> Tôi nói được khi nào dùng <code>animate*AsState</code>, <code>updateTransition</code>, <code>AnimatedContent</code>, <code>Animatable</code>.</label></li>
+<li><label><input type="checkbox"> Tôi giải thích được vì sao spring hợp với cử chỉ hơn tween.</label></li>
+<li><label><input type="checkbox"> Tôi chỉ ra được state đang được đọc ở pha nào và chuyển nó xuống pha sau khi cần.</label></li>
+<li><label><input type="checkbox"> Tôi viết được cú kéo-vuốt dùng vận tốc và decay, có nút thay thế.</label></li>
+<li><label><input type="checkbox"> Tôi vẽ được cung bằng <code>drawArc</code> và biết dùng <code>drawWithCache</code> để làm gì.</label></li>
+<li><label><input type="checkbox"> Tôi viết được một <code>Layout</code> và nhớ luật đo một lần.</label></li>
+<li><label><input type="checkbox"> Tôi nối được hai màn bằng <code>sharedElement</code> với key đúng.</label></li>
+</ul>
+
+<div class="pager" id="pager"></div>
+</main>
+<script src="../assets/course.js"></script>
+</body>
+</html>

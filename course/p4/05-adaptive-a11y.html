@@ -1,0 +1,529 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bài 4.5 · Adaptive UI &amp; Accessibility — Khóa học Android</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body data-root="../" data-lesson="0405">
+<nav class="sidebar" id="sidebar"></nav>
+<main>
+<div class="breadcrumb">Phần 4 · Chuyên sâu › Bài 5</div>
+<h1>Adaptive UI &amp; Accessibility</h1>
+<p class="lead">Một giao diện phải dùng được trên cửa sổ rộng hẹp khác nhau, với người không nhìn thấy màn hình, và với chữ to gấp đôi.</p>
+<div class="meta"><span class="tag level-3">Chuyên sâu</span><span class="tag">⏱ 160 phút</span></div>
+
+<div class="goals"><h3>🎯 Sau bài này bạn sẽ</h3><ul>
+<li>Chọn bố cục theo kích thước cửa sổ, không theo loại thiết bị, và giữ state khi bố cục đổi.</li>
+<li>Nói chính xác Android 16 bỏ qua khóa hướng và khóa kích thước trong trường hợp nào.</li>
+<li>Hình dung được semantics tree: trình đọc màn hình sẽ dừng ở đâu và đọc gì.</li>
+<li>Sửa được lỗi a11y phổ biến: thiếu nhãn, vùng chạm nhỏ, tương phản thấp, chữ bị cắt.</li>
+<li>Kiểm thử a11y bằng tay (TalkBack, Accessibility Scanner) và bằng test semantics.</li>
+</ul></div>
+
+<h2>1. Khái niệm</h2>
+
+<h3>Cửa sổ, không phải thiết bị</h3>
+<p>Câu hỏi “máy này là điện thoại hay tablet?” nghe tự nhiên nhưng cho câu trả lời sai rất thường. Một tablet đang chia đôi màn hình có thể chỉ cho app của bạn một dải rộng 400dp. Một điện thoại gập khi mở ra rộng gần bằng tablet nhỏ. Trên ChromeOS hay chế độ cửa sổ, người dùng kéo mép cửa sổ tùy ý. Thứ bạn thực sự có là <b>window</b> (cửa sổ): vùng hệ thống cấp cho app <i>tại thời điểm này</i>. Nó đổi được trong khi app đang chạy.</p>
+<p>Vì vậy thiết kế <b>adaptive</b> (thích ứng) không viết <code>if (isTablet)</code>. Nó hỏi: cửa sổ đang rộng bao nhiêu dp? Android gom câu trả lời thành vài <b>window size class</b> (hạng kích thước cửa sổ) để bạn không phải nghĩ tới hàng nghìn con số.</p>
+<table>
+<tr><th>Hạng theo bề rộng</th><th>Khoảng</th><th>Thường gặp</th></tr>
+<tr><td>Compact</td><td>dưới 600dp</td><td>Điện thoại cầm dọc</td></tr>
+<tr><td>Medium</td><td>600 đến dưới 840dp</td><td>Tablet dọc, nhiều máy gập đang mở cầm dọc</td></tr>
+<tr><td>Expanded</td><td>840 đến dưới 1200dp</td><td>Tablet ngang</td></tr>
+<tr><td>Large, Extra-large</td><td>từ 1200dp, từ 1600dp</td><td>Tablet rất lớn, màn hình desktop</td></tr>
+</table>
+<p>Chiều cao cũng có hạng riêng: compact dưới 480dp, medium dưới 900dp, expanded từ 900dp. Bề rộng thường quan trọng hơn vì cuộn dọc che được việc thiếu chiều cao, nhưng đừng quên chiều cao: điện thoại cầm ngang có bề rộng lớn mà chiều cao chỉ chừng 400dp, hai khung cạnh nhau ở đó rất chật.</p>
+<figure class="diagram">
+<svg viewBox="0 0 700 190" width="700" role="img" aria-label="Trục bề rộng cửa sổ chia thành compact, medium và expanded tại 600 và 840 dp">
+<g font-family="sans-serif" font-size="14" text-anchor="middle">
+<rect x="20" y="40" width="270" height="70" rx="8" fill="#d6e4fb" stroke="#2f6fd6" stroke-width="2"/>
+<rect x="290" y="40" width="190" height="70" rx="8" fill="#f8e6c4" stroke="#b7791f" stroke-width="2"/>
+<rect x="480" y="40" width="200" height="70" rx="8" fill="#cfe9dc" stroke="#2e7d5b" stroke-width="2"/>
+<text x="155" y="68" fill="#1d2330">Compact</text><text x="155" y="92" font-size="12" fill="#1d2330">một khung, thanh điều hướng dưới</text>
+<text x="385" y="68" fill="#1d2330">Medium</text><text x="385" y="92" font-size="12" fill="#1d2330">một khung, rail bên trái</text>
+<text x="580" y="68" fill="#1d2330">Expanded trở lên</text><text x="580" y="92" font-size="12" fill="#1d2330">hai khung trở lên</text>
+<text x="290" y="132" fill="currentColor">600dp</text><text x="480" y="132" fill="currentColor">840dp</text>
+<text x="350" y="170" font-size="12" fill="#8a93a6">bề rộng CỬA SỔ tăng dần: xoay, chia đôi, mở máy gập đều làm app nhảy giữa các ô</text>
+</g>
+</svg>
+<figcaption><b>Hình 1.</b> Cùng một thiết bị có thể đi qua cả ba ô trong một lần sử dụng, nên hạng kích thước là state chứ không phải hằng số.</figcaption>
+</figure>
+
+<h3>Lấy kích thước: thư viện chính thức và cách tự tính</h3>
+<p>Cách được Android khuyến nghị là thư viện <code>material3-adaptive</code>: gọi <code>currentWindowAdaptiveInfo()</code> để nhận <code>windowSizeClass</code>. Project của khóa học <b>không khai báo</b> thư viện này (BOM chỉ quản lý phiên bản, không tự thêm artifact), nên demo tự tính từ <code>LocalWindowInfo.current.containerDpSize</code> của Compose UI. Nếu muốn dùng thư viện trong app của mình, bạn thêm:</p>
+<div class="code"><div class="file">app/build.gradle.kts (tham khảo, project khóa học không thêm)</div><pre><code>
+// Phiên bản do Compose BOM quản lý
+implementation("androidx.compose.material3.adaptive:adaptive")
+implementation("androidx.compose.material3.adaptive:adaptive-layout")
+implementation("androidx.compose.material3.adaptive:adaptive-navigation")
+</code></pre></div>
+<div class="code"><div class="file">Đọc size class (tham khảo)</div><pre><code>
+val sizeClass = currentWindowAdaptiveInfo().windowSizeClass
+val twoPanes = sizeClass.isWidthAtLeastBreakpoint(WindowSizeClass.WIDTH_DP_EXPANDED_LOWER_BOUND)
+</code></pre></div>
+<p>Hai cách khác nhau ở công bảo trì chứ không ở nguyên lý: thư viện đặt tên cho các ngưỡng, tính cả chiều cao, hỗ trợ hạng Large khi bạn yêu cầu, và biết về bản lề. Tự tính chỉ hợp khi bạn cần đúng một, hai quyết định đơn giản. Với list-detail thật, thư viện còn cho bạn <code>NavigableListDetailPaneScaffold</code>: nó lo việc hiện một hay hai khung, hoạt ảnh chuyển khung và nút Back, còn bạn cung cấp nội dung cho <code>listPane</code> và <code>detailPane</code>. Tự viết một lần như trong bài giúp bạn hiểu nó đang làm hộ việc gì.</p>
+<div class="callout warn"><span class="title">⚠️ Chú ý</span>Nếu thứ bạn cần là kích thước cửa sổ, đừng dựa vào <code>LocalConfiguration.current.screenWidthDp</code>: tên nói về “screen” và giá trị bị làm tròn thành số nguyên. <code>LocalWindowInfo</code> nói đúng điều bạn muốn hỏi.</div>
+
+<h3>List-detail: một state, hai bố cục</h3>
+<p><b>List-detail</b> là một trong các bố cục chuẩn (canonical layout): một danh sách và nội dung chi tiết của mục được chọn. Cửa sổ rộng hiện cả hai; cửa sổ hẹp hiện một, chọn mục thì chi tiết chiếm chỗ, Back thì trở lại danh sách. Email, cài đặt, tin nhắn đều có dạng này.</p>
+<p>Điểm cốt lõi nằm ở state. “Đang chọn mục nào” phải là <i>một</i> biến, đặt cao hơn hai bố cục. Bố cục chỉ là cách vẽ biến đó. Nếu bạn làm hai màn hình navigation riêng cho điện thoại và một màn hình hai cột cho tablet, lúc người dùng gập máy lại bạn phải chuyển đổi giữa hai nguồn state, và sẽ có lúc quên.</p>
+<figure class="diagram">
+<svg viewBox="0 0 700 250" width="700" role="img" aria-label="Một biến selectedId được vẽ thành một khung trên cửa sổ hẹp và hai khung trên cửa sổ rộng">
+<defs><marker id="f2-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8a93a6"/></marker></defs>
+<g font-family="sans-serif" font-size="13" text-anchor="middle">
+<rect x="270" y="14" width="160" height="46" rx="8" fill="#d6e4fb" stroke="#2f6fd6" stroke-width="2"/><text x="350" y="42" fill="#1d2330">selectedId = 2</text>
+<line x1="270" y1="40" x2="150" y2="90" stroke="#8a93a6" stroke-width="2" marker-end="url(#f2-a)"/>
+<line x1="430" y1="40" x2="520" y2="90" stroke="#8a93a6" stroke-width="2" marker-end="url(#f2-a)"/>
+<rect x="90" y="96" width="110" height="130" rx="12" fill="#eef0f4" stroke="#8a93a6" stroke-width="2"/><rect x="100" y="112" width="90" height="100" rx="4" fill="#cfe9dc" stroke="#2e7d5b"/><text x="145" y="166" fill="#1d2330">Chi tiết 2</text>
+<text x="145" y="244" fill="currentColor">Hẹp: một khung</text>
+<rect x="390" y="96" width="270" height="130" rx="12" fill="#eef0f4" stroke="#8a93a6" stroke-width="2"/><rect x="400" y="112" width="90" height="100" rx="4" fill="#f8e6c4" stroke="#b7791f"/><text x="445" y="166" fill="#1d2330">Danh sách</text><rect x="500" y="112" width="150" height="100" rx="4" fill="#cfe9dc" stroke="#2e7d5b"/><text x="575" y="166" fill="#1d2330">Chi tiết 2</text>
+<text x="525" y="244" fill="currentColor">Rộng: hai khung</text>
+</g>
+</svg>
+<figcaption><b>Hình 2.</b> State không biết gì về bố cục; đổi bề rộng chỉ đổi cách vẽ, không mất lựa chọn.</figcaption>
+</figure>
+
+<h3>Máy gập và tư thế</h3>
+<p>Máy gập thêm hai điều. Thứ nhất, kích thước cửa sổ đổi đột ngột khi gập mở: phần này size class đã lo, miễn là state sống qua <b>configuration change</b> (đổi cấu hình, xem bài 2.1). Thứ hai, có một <b>nếp gập</b> hoặc bản lề nằm giữa màn hình. Khi máy mở phẳng (FLAT) bạn thường không cần quan tâm, trừ máy hai màn hình có bản lề che mất nội dung. Khi mở một nửa (HALF_OPENED) có hai <b>posture</b> (tư thế): <b>tabletop</b>, nếp gập nằm ngang, máy đứng như laptop nhỏ, hợp để video ở nửa trên và nút điều khiển ở nửa dưới; <b>book</b>, nếp gập dọc, cầm như quyển sách, hợp hai trang cạnh nhau.</p>
+<p>Thông tin này đến từ Jetpack WindowManager (<code>androidx.window</code>), cũng không được khai báo trong project khóa học. Ở mức khái niệm, bạn thu một Flow và lọc các <code>FoldingFeature</code>:</p>
+<div class="code"><div class="file">Đọc tư thế (tham khảo, cần androidx.window:window)</div><pre><code>
+WindowInfoTracker.getOrCreate(context)
+    .windowLayoutInfo(activity)
+    .map { info -> info.displayFeatures.filterIsInstance&lt;FoldingFeature&gt;().firstOrNull() }
+    .collect { fold ->
+        val tabletop = fold?.state == FoldingFeature.State.HALF_OPENED &amp;&amp;
+            fold.orientation == FoldingFeature.Orientation.HORIZONTAL
+        // fold.bounds cho biết nếp gập nằm ở đâu: đừng đặt nút hay chữ đè lên đó
+    }
+</code></pre></div>
+
+<h3>Android 16: khóa hướng không còn tác dụng trên màn hình lớn</h3>
+<p>Nhiều app từng né việc thích ứng bằng <code>android:screenOrientation="portrait"</code>. Với app có <code>targetSdk</code> từ 36 (Android 16), trên màn hình có <b>smallest width từ 600dp trở lên</b> (sw600dp: cạnh ngắn hơn của màn hình ít nhất 600dp), hệ thống <b>bỏ qua</b> các ràng buộc về hướng, khả năng đổi kích thước và tỉ lệ khung: <code>screenOrientation</code>, <code>resizableActivity</code>, <code>minAspectRatio</code>, <code>maxAspectRatio</code>, <code>setRequestedOrientation()</code>. App lấp đầy cửa sổ, không còn viền đen hai bên. Chú ý đây là ngưỡng theo <i>màn hình</i>, khác với size class theo cửa sổ ở trên.</p>
+<p>Ba ngoại lệ theo <a href="https://developer.android.com/about/versions/16/behavior-changes-16">tài liệu Android 16</a>: app được phân loại là game (thuộc tính <code>android:appCategory</code>), người dùng chủ động chọn hành vi mặc định của app trong phần cài đặt tỉ lệ khung của máy, và màn hình nhỏ hơn sw600dp (điện thoại thường). Với <code>targetSdk</code> 36 còn có đường lùi tạm là property <code>android.window.PROPERTY_COMPAT_ALLOW_RESTRICTED_RESIZABILITY</code>. Khi target API 37 thì đường lùi đó không còn. Project khóa học đang <code>targetSdk = 37</code>, nên quy tắc áp dụng đầy đủ.</p>
+<figure class="diagram">
+<svg viewBox="0 0 700 300" width="700" role="img" aria-label="Cây quyết định hệ thống có tôn trọng khóa hướng hay không">
+<defs><marker id="f3-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8a93a6"/></marker></defs>
+<g font-family="sans-serif" font-size="13" text-anchor="middle">
+<rect x="200" y="10" width="300" height="44" rx="8" fill="#eef0f4" stroke="#8a93a6" stroke-width="2"/><text x="350" y="37" fill="#1d2330">App khai báo chỉ cho phép màn dọc</text>
+<line x1="350" y1="54" x2="350" y2="80" stroke="#8a93a6" stroke-width="2" marker-end="url(#f3-a)"/>
+<rect x="200" y="82" width="300" height="44" rx="8" fill="#d6e4fb" stroke="#2f6fd6" stroke-width="2"/><text x="350" y="109" fill="#1d2330">Màn hình sw ≥ 600dp và targetSdk ≥ 36?</text>
+<line x1="200" y1="104" x2="110" y2="104" stroke="#8a93a6" stroke-width="2"/><line x1="110" y1="104" x2="110" y2="210" stroke="#8a93a6" stroke-width="2" marker-end="url(#f3-a)"/><text x="145" y="96" fill="currentColor">không</text>
+<line x1="350" y1="126" x2="350" y2="156" stroke="#8a93a6" stroke-width="2" marker-end="url(#f3-a)"/><text x="370" y="146" fill="currentColor">có</text>
+<rect x="200" y="158" width="300" height="52" rx="8" fill="#f8e6c4" stroke="#b7791f" stroke-width="2"/><text x="350" y="179" fill="#1d2330">Game, người dùng tự chọn, hoặc</text><text x="350" y="199" fill="#1d2330">property opt-out (chỉ khi target 36)?</text>
+<line x1="200" y1="184" x2="160" y2="184" stroke="#8a93a6" stroke-width="2"/><line x1="160" y1="184" x2="160" y2="210" stroke="#8a93a6" stroke-width="2" marker-end="url(#f3-a)"/><text x="180" y="176" fill="currentColor">có</text>
+<line x1="500" y1="184" x2="580" y2="184" stroke="#8a93a6" stroke-width="2"/><line x1="580" y1="184" x2="580" y2="236" stroke="#8a93a6" stroke-width="2" marker-end="url(#f3-a)"/><text x="540" y="176" fill="currentColor">không</text>
+<rect x="30" y="214" width="190" height="46" rx="8" fill="#cfe9dc" stroke="#2e7d5b" stroke-width="2"/><text x="125" y="242" fill="#1d2330">Khóa hướng có tác dụng</text>
+<rect x="470" y="240" width="210" height="46" rx="8" fill="#f6d5d0" stroke="#c0392b" stroke-width="2"/><text x="575" y="268" fill="#1d2330">Bị bỏ qua: app vẫn xoay</text>
+</g>
+</svg>
+<figcaption><b>Hình 3.</b> Từ target 36, “khóa màn dọc” chỉ còn đáng tin trên màn nhỏ, nên bố cục ngang và việc giữ state khi xoay là bắt buộc.</figcaption>
+</figure>
+
+<h3>Accessibility: giao diện thứ hai mà bạn không nhìn thấy</h3>
+<p><b>Accessibility</b> (viết tắt a11y, khả năng tiếp cận) là việc app dùng được bởi người có khiếm khuyết thị giác, vận động, thính giác hay nhận thức, và cả người bình thường đang ở tình huống khó: nắng gắt, một tay bế con. <b>TalkBack</b> là trình đọc màn hình của Android: người dùng vuốt ngang để đi tới phần tử kế tiếp, nghe nó được đọc lên, rồi chạm hai lần để kích hoạt. Ngoài TalkBack còn Switch Access, Voice Access, phóng to, và cài đặt cỡ chữ.</p>
+<p>Trình đọc màn hình không “nhìn” pixel. Compose dựng song song với cây giao diện một <b>semantics tree</b> (cây ngữ nghĩa): mỗi node mô tả một thứ có ý nghĩa bằng các thuộc tính như chữ, <code>contentDescription</code> (mô tả thay cho hình), <code>role</code> (vai trò: nút, công tắc, hộp kiểm), <code>stateDescription</code> (trạng thái bằng lời), và các hành động bấm được. Test UI ở bài 1.11 cũng tìm phần tử trên chính cây này, nên giao diện dễ test thường cũng dễ dùng với TalkBack.</p>
+<p>Component của Material và Foundation điền sẵn phần lớn: <code>Button</code> có vai trò nút, <code>Switch</code> biết mình bật hay tắt, <code>Text</code> đọc được chữ của nó. Lỗi xuất hiện khi bạn tự ghép: hình không có mô tả, <code>Box</code> bấm được mà không nói mình là gì, chữ và công tắc nằm cạnh nhau nhưng là hai phần tử rời.</p>
+<figure class="diagram">
+<svg viewBox="0 0 700 270" width="700" role="img" aria-label="Semantics tree trước và sau khi gộp dòng công tắc">
+<g font-family="sans-serif" font-size="13" text-anchor="middle">
+<text x="170" y="24" font-size="15" fill="currentColor">Hai node rời</text>
+<rect x="100" y="40" width="140" height="36" rx="8" fill="#eef0f4" stroke="#8a93a6"/><text x="170" y="63" fill="#1d2330">Row</text>
+<line x1="140" y1="76" x2="80" y2="110" stroke="#8a93a6" stroke-width="2"/><line x1="200" y1="76" x2="260" y2="110" stroke="#8a93a6" stroke-width="2"/>
+<rect x="20" y="112" width="140" height="60" rx="8" fill="#f6d5d0" stroke="#c0392b" stroke-width="2"/><text x="90" y="137" fill="#1d2330">Text</text><text x="90" y="158" fill="#1d2330">“Nhắc nấu”</text>
+<rect x="190" y="112" width="140" height="60" rx="8" fill="#f6d5d0" stroke="#c0392b" stroke-width="2"/><text x="260" y="137" fill="#1d2330">Switch, đang bật</text><text x="260" y="158" fill="#1d2330">bật cái gì?</text>
+<text x="170" y="208" fill="currentColor">2 lần vuốt, công tắc không có tên</text>
+<line x1="350" y1="30" x2="350" y2="240" stroke="#8a93a6" stroke-dasharray="4 4"/>
+<text x="530" y="24" font-size="15" fill="currentColor">Một node gộp</text>
+<rect x="390" y="90" width="280" height="90" rx="8" fill="#cfe9dc" stroke="#2e7d5b" stroke-width="2"/>
+<text x="530" y="118" fill="#1d2330">Row: toggleable, role = Switch</text>
+<text x="530" y="142" fill="#1d2330">text = “Nhắc nấu lúc 17:00”</text>
+<text x="530" y="166" fill="#1d2330">stateDescription = “Đang nhắc”</text>
+<text x="530" y="208" fill="currentColor">1 lần vuốt, đủ tên, vai trò, trạng thái</text>
+<text x="350" y="262" font-size="12" fill="#8a93a6">Thứ tự và cách đọc chính xác do TalkBack quyết định, có thể khác giữa các phiên bản.</text>
+</g>
+</svg>
+<figcaption><b>Hình 4.</b> Đặt thao tác lên phần tử cha gộp nhãn và điều khiển thành một điểm dừng có nghĩa.</figcaption>
+</figure>
+
+<h3>Các công cụ semantics</h3>
+<p><b>contentDescription.</b> Dành cho hình ảnh và biểu tượng. Nói ý nghĩa hoặc hành động (“Yêu thích Phở gà”), không nói hình dạng (“trái tim rỗng”), và không thêm chữ “nút” vì vai trò đã nói rồi. Hình chỉ để trang trí thì truyền <code>null</code> để trình đọc bỏ qua.</p>
+<p><b>mergeDescendants.</b> <code>Modifier.semantics(mergeDescendants = true) {}</code> gộp các con thành một node, thay vì ba lần vuốt cho tên món, số sao, ghi chú. <code>clickable</code>, <code>toggleable</code>, <code>selectable</code> đã tự gộp. Con nào tự bấm được vẫn đứng riêng, đó là lý do nút tim không bị nuốt mất.</p>
+<p><b>clearAndSetSemantics.</b> Xóa toàn bộ semantics bên dưới rồi đặt cái mới. Hợp cho chuỗi “★★★★☆”, vốn có thể bị đọc thành từng ký tự hoặc bỏ qua tùy giọng đọc. Dùng cẩn thận: nó xóa cả hành động bấm của con.</p>
+<p><b>heading() và thứ tự duyệt.</b> Đánh dấu tiêu đề cho phép người dùng nhảy từ mục này sang mục khác thay vì vuốt qua mọi dòng. Thứ tự mặc định là trái sang phải, trên xuống dưới. Khi hai cột cạnh nhau bị đọc đan xen, đặt <code>isTraversalGroup = true</code> cho mỗi cột để đọc hết cột này rồi mới sang cột kia; <code>traversalIndex</code> chỉnh thứ tự khi vẫn chưa đúng, ví dụ nút nổi nên được đọc sớm.</p>
+<div class="code"><div class="file">Thứ tự duyệt (tham khảo)</div><pre><code>
+Row {
+    Column(Modifier.semantics { isTraversalGroup = true }) { /* cột trái */ }
+    Column(Modifier.semantics { isTraversalGroup = true }) { /* cột phải */ }
+}
+</code></pre></div>
+<p><b>Custom action.</b> Một dòng danh sách có ba nút phụ sẽ bắt người dùng vuốt bốn lần mỗi dòng. Đặt <code>customActions</code> trên dòng để các hành động phụ nằm trong menu hành động của TalkBack:</p>
+<div class="code"><div class="file">Hành động phụ (tham khảo)</div><pre><code>
+Modifier.semantics {
+    customActions = listOf(
+        CustomAccessibilityAction("Xóa") { onDelete(); true },
+    )
+}
+</code></pre></div>
+
+<h3>Vùng chạm, tương phản, cỡ chữ</h3>
+<p><b>Vùng chạm tối thiểu 48dp × 48dp.</b> Component Material có thao tác tự chừa đủ chỗ. Với <code>clickable</code> tự viết, Compose vẫn nới vùng nhận chạm ra ngoài ranh giới nhìn thấy, nhưng <i>không chừa chỗ trong layout</i>: hai nút nhỏ đặt sát nhau sẽ có vùng nới chồng lên nhau và người run tay bấm nhầm. Sửa bằng <code>Modifier.minimumInteractiveComponentSize()</code> (đặt trước modifier kích thước), <code>sizeIn(minWidth = 48.dp, minHeight = 48.dp)</code>, hoặc đơn giản là dùng <code>IconButton</code>.</p>
+<p><b>Tương phản.</b> Tỉ lệ tương phản đi từ 1:1 (cùng màu) tới 21:1 (đen trên trắng). Ngưỡng thường dùng (WCAG mức AA, cũng là ngưỡng trong hướng dẫn a11y của Android): chữ thường cần ít nhất 4.5:1; chữ lớn (từ 18sp, hoặc từ 14sp in đậm) và các thành phần đồ họa quan trọng cần 3:1. Dùng cặp màu của Material theme (<code>surface</code>/<code>onSurface</code>, bài 1.6) giúp bạn an toàn ở cả hai theme; màu viết tay thì phải tự kiểm. Đừng truyền tin chỉ bằng màu: trạng thái lỗi cần thêm chữ hoặc biểu tượng.</p>
+<p><b>Cỡ chữ.</b> Từ Android 14, người dùng chỉnh được cỡ chữ tới <b>200%</b>, và hệ thống phóng <b>phi tuyến</b>: chữ nhỏ tăng nhiều hơn chữ vốn đã lớn, để tiêu đề không nuốt hết màn hình. Hệ quả: chữ và chiều cao dòng phải khai bằng <code>sp</code>; đừng tự nhân <code>fontScale</code> để đổi sp sang px; khung chứa chữ không được có chiều cao cứng; nội dung dài phải cuộn được; hai phần tử nằm ngang có lúc phải được xuống dòng (<code>FlowRow</code>).</p>
+
+<h2>2. Thực hành từng bước</h2>
+<ol class="steps">
+<li><b>Viết luật bố cục thành hàm thuần.</b> Tạo <code>course/p4/adaptive/AdaptiveRules.kt</code>. Không có Compose ở đây, nên test chạy trên JVM trong vài giây.
+<div class="code" data-src="course/p4/adaptive/AdaptiveRules.kt#width-class"><pre><code>
+/** Ba mức bề rộng cửa sổ dùng trong bài (đơn vị dp). */
+enum class WidthClass { Compact, Medium, Expanded }
+
+/** Ngưỡng 600 và 840 dp theo window size class của Android. Hàm thuần nên test được trên JVM. */
+fun widthClassOf(widthDp: Float): WidthClass = when {
+    widthDp &gt;= 840f -&gt; WidthClass.Expanded
+    widthDp &gt;= 600f -&gt; WidthClass.Medium
+    else -&gt; WidthClass.Compact
+}
+
+/** List-detail chỉ chia đôi ở Expanded; Medium vẫn một khung vì mỗi khung sẽ quá hẹp. */
+fun paneCountFor(widthClass: WidthClass): Int = if (widthClass == WidthClass.Expanded) 2 else 1
+</code></pre></div>
+<p>Ngưỡng được hiểu là “từ … trở lên”. Dùng <code>&gt;</code> thay cho <code>&gt;=</code> là cửa sổ đúng 600dp rơi vào nhóm điện thoại, nên đây đúng là chỗ cần test biên.</p></li>
+<li><b>Màn hình list-detail</b> trong <code>Lesson0405.kt</code>. Đọc kích thước cửa sổ, giữ state phía trên, rồi mới rẽ nhánh.
+<div class="code" data-src="course/p4/Lesson0405.kt#adaptive-screen"><pre><code>
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ListDetailDemo() {
+    // Kích thước CỬA SỔ của app (không phải màn hình vật lý): đổi khi xoay, chia đôi, gập mở.
+    val size = LocalWindowInfo.current.containerDpSize
+    val widthClass = widthClassOf(size.width.value)
+
+    // Hai state nằm TRÊN nhánh if, nên đổi bố cục không làm mất lựa chọn và vị trí cuộn.
+    var selectedId by rememberSaveable { mutableStateOf&lt;Int?&gt;(null) }
+    val listState = rememberLazyListState()
+    val selected = recipes.firstOrNull { it.id == selectedId }
+    val twoPanes = paneCountFor(widthClass) == 2
+    val showDetailOnly = !twoPanes &amp;&amp; selected != null
+
+    BackHandler(enabled = showDetailOnly) { selectedId = null }
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text(if (showDetailOnly) selected!!.name else "Công thức nấu ăn") },
+                navigationIcon = {
+                    if (showDetailOnly) {
+                        IconButton(onClick = { selectedId = null }) {
+                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Quay lại danh sách")
+                        }
+                    }
+                },
+            )
+        },
+    ) { padding -&gt;
+        Column(Modifier.padding(padding).fillMaxSize()) {
+            WindowBadge(size.width.value.toInt(), size.height.value.toInt(), widthClass)
+            when {
+                twoPanes -&gt; Row(Modifier.fillMaxSize()) {
+                    RecipeList(listState, selectedId, { selectedId = it }, Modifier.width(360.dp))
+                    VerticalDivider()
+                    RecipeDetail(selected, Modifier.weight(1f))
+                }
+                showDetailOnly -&gt; RecipeDetail(selected, Modifier.fillMaxSize())
+                else -&gt; RecipeList(listState, selectedId, { selectedId = it }, Modifier.fillMaxSize())
+            }
+        }
+    }
+}
+</code></pre></div>
+<p>Ba chi tiết đáng để ý. <code>selectedId</code> là một số trong <code>rememberSaveable</code>, nên sống qua xoay máy và process death; lưu id chứ không lưu cả object. <code>listState</code> cũng nằm trên nhánh <code>when</code>, nên quay về danh sách vẫn đúng chỗ cuộn. <code>BackHandler</code> chỉ bật khi đang xem chi tiết ở chế độ một khung; ở hai khung, Back thoát màn hình như thường.</p></li>
+<li><b>Hai khung.</b> Mỗi khung là một composable không biết mình đang đứng cạnh ai; nó chỉ nhận state và phát sự kiện. Chú ý <code>key(recipe.id)</code>: thiếu nó, đọc món A tới cuối rồi chọn món B bạn sẽ thấy B bắt đầu ở giữa chừng.
+<div class="code" data-src="course/p4/Lesson0405.kt#adaptive-panes"><pre><code>
+@Composable
+private fun RecipeList(
+    state: LazyListState,
+    selectedId: Int?,
+    onSelect: (Int) -&gt; Unit,
+    modifier: Modifier,
+) {
+    LazyColumn(modifier.fillMaxHeight(), state = state) {
+        items(recipes, key = { it.id }) { recipe -&gt;
+            val isSelected = recipe.id == selectedId
+            ListItem(
+                headlineContent = { Text(recipe.name) },
+                supportingContent = { Text("${recipe.minutes} phút") },
+                colors = ListItemDefaults.colors(
+                    containerColor = if (isSelected) MaterialTheme.colorScheme.primaryContainer
+                    else MaterialTheme.colorScheme.surface,
+                ),
+                // selectable (thay vì clickable) để trình đọc màn hình biết dòng nào đang được chọn.
+                modifier = Modifier.selectable(selected = isSelected, onClick = { onSelect(recipe.id) }),
+            )
+            HorizontalDivider()
+        }
+    }
+}
+
+@Composable
+private fun RecipeDetail(recipe: Recipe?, modifier: Modifier) {
+    if (recipe == null) {
+        Box(modifier.fillMaxHeight(), contentAlignment = Alignment.Center) {
+            Text("Chọn một món ở danh sách bên trái")
+        }
+    } else {
+        // Mỗi món một vị trí cuộn riêng: đổi món thì bắt đầu lại từ đầu trang.
+        val scroll = key(recipe.id) { rememberScrollState() }
+        Column(modifier.verticalScroll(scroll).padding(24.dp)) {
+            Text(
+                recipe.name,
+                Modifier.semantics { heading() },
+                style = MaterialTheme.typography.headlineMedium,
+            )
+            Text("Thời gian: ${recipe.minutes} phút", style = MaterialTheme.typography.labelLarge)
+            Spacer(Modifier.height(16.dp))
+            Text(recipe.steps, style = MaterialTheme.typography.bodyLarge)
+        }
+    }
+}
+</code></pre></div></li>
+<li><b>Viết màn “trước”</b> có lỗi cố ý. Nó trông ổn với người nhìn thấy, và đó là lý do các lỗi này sống lâu.
+<div class="code" data-src="course/p4/Lesson0405.kt#a11y-before"><pre><code>
+@Composable
+private fun A11yBeforeDemo() {
+    var favorite by rememberSaveable { mutableStateOf(false) }
+    var reminder by rememberSaveable { mutableStateOf(true) }
+    A11yScaffold("Trước khi sửa") {
+        // Trông như tiêu đề, nhưng với trình đọc màn hình chỉ là một dòng chữ thường.
+        Text("Món hôm nay", color = Color.Black, fontSize = 22.sp)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("Phở gà", color = Color.Black, fontSize = 18.sp)
+                Text("★★★★☆", color = Color.Black) // bị đọc thành từng ký tự
+                Text("Tương phản chữ này: ${ratioText(FAINT_GRAY)}", color = rgb(FAINT_GRAY))
+            }
+            // Nhỏ (24dp), không có nhãn, không có vai trò.
+            Icon(
+                if (favorite) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
+                contentDescription = null,
+                tint = Color.Black,
+                modifier = Modifier.size(24.dp).clickable { favorite = !favorite },
+            )
+        }
+        // Chữ và công tắc là hai phần tử rời; công tắc không biết nó bật cái gì.
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("Nhắc nấu lúc 17:00", Modifier.weight(1f), color = Color.Black)
+            Switch(checked = reminder, onCheckedChange = { reminder = it })
+        }
+        // Chiều cao cứng: chữ phóng to sẽ bị cắt.
+        Box(Modifier.fillMaxWidth().height(40.dp).background(rgb(0xEEEEEEL))) {
+            Text("Mẹo: ninh lửa nhỏ, hớt bọt thường xuyên để nước trong.", color = Color.Black)
+        }
+    }
+}
+</code></pre></div></li>
+<li><b>Viết màn “sau”.</b> Bố cục gần như giữ nguyên; phần lớn thay đổi là vài modifier.
+<div class="code" data-src="course/p4/Lesson0405.kt#a11y-after"><pre><code>
+@Composable
+private fun A11yAfterDemo() {
+    var favorite by rememberSaveable { mutableStateOf(false) }
+    var reminder by rememberSaveable { mutableStateOf(true) }
+    A11yScaffold("Sau khi sửa") {
+        Text("Món hôm nay", Modifier.semantics { heading() }, color = Color.Black, fontSize = 22.sp)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            // Gộp ba dòng thành một điểm dừng khi vuốt.
+            Column(Modifier.weight(1f).semantics(mergeDescendants = true) {}) {
+                Text("Phở gà", color = Color.Black, fontSize = 18.sp)
+                Text(
+                    "★★★★☆",
+                    Modifier.clearAndSetSemantics { contentDescription = ratingDescription(4) },
+                    color = Color.Black,
+                )
+                Text("Tương phản chữ này: ${ratioText(READABLE_GRAY)}", color = rgb(READABLE_GRAY))
+            }
+            // IconButton đủ 48dp và có Role.Button; nhãn nói HÀNH ĐỘNG sẽ xảy ra.
+            IconButton(onClick = { favorite = !favorite }) {
+                Icon(
+                    if (favorite) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
+                    contentDescription = if (favorite) "Bỏ yêu thích Phở gà" else "Yêu thích Phở gà",
+                    tint = Color.Black,
+                )
+            }
+        }
+        // Cả dòng là một công tắc: nhãn, vai trò, trạng thái đọc cùng nhau.
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .toggleable(value = reminder, role = Role.Switch, onValueChange = { reminder = it })
+                .semantics { stateDescription = if (reminder) "Đang nhắc" else "Đã tắt nhắc" }
+                .heightIn(min = 48.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text("Nhắc nấu lúc 17:00", Modifier.weight(1f), color = Color.Black)
+            Switch(checked = reminder, onCheckedChange = null) // null: dòng cha nhận thao tác
+        }
+        // heightIn thay cho height: khung cao thêm khi chữ lớn lên.
+        Box(Modifier.fillMaxWidth().heightIn(min = 40.dp).background(rgb(0xEEEEEEL))) {
+            Text("Mẹo: ninh lửa nhỏ, hớt bọt thường xuyên để nước trong.", color = Color.Black)
+        }
+    }
+}
+</code></pre></div>
+<p><code>Switch(onCheckedChange = null)</code> là mẫu chuẩn: công tắc chỉ còn vẽ, dòng cha nhận thao tác. <code>stateDescription</code> thay câu “bật/tắt” mặc định bằng lời đúng ngữ cảnh.</p></li>
+<li><b>Tính tương phản</b> thay vì đoán bằng mắt, rồi test cả hai luật.
+<div class="code" data-src="course/p4/adaptive/AdaptiveRules.kt#contrast"><pre><code>
+/** Độ sáng tương đối theo WCAG của một màu sRGB 0xRRGGBB (bỏ qua alpha). */
+fun relativeLuminance(rgb: Long): Double {
+    fun channel(shift: Int): Double {
+        val c = ((rgb shr shift) and 0xFF) / 255.0
+        return if (c &lt;= 0.04045) c / 12.92 else ((c + 0.055) / 1.055).pow(2.4)
+    }
+    return 0.2126 * channel(16) + 0.7152 * channel(8) + 0.0722 * channel(0)
+}
+
+/** Tỉ lệ tương phản giữa hai màu, từ 1.0 (trùng màu) tới 21.0 (đen trên trắng). */
+fun contrastRatio(first: Long, second: Long): Double {
+    val a = relativeLuminance(first)
+    val b = relativeLuminance(second)
+    return (maxOf(a, b) + 0.05) / (minOf(a, b) + 0.05)
+}
+</code></pre></div>
+<div class="code" data-src="/app/src/test/java/com/example/myapplication/course/p4/AdaptiveRulesTest.kt#width-test"><pre><code>
+@Test
+fun `nguong 600 va 840 thuoc ve muc lon hon`() {
+    assertEquals(WidthClass.Compact, widthClassOf(599.9f))
+    assertEquals(WidthClass.Medium, widthClassOf(600f))
+    assertEquals(WidthClass.Medium, widthClassOf(839.9f))
+    assertEquals(WidthClass.Expanded, widthClassOf(840f))
+}
+
+@Test
+fun `chi Expanded moi chia hai khung`() {
+    assertEquals(listOf(1, 1, 2), WidthClass.entries.map(::paneCountFor))
+}
+</code></pre></div>
+<div class="code" data-src="/app/src/test/java/com/example/myapplication/course/p4/AdaptiveRulesTest.kt#contrast-test"><pre><code>
+@Test
+fun `den tren trang la 21 va thu tu mau khong quan trong`() {
+    assertEquals(21.0, contrastRatio(0x000000L, 0xFFFFFFL), 0.001)
+    assertEquals(21.0, contrastRatio(0xFFFFFFL, 0x000000L), 0.001)
+}
+
+@Test
+fun `xam trong demo truoc truot chuan, xam demo sau dat chuan`() {
+    assertTrue(contrastRatio(0xA8A8A8L, 0xFFFFFFL) &lt; 4.5)
+    assertTrue(contrastRatio(0x595959L, 0xFFFFFFL) &gt;= 4.5)
+}
+</code></pre></div>
+<div class="code terminal"><div class="file">Terminal</div><pre><code>
+./gradlew :app:testDebugUnitTest --tests "com.example.myapplication.course.p4.AdaptiveRulesTest"
+</code></pre></div></li>
+</ol>
+
+<h3>Kiểm thử accessibility</h3>
+<p>Có ba lớp, và không lớp nào thay được lớp kia.</p>
+<p><b>Tự dùng TalkBack.</b> Vào Cài đặt › Hỗ trợ tiếp cận (tên menu có thể khác theo máy; emulator không phải image nào cũng cài sẵn TalkBack). Nhắm mắt lại và thử hoàn thành một việc thật: tìm Phở gà, đánh dấu yêu thích, tắt nhắc. Ghi lại chỗ bạn không biết mình đang ở đâu.</p>
+<p><b>Accessibility Scanner</b> là app của Google trên Play Store: bật lên, mở màn hình cần kiểm, nó chụp và khoanh các vùng có vấn đề về nhãn, kích thước chạm, tương phản. Nó nhanh nhưng không biết nhãn của bạn có nghĩa hay không.</p>
+<p><b>Test semantics</b> chạy trên thiết bị (thư mục <code>androidTest</code>), khóa lại những gì bạn đã sửa để không ai vô tình làm hỏng. Đoạn dưới là mẫu để bạn đặt vào <code>app/src/androidTest</code>; nó giả sử bạn đổi <code>A11yAfterDemo</code> từ <code>private</code> thành <code>internal</code>:</p>
+<div class="code"><div class="file">A11yTest.kt (mẫu cho androidTest)</div><pre><code>
+// import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule (bản v2, xem bài 3.5)
+@get:Rule val rule = createAndroidComposeRule&lt;ComponentActivity&gt;()
+
+@Test fun cong_tac_co_nhan_vai_tro_va_doi_trang_thai() {
+    rule.setContent { A11yAfterDemo() }
+    val row = rule.onNodeWithText("Nhắc nấu lúc 17:00")
+    row.assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Switch))
+    row.assertIsOn().performClick().assertIsOff()
+}
+
+@Test fun nut_tim_du_48dp() {
+    rule.setContent { A11yAfterDemo() }
+    rule.onNodeWithContentDescription("Yêu thích Phở gà")
+        .assertTouchWidthIsEqualTo(48.dp)
+        .assertTouchHeightIsEqualTo(48.dp)
+}
+</code></pre></div>
+<p>Từ Compose 1.8 còn có kiểm tra tự động bằng Accessibility Test Framework (nền của Accessibility Scanner): thêm artifact <code>androidx.compose.ui:ui-test-junit4-accessibility</code>, gọi <code>rule.enableAccessibilityChecks()</code>, rồi <code>rule.onRoot().tryPerformAccessibilityChecks()</code>. Project khóa học chưa khai báo artifact này.</p>
+
+<h2>3. Chạy thử</h2>
+<div class="phones">
+<figure class="phone-wrap"><div class="phone"><img src="../assets/img/0405-list-detail.png" alt="Danh sách công thức kèm dòng cho biết kích thước cửa sổ và hạng Compact"></div><figcaption><b>Hình 5.</b> Điện thoại dọc: một khung.</figcaption></figure>
+<figure class="phone-wrap"><div class="phone"><img src="../assets/img/0405-a11y-before.png" alt="Màn hình trước khi sửa accessibility: chữ phụ xám nhạt tương phản 2.4:1 và khung mẹo cao cố định cắt mất dòng cuối"></div><figcaption><b>Hình 6.</b> Trước khi sửa.</figcaption></figure>
+<figure class="phone-wrap"><div class="phone"><img src="../assets/img/0405-a11y-after.png" alt="Màn hình sau khi sửa accessibility: chữ phụ tương phản 7.0:1 và khung mẹo giãn ra hiện đủ chữ"></div><figcaption><b>Hình 7.</b> Sau khi sửa.</figcaption></figure>
+</div>
+<video src="../assets/video/0405-list-detail.mp4" controls muted loop playsinline></video>
+<p><b>Thí nghiệm 1: đổi bề rộng.</b> Mở demo list-detail, chọn một món, rồi xoay máy. Dòng trên cùng cho biết bề rộng mới; khi nó từ 840dp trở lên, danh sách xuất hiện bên cạnh và món bạn chọn vẫn được tô. Xoay lại, bạn vẫn đang ở chi tiết. Bạn cũng có thể giả một cửa sổ lớn mà không cần tablet:</p>
+<div class="code terminal"><div class="file">Terminal</div><pre><code>
+adb shell wm size 1800x2400 &amp;&amp; adb shell wm density 320   # 900 x 1200 dp
+adb shell wm size reset &amp;&amp; adb shell wm density reset      # nhớ trả lại
+</code></pre></div>
+<p>Trên điện thoại cầm ngang đủ rộng, demo chia hai khung dù chiều cao rất thấp, vì luật của nó chỉ xét bề rộng. Đó là một chỗ đơn giản hóa có chủ ý; bài tập Trung bình sửa nó.</p>
+<p><b>Thí nghiệm 2: chữ 200%.</b> Mở hai màn a11y, rồi tăng cỡ chữ trong Cài đặt, hoặc:</p>
+<div class="code terminal"><div class="file">Terminal</div><pre><code>
+adb shell settings put system font_scale 2.0
+adb shell settings put system font_scale 1.0   # trả lại
+</code></pre></div>
+<p>Ở màn “trước”, câu mẹo không còn đủ chỗ trong khung 40dp và bị cắt. Ở màn “sau”, khung cao lên theo chữ.</p>
+<p><b>Thí nghiệm 3: nghe.</b> Bật TalkBack, vuốt qua màn “trước” rồi màn “sau”. Đếm số lần vuốt cần để đi hết, và để ý bạn có biết công tắc đang điều khiển gì không.</p>
+
+<h2>4. Lỗi thường gặp</h2>
+<details class="error"><summary>Xoay máy hoặc gập lại thì mất mục đang chọn</summary><p><code>selectedId</code> được khai bằng <code>remember</code> bên trong một nhánh <code>if (twoPanes)</code>. Nhánh đổi thì state bị bỏ cùng composition. Sửa: kéo state lên trên nhánh và dùng <code>rememberSaveable</code> hoặc ViewModel.</p></details>
+<details class="error"><summary>Tablet chia đôi màn hình nhưng app vẫn vẽ hai cột chật ních</summary><p>Code hỏi “có phải tablet không” (theo <code>smallestScreenWidthDp</code> của thiết bị hay tên model) thay vì hỏi cửa sổ. Sửa: quyết định theo <code>containerDpSize</code> hoặc window size class.</p></details>
+<details class="error"><summary>App “khóa dọc” bỗng xoay ngang trên tablet và vỡ bố cục</summary><p>Đúng hành vi của target 36 trở lên trên sw600dp; khai thêm thuộc tính khóa trong manifest không giúp gì. Sửa thật: cho nội dung cuộn được, giới hạn bề rộng đọc bằng <code>widthIn(max = …)</code>, giữ state qua recreation.</p></details>
+<details class="error"><summary>TalkBack báo nút không có nhãn ở một nút biểu tượng</summary><p><code>Icon(..., contentDescription = null)</code> bên trong phần tử bấm được. <code>null</code> nghĩa là “trang trí”, mà nút thì không phải trang trí. Sửa: mô tả hành động. Câu đọc cụ thể khác nhau theo phiên bản TalkBack.</p></details>
+<details class="error"><summary>Test không tìm thấy node: <code>Failed to assert … could not find any node that satisfies</code></summary><p>Sau khi gộp, chữ của con nằm trong node cha, hoặc <code>clearAndSetSemantics</code> đã xóa nó. In cây ra để xem: <code>rule.onRoot().printToLog("TAG")</code>, và so với <code>useUnmergedTree = true</code>.</p></details>
+<details class="error"><summary>Chữ bị cắt ngang ở cỡ lớn</summary><p>Do <code>Modifier.height(…)</code> cứng, hoặc <code>maxLines = 1</code> mà không có chỗ nào xem phần còn lại. Sửa: <code>heightIn(min = …)</code>, cho xuống dòng, cho màn hình cuộn.</p></details>
+
+<h2>5. Bài tập</h2>
+<div class="exercise"><div class="lv">Dễ</div><p>Đổi màu chữ xám trong demo “trước” thành <code>0x767676</code>. Trước khi chạy, dự đoán nó có đạt 4.5:1 trên nền trắng không, rồi viết test chứng minh, kèm thử cả <code>0x777777</code>.</p>
+<details><summary>Lời giải</summary><div class="code"><pre><code>
+assertTrue(contrastRatio(0x767676L, 0xFFFFFFL) >= 4.5)  // khoảng 4.54
+assertTrue(contrastRatio(0x777777L, 0xFFFFFFL) &lt; 4.5)   // khoảng 4.48
+</code></pre></div><p>Chỉ một đơn vị màu đã quyết định đạt hay trượt, nên đừng đoán bằng mắt. Kiểm tra: test xanh.</p></details></div>
+<div class="exercise"><div class="lv">Trung bình</div><p>Chỉ chia hai khung khi bề rộng là Expanded <b>và</b> chiều cao cửa sổ từ 480dp. Giữ luật trong hàm thuần và thêm test cho điện thoại ngang (915 × 411) và tablet ngang (1280 × 800).</p>
+<details><summary>Gợi ý</summary><p>Thêm tham số <code>heightDp</code>, đừng đọc Compose trong hàm luật.</p></details>
+<details><summary>Lời giải</summary><div class="code"><pre><code>
+fun paneCount(widthDp: Float, heightDp: Float): Int =
+    if (widthClassOf(widthDp) == WidthClass.Expanded &amp;&amp; heightDp >= 480f) 2 else 1
+
+assertEquals(1, paneCount(915f, 411f))
+assertEquals(2, paneCount(1280f, 800f))
+</code></pre></div><p>Trong màn hình, dùng hàm mới ở cả chỗ quyết định bố cục lẫn dòng thông tin. Kiểm tra: xoay điện thoại vẫn một khung.</p></details></div>
+<div class="exercise"><div class="lv">Khó</div><p>Cho mỗi dòng danh sách một nút tim, nhưng người dùng TalkBack vẫn chỉ cần một lần vuốt mỗi món. Họ phải biết món đã được yêu thích chưa và bật tắt được.</p>
+<details><summary>Gợi ý</summary><p>Ba việc: trạng thái thành <code>stateDescription</code> trên dòng, hành động thành <code>customActions</code>, và ẩn nút con khỏi cây semantics (người chạm tay vẫn bấm được).</p></details>
+<details><summary>Lời giải</summary><div class="code"><pre><code>
+ListItem(
+    headlineContent = { Text(recipe.name) },
+    trailingContent = {
+        IconButton(onClick = onToggle, modifier = Modifier.clearAndSetSemantics {}) {
+            Icon(if (liked) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder, null)
+        }
+    },
+    modifier = Modifier
+        .selectable(selected = isSelected, onClick = onSelect)
+        .semantics {
+            stateDescription = if (liked) "Đã yêu thích" else "Chưa yêu thích"
+            customActions = listOf(
+                CustomAccessibilityAction(if (liked) "Bỏ yêu thích" else "Yêu thích") {
+                    onToggle(); true
+                },
+            )
+        },
+)
+</code></pre></div><p>Danh sách id yêu thích đặt cạnh <code>selectedId</code>. Kiểm tra bằng TalkBack: một lần vuốt đọc tên món và trạng thái, menu hành động có mục yêu thích, và chạm trực tiếp vào tim vẫn hoạt động.</p></details></div>
+
+<h2>6. Tự kiểm tra</h2>
+<ul class="checklist">
+<li><label><input type="checkbox"> Tôi giải thích được vì sao <code>isTablet</code> là câu hỏi sai.</label></li>
+<li><label><input type="checkbox"> Tôi làm được list-detail một state, hai bố cục, không mất lựa chọn khi xoay.</label></li>
+<li><label><input type="checkbox"> Tôi nói được điều kiện Android 16 bỏ qua khóa hướng và các ngoại lệ.</label></li>
+<li><label><input type="checkbox"> Tôi phân biệt được <code>mergeDescendants</code> và <code>clearAndSetSemantics</code>.</label></li>
+<li><label><input type="checkbox"> Tôi kiểm được vùng chạm, tương phản và chữ 200% trên màn của mình.</label></li>
+<li><label><input type="checkbox"> Tôi đã dùng TalkBack hoàn thành một việc thật trong app.</label></li>
+</ul>
+
+<div class="pager" id="pager"></div>
+</main>
+<script src="../assets/course.js"></script>
+</body>
+</html>

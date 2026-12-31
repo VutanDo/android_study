@@ -1,0 +1,349 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bài 0.1 · Cài đặt môi trường — Khóa học Android</title>
+<link rel="stylesheet" href="../assets/style.css">
+<style>
+  /* SVG đổi màu theo nền sáng/tối */
+  figure.diagram svg text { fill: var(--text); }
+  figure.diagram .mono { font-family: var(--mono); white-space: pre; }
+  figure.diagram .g { fill: var(--accent-soft); stroke: var(--accent); stroke-width: 2; }
+  figure.diagram .b { fill: var(--info-soft); stroke: var(--info); stroke-width: 2; }
+  figure.diagram .w { fill: var(--warn-soft); stroke: var(--warn); stroke-width: 2; }
+  figure.diagram .bad { fill: var(--bad-soft); stroke: var(--bad); stroke-width: 2; }
+  figure.diagram .s { fill: var(--surface); stroke: var(--muted); stroke-width: 1.5; }
+  figure.diagram .ln { stroke: var(--muted); stroke-width: 2; }
+  figure.diagram .head { fill: var(--muted); }
+</style>
+</head>
+<body data-root="../" data-lesson="0001">
+<nav class="sidebar" id="sidebar"></nav>
+<main>
+  <div class="breadcrumb">Phần 0 · Chuẩn bị › Bài 1</div>
+  <h1>Cài đặt môi trường</h1>
+  <p class="lead">Chuẩn bị đủ đồ nghề để viết, build và chạy được app Android đầu tiên, và hiểu từng món đồ làm gì để khi nó hỏng bạn biết sửa ở đâu.</p>
+  <div class="meta"><span class="tag">Chuẩn bị</span><span class="tag">⏱ 90–120 phút (tùy tốc độ tải)</span></div>
+
+  <div class="goals">
+    <h3>🎯 Sau bài này bạn sẽ</h3>
+    <ul>
+      <li>Giải thích được Android Studio, JDK, Gradle, Android SDK, adb và emulator, mỗi thứ làm việc gì và gọi nhau thế nào.</li>
+      <li>Cài JDK 17, đặt đúng <code>JAVA_HOME</code> và <code>ANDROID_HOME</code>, kiểm tra được bằng lệnh.</li>
+      <li>Tải đúng gói SDK cho dự án (compileSdk 37.2, image API 35) và tạo AVD chạy ổn định.</li>
+      <li>Build, cài và mở app đầu tiên bằng nút Run lẫn bằng dòng lệnh.</li>
+      <li>Đọc được các thông báo lỗi cài đặt phổ biến và biết mỗi lỗi nằm ở tầng nào.</li>
+    </ul>
+  </div>
+
+  <h2>1. Khái niệm</h2>
+
+  <h3>Vấn đề: từ một file chữ đến một cái chạm trên màn hình</h3>
+  <p>Code bạn viết chỉ là file chữ. Điện thoại không chạy được file chữ. Giữa hai đầu cần một chuỗi công việc: kiểm tra code có đúng ngữ pháp không, dịch nó sang mã máy ảo, gom ảnh và chữ hiển thị, đóng tất cả thành một gói cài đặt (file <b>APK</b>), chép gói đó sang thiết bị, cài, rồi mở. Làm tay từng bước này là việc không ai muốn, nên mỗi bước có một công cụ đảm nhận. "Cài môi trường" nghĩa là đặt đủ các công cụ đó lên máy và chỉ cho chúng tìm thấy nhau.</p>
+  <p>Người mới hay gặp cảnh bấm Run thì ra một màn hình chữ đỏ mà không biết lỗi của ai: của code, của Java, của thư viện hay của máy ảo. Nắm được từng công cụ làm gì thì bạn đọc một dòng lỗi là biết nên tìm ở đâu. Đó là lý do phần khái niệm này đáng đọc kỹ, dù bạn đang nóng lòng gõ lệnh.</p>
+  <table>
+    <tr><th>Công cụ</th><th>Ví dụ đời thường</th><th>Việc nó làm</th></tr>
+    <tr><td><b>Android Studio</b></td><td>Căn bếp</td><td><b>IDE</b> (môi trường phát triển tích hợp): viết code, xem trước giao diện, debug, bấm nút chạy.</td></tr>
+    <tr><td><b>JDK 17</b> (Java Development Kit)</td><td>Nguồn điện cho lò</td><td>Cung cấp máy ảo Java (JVM) để chạy Gradle và trình biên dịch Kotlin.</td></tr>
+    <tr><td><b>Gradle</b></td><td>Cái lò</td><td>Công cụ <b>build</b>: biến mã nguồn thành APK cài được.</td></tr>
+    <tr><td><b>Android SDK</b> (Software Development Kit)</td><td>Khuôn và nguyên liệu</td><td>Định nghĩa API Android để biên dịch, công cụ đóng gói, <code>adb</code>, emulator.</td></tr>
+    <tr><td><b>adb</b> (Android Debug Bridge)</td><td>Người giao hàng</td><td>Nói chuyện với thiết bị: cài APK, mở app, đọc log.</td></tr>
+    <tr><td><b>Emulator / AVD</b> (Android Virtual Device)</td><td>Người nếm thử</td><td>Chiếc điện thoại ảo chạy trên máy tính.</td></tr>
+  </table>
+  <p>Phép so sánh tiệm bánh đúng ở chỗ mỗi thứ một việc, nhưng sai ở một điểm: các công cụ này có phiên bản, và các phiên bản phải khớp nhau. Lò mới có thể không nhận khuôn cũ. Vì vậy dự án ghim sẵn phiên bản, và bài này yêu cầu đúng những con số đó.</p>
+
+  <figure class="diagram">
+    <svg viewBox="0 0 640 250" width="640" role="img" aria-label="Quan hệ giữa Android Studio, Gradle, JDK, SDK, adb và thiết bị">
+      <defs><marker id="a1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path class="head" d="M0,0 L10,5 L0,10 z"/></marker></defs>
+      <rect class="g" x="10" y="20" width="170" height="60" rx="10"/><text x="95" y="46" text-anchor="middle" font-weight="700">Android Studio</text><text x="95" y="66" text-anchor="middle" font-size="12">viết code, bấm Run</text>
+      <rect class="b" x="240" y="20" width="160" height="60" rx="10"/><text x="320" y="46" text-anchor="middle" font-weight="700">Gradle</text><text x="320" y="66" text-anchor="middle" font-size="12">build ra APK</text>
+      <rect class="w" x="460" y="20" width="170" height="60" rx="10"/><text x="545" y="46" text-anchor="middle" font-weight="700">adb</text><text x="545" y="66" text-anchor="middle" font-size="12">cài và mở app</text>
+      <line class="ln" x1="180" y1="50" x2="238" y2="50" marker-end="url(#a1)"/>
+      <line class="ln" x1="400" y1="50" x2="458" y2="50" marker-end="url(#a1)"/>
+      <rect class="s" x="160" y="150" width="140" height="60" rx="10"/><text x="230" y="176" text-anchor="middle" font-weight="700">JDK 17</text><text x="230" y="196" text-anchor="middle" font-size="12">chạy Gradle</text>
+      <rect class="s" x="330" y="150" width="140" height="60" rx="10"/><text x="400" y="176" text-anchor="middle" font-weight="700">Android SDK</text><text x="400" y="196" text-anchor="middle" font-size="12">platform, build-tools</text>
+      <line class="ln" x1="250" y1="150" x2="292" y2="82" marker-end="url(#a1)"/>
+      <line class="ln" x1="390" y1="150" x2="348" y2="82" marker-end="url(#a1)"/>
+      <rect class="g" x="480" y="150" width="158" height="60" rx="10"/><text x="559" y="176" text-anchor="middle" font-weight="700" font-size="13.5">Emulator / máy thật</text><text x="560" y="196" text-anchor="middle" font-size="12">chạy app</text>
+      <line class="ln" x1="548" y1="80" x2="558" y2="148" marker-end="url(#a1)"/>
+      <text x="320" y="240" text-anchor="middle" font-size="13">Studio ra lệnh → Gradle build (nhờ JDK + SDK) → adb cài APK lên thiết bị</text>
+    </svg>
+    <figcaption><b>Hình 1.</b> Các mảnh ghép của môi trường Android và đường đi từ code tới màn hình. Lỗi ở mũi tên nào thì sửa ở công cụ đó.</figcaption>
+  </figure>
+
+  <div class="callout info"><span class="title">💡 Ghi nhớ</span>Android Studio chỉ là "giao diện điều khiển". Việc build thật sự do Gradle làm, nên bạn luôn có thể build bằng terminal, và máy chủ <b>CI</b> (tự động build mỗi khi có code mới) cũng làm y như vậy mà không cần Studio.</div>
+
+  <h3>Cơ chế: chuyện gì xảy ra khi bạn bấm Run</h3>
+  <p>Theo thứ tự, mỗi lần bấm ▶ diễn ra như sau:</p>
+  <ol>
+    <li>Studio gọi Gradle với một <b>task</b> (một đầu việc có tên), tương đương lệnh <code>./gradlew installDebug</code>.</li>
+    <li>Gradle khởi động hoặc dùng lại một <b>daemon</b>: một tiến trình JVM chạy nền, giữ sẵn trong bộ nhớ để lần build sau không phải khởi động lại từ đầu.</li>
+    <li>Daemon đọc các file cấu hình của dự án, tải thư viện còn thiếu, biên dịch Kotlin (dùng API có trong SDK platform), đóng gói và ký APK.</li>
+    <li>APK được chuyển sang thiết bị qua <code>adb</code> và cài vào đó.</li>
+    <li>Cuối cùng một lệnh mở màn hình đầu tiên của app.</li>
+  </ol>
+  <p><code>adb</code> gồm ba phần: chương trình bạn gõ lệnh (client), một <b>adb server</b> chạy nền trên máy tính, và tiến trình <code>adbd</code> chạy trên thiết bị. Khi adb "bị đơ", khởi động lại server (<code>adb kill-server</code> rồi <code>adb start-server</code>) thường là đủ, không cần khởi động lại máy.</p>
+  <figure class="diagram">
+    <svg viewBox="0 0 660 190" width="660" role="img" aria-label="adb gồm client, server trên máy tính và adbd trên thiết bị">
+      <defs><marker id="a5" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path class="head" d="M0,0 L10,5 L0,10 z"/></marker></defs>
+      <text x="200" y="24" text-anchor="middle" font-weight="700">Máy tính của bạn</text>
+      <rect class="s" x="10" y="36" width="390" height="130" rx="10"/>
+      <rect class="b" x="30" y="66" width="130" height="66" rx="8"/><text x="95" y="94" text-anchor="middle" font-weight="700">adb (client)</text><text x="95" y="116" text-anchor="middle" font-size="12">lệnh bạn gõ</text>
+      <rect class="w" x="240" y="66" width="140" height="66" rx="8"/><text x="310" y="94" text-anchor="middle" font-weight="700">adb server</text><text x="310" y="116" text-anchor="middle" font-size="12">chạy nền</text>
+      <line class="ln" x1="160" y1="99" x2="238" y2="99" marker-end="url(#a5)"/>
+      <rect class="g" x="480" y="66" width="170" height="66" rx="8"/><text x="565" y="94" text-anchor="middle" font-weight="700">adbd</text><text x="565" y="116" text-anchor="middle" font-size="12">trong máy ảo / điện thoại</text>
+      <line class="ln" x1="380" y1="99" x2="478" y2="99" marker-end="url(#a5)"/>
+      <text x="430" y="88" text-anchor="middle" font-size="12">USB / TCP</text>
+    </svg>
+    <figcaption><b>Hình 2.</b> Một lệnh <code>adb</code> đi qua server trước khi tới thiết bị.</figcaption>
+  </figure>
+
+  <h3>Ranh giới: cái gì không bắt buộc</h3>
+  <p>Bạn <b>không</b> cần cài Gradle riêng: dự án kèm <b>Gradle Wrapper</b> (<code>gradlew</code>), một script tự tải đúng phiên bản Gradle 9.6.0. Bạn cũng không cần cài Kotlin riêng, vì trình biên dịch Kotlin được Gradle tải về như một thư viện (bản 2.5.0, ghi trong dự án). Emulator cũng không bắt buộc nếu bạn có điện thoại Android 15 trở lên. Ngược lại, JDK và SDK thì không thể thiếu.</p>
+
+  <h3>Phiên bản khóa học dùng</h3>
+  <table>
+    <tr><th>Thành phần</th><th>Phiên bản</th><th>Ghim ở đâu</th></tr>
+    <tr><td>JDK</td><td>17 (khóa học dùng bản Zulu)</td><td><code>gradle/gradle-daemon-jvm.properties</code></td></tr>
+    <tr><td>Gradle</td><td>9.6.0</td><td><code>gradle/wrapper/gradle-wrapper.properties</code></td></tr>
+    <tr><td>Android Gradle Plugin (AGP)</td><td>9.5.3</td><td><code>gradle/libs.versions.toml</code></td></tr>
+    <tr><td>Kotlin</td><td>2.5.0</td><td><code>gradle/libs.versions.toml</code></td></tr>
+    <tr><td>compileSdk</td><td>37.2</td><td><code>app/build.gradle.kts</code></td></tr>
+    <tr><td>minSdk / targetSdk</td><td>35 / 37</td><td><code>app/build.gradle.kts</code></td></tr>
+  </table>
+  <p><b>AGP</b> là phần mở rộng dạy Gradle cách build app Android. Ý nghĩa ba con số SDK sẽ học kỹ ở bài 0.2; lúc này chỉ cần nhớ: <b>compileSdk</b> quyết định bạn phải tải SDK platform nào, <b>minSdk</b> quyết định thiết bị cũ nhất cài được app.</p>
+
+  <h2>2. Thực hành từng bước</h2>
+  <p>Hướng dẫn viết cho macOS, shell zsh (mặc định trên macOS). Windows/Linux làm tương tự, chỉ khác đường dẫn và cách đặt biến môi trường.</p>
+  <ol class="steps">
+    <li><b>Cài Android Studio.</b> Tải từ <code>developer.android.com/studio</code>. Chọn đúng bản cho chip: <i>Mac with Intel chip</i> hoặc <i>Mac with Apple chip</i> (xem ở menu  → About This Mac). Kéo vào <code>Applications</code>, mở lên, chọn <b>Standard</b> trong Setup Wizard. Lần đầu Studio sẽ tải SDK mặc định; bạn bổ sung phần còn thiếu ở bước 4. Studio phải đủ mới để hiểu AGP 9.5.3; nếu khi mở dự án nó báo không hỗ trợ phiên bản AGP, hãy cập nhật Studio chứ đừng hạ phiên bản AGP.</li>
+    <li><b>Cài JDK 17.</b>
+      <div class="code terminal"><div class="file">Terminal</div><pre><code>
+brew install --cask zulu@17
+/usr/libexec/java_home -V        # liệt kê các JDK đang có trên máy
+      </code></pre></div>
+      <p>Lệnh thứ hai in danh sách kiểu như sau (trên máy của khóa học):</p>
+      <div class="code terminal"><div class="file">Terminal</div><pre><code>
+Matching Java Virtual Machines (1):
+    17.0.10 (x86_64) "Azul Systems, Inc." - "Zulu 17.48.15" /Library/Java/JavaVirtualMachines/zulu-17.jdk/Contents/Home
+/Library/Java/JavaVirtualMachines/zulu-17.jdk/Contents/Home
+      </code></pre></div>
+      <p><b>Vì sao đúng bản 17?</b> AGP 9 yêu cầu JDK tối thiểu 17, và dự án còn ghim Gradle daemon ở bản 17 trong <code>gradle/gradle-daemon-jvm.properties</code>. Máy bạn có thể cài nhiều JDK song song; cái quan trọng là Gradle chọn đúng cái. Đừng sửa file ghim bằng tay: nếu cần đổi, dùng <code>./gradlew updateDaemonJvm --jvm-version=&lt;N&gt;</code>.</p>
+      <p>Đừng nhầm JDK với phiên bản bytecode trong <code>compileOptions</code> (Java 11 ở dự án này). JDK 17 là cái <i>chạy công cụ build</i>; Java 11 là định dạng class mà code của bạn được dịch ra. Hai chuyện độc lập.</p>
+    </li>
+    <li><b>Đặt <code>JAVA_HOME</code> và đường dẫn SDK.</b> <b>Biến môi trường</b> là các giá trị mà shell truyền cho mọi chương trình bạn chạy từ nó. <code>JAVA_HOME</code> chỉ chỗ JDK; <code>ANDROID_HOME</code> chỉ chỗ SDK; <code>PATH</code> là danh sách thư mục shell tìm lệnh. Thêm vào cuối file <code>~/.zshrc</code>:
+      <div class="code"><div class="file">~/.zshrc</div><pre><code class="no-hl">
+export JAVA_HOME=$(/usr/libexec/java_home -v 17)
+export ANDROID_HOME="$HOME/Library/Android/sdk"
+export PATH="$PATH:$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$ANDROID_HOME/cmdline-tools/latest/bin"
+      </code></pre></div>
+      <div class="code terminal"><div class="file">Terminal</div><pre><code>
+source ~/.zshrc      # nạp lại cấu hình trong cửa sổ đang mở
+java -version        # phải thấy 17.x
+adb --version
+      </code></pre></div>
+      <p>Kết quả <code>java -version</code> trên máy khóa học:</p>
+      <div class="code terminal"><div class="file">Terminal</div><pre><code>
+openjdk version "17.0.10" 2024-01-16 LTS
+OpenJDK Runtime Environment Zulu17.48+15-CA (build 17.0.10+7-LTS)
+OpenJDK 64-Bit Server VM Zulu17.48+15-CA (build 17.0.10+7-LTS, mixed mode, sharing)
+      </code></pre></div>
+      <p>Lưu ý: Studio mở bằng biểu tượng ở Dock <i>không</i> đọc <code>~/.zshrc</code>. Nó có cài đặt JDK riêng cho Gradle (xem phần lỗi thường gặp). Vì vậy có chuyện "trong Studio chạy được, terminal báo lỗi" và ngược lại.</p>
+    </li>
+    <li><b>Tải SDK bằng SDK Manager</b> (<kbd>Tools</kbd> → <kbd>SDK Manager</kbd>; tên menu có thể khác tùy phiên bản). <b>SDK Manager</b> là cửa hàng tải từng gói của SDK.
+      <figure class="diagram">
+        <svg viewBox="0 0 640 290" width="640" role="img" aria-label="Sơ đồ các mục cần chọn trong SDK Manager">
+          <rect class="s" x="5" y="5" width="630" height="280" rx="10"/>
+          <text x="20" y="30" font-weight="700">SDK Manager (sơ đồ, không phải ảnh chụp)</text>
+          <line class="ln" x1="5" y1="42" x2="635" y2="42"/>
+          <rect class="g" x="20" y="54" width="120" height="28" rx="6"/><text x="80" y="73" text-anchor="middle" font-size="13">SDK Platforms</text>
+          <rect class="s" x="148" y="54" width="100" height="28" rx="6"/><text x="198" y="73" text-anchor="middle" font-size="13">SDK Tools</text>
+          <text x="270" y="73" font-size="12">☑ Show Package Details (góc dưới phải)</text>
+          <text x="30" y="112" font-size="13">☑ Android SDK Platform 37.2</text><text x="420" y="112" font-size="12">để biên dịch (compileSdk)</text>
+          <text x="30" y="138" font-size="13">☑ API 35 → Google APIs Intel x86_64 System Image</text><text x="470" y="138" font-size="12">để chạy máy ảo</text>
+          <rect class="bad" x="24" y="150" width="590" height="28" rx="6"/><text x="30" y="169" font-size="13">☒ Image API 37.x (KHÔNG tải trên máy Intel + AMD Radeon Pro 560X)</text>
+          <line class="ln" x1="20" y1="192" x2="620" y2="192"/>
+          <text x="30" y="214" font-weight="700" font-size="13">Thẻ SDK Tools cần có:</text>
+          <text x="30" y="238" font-size="13">☑ Android SDK Build-Tools</text><text x="330" y="238" font-size="13">☑ Android SDK Platform-Tools (adb)</text>
+          <text x="30" y="262" font-size="13">☑ Android Emulator</text><text x="330" y="262" font-size="13">☑ Command-line Tools (latest)</text>
+        </svg>
+        <figcaption><b>Hình 3.</b> <i>Platform</i> (để biên dịch) khác <i>System Image</i> (hệ điều hành cho máy ảo). Hai thứ được chọn độc lập.</figcaption>
+      </figure>
+      <p>Đây là chỗ người mới hay nhầm. <b>SDK Platform</b> chứa file <code>android.jar</code>: danh sách mọi class và hàm của Android để trình biên dịch đối chiếu. Nó không chạy được. <b>System Image</b> là cả hệ điều hành Android đóng gói cho máy ảo. Bạn có thể biên dịch với platform 37.2 nhưng chạy trên máy ảo API 35, đúng như khóa học đang làm.</p>
+      <p>Cũng làm được bằng dòng lệnh. Lệnh dưới liệt kê những gì đã cài:</p>
+      <div class="code terminal"><div class="file">Terminal</div><pre><code>
+sdkmanager --list_installed
+sdkmanager "platforms;android-37.2" "platform-tools" "emulator" \
+  "system-images;android-35;google_apis;x86_64"
+sdkmanager --licenses      # chấp nhận giấy phép, nếu bị hỏi
+      </code></pre></div>
+      <p>Máy Apple Silicon (M1 trở lên) chọn System Image <b>arm64-v8a</b> thay cho x86_64. Máy ảo chạy nhanh nhất khi kiến trúc của image khớp với chip máy tính, vì không phải giả lập từng lệnh CPU.</p>
+    </li>
+    <li><b>Tạo AVD (máy ảo).</b> Một <b>AVD</b> là "hồ sơ" của một điện thoại ảo: kích thước màn hình, RAM, dung lượng, và System Image nào. Trong Studio: <kbd>Tools</kbd> → <kbd>Device Manager</kbd> → <b>Create Virtual Device</b> → chọn <b>Medium Phone</b> → image <b>API 35, Google APIs</b> → đặt tên <code>Medium_Phone_API_35</code> → trong phần cài đặt nâng cao đặt <b>RAM = 4 GB</b> và <b>Internal storage = 6 GB</b>.
+      <div class="callout bad"><span class="title">⛔ Bẫy thật đã gặp: image API 37 bị crash</span>Trên máy Mac Intel + card AMD Radeon Pro 560X, image API 37.0 / 37.2 khởi động rồi treo: <code>surfaceflinger</code> (dịch vụ vẽ màn hình) crash liên tục với lỗi <code>Assertion failed: !rcEnc-&gt;featureInfo()-&gt;hasReadColorBufferDma</code>, ở mọi chế độ GPU. Đừng tốn thời gian thử lại, hãy dùng API 35. Máy khác có thể không bị. Đây cũng là lý do dự án hạ <code>minSdk</code> từ 37 xuống 35.</div>
+      <p>Nếu thích dòng lệnh, có thể tạo AVD như sau:</p>
+      <div class="code terminal"><div class="file">Terminal</div><pre><code>
+avdmanager create avd -n Medium_Phone_API_35 -d medium_phone \
+  -k "system-images;android-35;google_apis;x86_64"
+open -e ~/.android/avd/Medium_Phone_API_35.avd/config.ini
+      </code></pre></div>
+      <p><code>avdmanager</code> mặc định chỉ cấp khoảng 800 MB dung lượng dữ liệu và 1.5 GB RAM. Con số đó quá nhỏ: dữ liệu đầy nhanh và tiến trình hệ thống <code>system_server</code> bị tắt. Sửa (hoặc thêm) hai dòng:</p>
+      <div class="code"><div class="file">config.ini</div><pre><code class="no-hl">
+disk.dataPartition.size=6G
+hw.ramSize=4096M
+      </code></pre></div>
+      <figure class="diagram">
+        <svg viewBox="0 0 640 170" width="640" role="img" aria-label="So sánh dung lượng AVD mặc định và AVD đã chỉnh">
+          <text x="10" y="30" font-weight="700">Mặc định avdmanager: 800 MB</text>
+          <rect class="bad" x="10" y="40" width="80" height="34" rx="6"/><text x="100" y="62" font-size="13">đầy disk → system_server bị tắt → máy ảo treo</text>
+          <text x="10" y="112" font-weight="700">Đã chỉnh: 6 GB</text>
+          <rect class="g" x="10" y="122" width="600" height="34" rx="6"/><text x="310" y="144" text-anchor="middle" font-size="13">đủ chỗ cho hệ điều hành, app và dữ liệu</text>
+        </svg>
+        <figcaption><b>Hình 4.</b> Vì sao phải tăng dung lượng AVD. Kích thước thanh vẽ theo tỉ lệ.</figcaption>
+      </figure>
+      <p>Đổi dung lượng của AVD đã từng chạy có thể không có hiệu lực cho tới khi xóa dữ liệu (xem lỗi thường gặp), nên chỉnh ngay trước lần khởi động đầu tiên.</p>
+    </li>
+    <li><b>Khởi động máy ảo</b> (lần đầu có thể mất vài phút; trên máy của khóa học khoảng 225 giây).
+      <div class="code terminal"><div class="file">Terminal</div><pre><code>
+emulator -avd Medium_Phone_API_35 &amp;
+adb wait-for-device
+adb shell getprop sys.boot_completed    # lặp lại tới khi in ra 1
+      </code></pre></div>
+      <p><code>wait-for-device</code> chỉ đợi tới khi adb <i>nhìn thấy</i> thiết bị, lúc đó Android vẫn đang khởi động. Cài app sớm quá sẽ lỗi. Thuộc tính <code>sys.boot_completed</code> bằng <code>1</code> mới là lúc hệ điều hành sẵn sàng.</p>
+    </li>
+    <li><b>Mở dự án và chạy.</b> Trong Android Studio chọn <b>Open</b> → thư mục dự án → chờ <b>Gradle Sync</b> (Studio nhờ Gradle đọc cấu hình và tải thư viện) xong → chọn máy ảo trên thanh công cụ → bấm ▶ <b>Run</b>. Lần build đầu tiên lâu vì phải tải Gradle và hàng trăm MB thư viện; các lần sau nhanh hơn nhiều nhờ cache.
+      <figure class="diagram">
+        <svg viewBox="0 0 640 120" width="640" role="img" aria-label="Sơ đồ thanh công cụ Android Studio với module, thiết bị, nút Run và Debug">
+          <rect class="s" x="5" y="15" width="630" height="44" rx="8"/>
+          <rect class="b" x="150" y="23" width="80" height="28" rx="6"/><text x="190" y="42" text-anchor="middle" font-size="13">app ▾</text>
+          <rect class="b" x="240" y="23" width="220" height="28" rx="6"/><text x="350" y="42" text-anchor="middle" font-size="13">Medium Phone API 35 ▾</text>
+          <rect class="g" x="472" y="23" width="44" height="28" rx="6"/><text x="494" y="43" text-anchor="middle">▶</text>
+          <rect class="w" x="524" y="23" width="44" height="28" rx="6"/><text x="546" y="43" text-anchor="middle">🐞</text>
+          <text x="190" y="85" text-anchor="middle" font-size="12">① module chạy</text>
+          <text x="350" y="85" text-anchor="middle" font-size="12">② thiết bị đích</text>
+          <text x="494" y="85" text-anchor="middle" font-size="12">③ Run</text>
+          <text x="560" y="105" text-anchor="middle" font-size="12">④ Debug (bài 0.3)</text>
+        </svg>
+        <figcaption><b>Hình 5.</b> Sơ đồ thanh công cụ: chọn đúng <i>module</i> và <i>thiết bị</i> trước khi bấm Run (vị trí có thể khác giữa các phiên bản Studio).</figcaption>
+      </figure>
+      <p>Hoặc làm hoàn toàn bằng terminal, chạy trong thư mục gốc dự án:</p>
+      <div class="code terminal"><div class="file">Terminal</div><pre><code>
+./gradlew installDebug
+adb shell am start -S -n com.example.myapplication/.MainActivity --es demo 0001-hello
+      </code></pre></div>
+      <p><code>am start</code> là lệnh của Android để mở một màn hình. <code>-S</code> tắt app trước khi mở lại, <code>-n</code> chỉ đúng màn hình theo dạng <i>applicationId/tên Activity</i>, còn <code>--es demo 0001-hello</code> gửi kèm một chuỗi (extra string) tên <code>demo</code> để app mở thẳng màn hình kiểm tra môi trường.</p>
+    </li>
+    <li><b>Dọn dẹp và kiểm tra cấu hình Gradle</b> (nên biết ngay từ đầu):
+      <div class="code terminal"><div class="file">Terminal</div><pre><code>
+./gradlew --version
+      </code></pre></div>
+      <p>Trên máy khóa học, phần đáng nhìn là:</p>
+      <div class="code terminal"><div class="file">Terminal</div><pre><code>
+Gradle 9.6.0
+...
+Kotlin:        2.3.21
+...
+Launcher JVM:  17.0.10 (Azul Systems, Inc. 17.0.10+7-LTS)
+Daemon JVM:    Compatible with Java 17, any vendor, nativeImageCapable=false (from gradle/gradle-daemon-jvm.properties)
+OS:            Mac OS X 14.3 x86_64
+      </code></pre></div>
+      <p>Dòng <code>Launcher JVM</code> là Java dùng để khởi động lệnh <code>gradlew</code> (lấy từ <code>JAVA_HOME</code>). <code>Daemon JVM</code> là Java mà daemon phải dùng, đọc từ file ghim. Còn dòng <code>Kotlin: 2.3.21</code> là Kotlin mà <i>Gradle</i> dùng để hiểu các file <code>.kts</code>, không phải Kotlin 2.5.0 biên dịch app của bạn. Đừng hoảng khi thấy hai số khác nhau.</p>
+    </li>
+  </ol>
+
+  <h3>Màn hình kiểm tra làm gì?</h3>
+  <p>Chưa cần hiểu hết, chỉ cần thấy rằng app đọc thông tin từ chính thiết bị đang chạy nó. <code>Build</code> là class của Android mô tả thiết bị, <code>applicationInfo</code> mô tả bản cài đặt của app:</p>
+  <div class="code" data-src="course/p0/Lesson0001.kt#snippet"><div class="file">course/p0/Lesson0001.kt (trích)</div><pre><code>
+InfoCard("Thiết bị", Build.MODEL)
+InfoCard("Android", "${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})")
+InfoCard("Kiến trúc CPU (ABI)", Build.SUPPORTED_ABIS.first())
+InfoCard("minSdk của app", appInfo.minSdkVersion.toString())
+InfoCard("targetSdk của app", appInfo.targetSdkVersion.toString())
+</code></pre></div>
+  <p>Vì sao đoạn này đáng xem ngay: nó cho thấy hai "nguồn sự thật" khác nhau. <code>Build.VERSION.SDK_INT</code> là API của <i>thiết bị</i>, còn <code>minSdkVersion</code> là con số bạn khai trong file build, đã được ghi vào APK. Nhiều lỗi cài đặt đến từ việc hai con số này không hợp nhau.</p>
+
+  <h2>3. Chạy thử</h2>
+  <p>Nếu thấy dòng "App đã chạy thành công!" và thẻ Android ghi 15 (API 35) thì môi trường của bạn đã sẵn sàng.</p>
+  <div class="phones">
+    <figure class="phone-wrap">
+      <div class="phone"><img src="../assets/img/0001-hello.png" alt="Màn hình kiểm tra môi trường hiển thị thiết bị, phiên bản Android, ABI, minSdk và targetSdk"></div>
+      <figcaption><b>Hình 6.</b> Demo <code>0001-hello</code> trên emulator.</figcaption>
+    </figure>
+  </div>
+  <p><b>Thử nghiệm:</b> mở lại app không có extra <code>demo</code>:</p>
+  <div class="code terminal"><div class="file">Terminal</div><pre><code>
+adb shell am start -S -n com.example.myapplication/.MainActivity
+  </code></pre></div>
+  <p>Bạn sẽ thấy danh sách tất cả demo của khóa học thay vì màn hình kiểm tra. Cùng một APK, hành vi khác nhau chỉ vì dữ liệu gửi kèm khi mở. Bạn sẽ dùng cách này suốt khóa để mở thẳng demo của từng bài.</p>
+
+  <h3>Dùng điện thoại thật (tùy chọn)</h3>
+  <p>Vào <b>Settings → About phone</b>, chạm <b>Build number</b> 7 lần để mở <b>Developer options</b>, bật <b>USB debugging</b>, cắm cáp và bấm <b>Allow</b> trên điện thoại (vị trí menu khác nhau giữa các hãng). Kiểm tra bằng <code>adb devices</code>: phải thấy trạng thái <code>device</code>, không phải <code>unauthorized</code>. Lưu ý dự án đặt <code>minSdk = 35</code>, nên máy phải chạy Android 15 trở lên.</p>
+
+  <h2>4. Lỗi thường gặp</h2>
+  <details class="error"><summary><code>ERROR: JAVA_HOME is set to an invalid directory: ...</code></summary><p>Biến <code>JAVA_HOME</code> trỏ tới thư mục không tồn tại (gỡ JDK cũ, gõ sai đường dẫn). Script <code>gradlew</code> kiểm tra trước khi làm bất cứ gì nên bạn thấy ngay:</p>
+    <div class="code terminal"><pre><code>
+ERROR: JAVA_HOME is set to an invalid directory: /tmp/khong-co
+
+Please set the JAVA_HOME variable in your environment to match the
+location of your Java installation.
+    </code></pre></div>
+    <p>Sửa: <code>export JAVA_HOME=$(/usr/libexec/java_home -v 17)</code> và ghi vào <code>~/.zshrc</code>. Lỗi cùng họ: <code>Unable to locate a Java Runtime</code> khi máy chưa có JDK nào.</p></details>
+  <details class="error"><summary>Studio báo sai phiên bản Java, trong khi terminal chạy được</summary><p>Studio dùng cài đặt riêng, không đọc <code>~/.zshrc</code>. Kiểm tra <b>Settings → Build, Execution, Deployment → Build Tools → Gradle → Gradle JDK</b> và chọn JDK 17 (tên menu có thể khác tùy phiên bản).</p></details>
+  <details class="error"><summary><code>SDK location not found</code></summary><p>Gradle không biết SDK ở đâu. Thông báo thật:</p>
+    <div class="code terminal"><pre><code>
+SDK location not found. Define a valid SDK location with an ANDROID_HOME environment variable or by setting the sdk.dir path in your project's local properties file at '.../local.properties'.
+    </code></pre></div>
+    <p>Mở dự án bằng Studio một lần (nó tự tạo <code>local.properties</code>), hoặc tự ghi <code>sdk.dir=/Users/&lt;tên bạn&gt;/Library/Android/sdk</code>. File này chứa đường dẫn riêng của máy bạn nên không đưa lên Git (bài 0.4).</p></details>
+  <details class="error"><summary><code>zsh: command not found: adb</code> (hoặc <code>emulator</code>)</summary><p>Chưa thêm <code>platform-tools</code> / <code>emulator</code> vào <code>PATH</code> (bước 3), hoặc chưa <code>source ~/.zshrc</code>. Có thể gọi đầy đủ: <code>~/Library/Android/sdk/platform-tools/adb</code>.</p></details>
+  <details class="error"><summary><code>adb: more than one device/emulator</code></summary><p>Đang có cả máy ảo lẫn điện thoại thật, adb không biết gửi cho ai. Xem <code>adb devices</code>, rồi chỉ định: <code>adb -s emulator-5554 shell ...</code>, hoặc đặt biến <code>ANDROID_SERIAL</code>.</p></details>
+  <details class="error"><summary>Máy ảo màn hình đen, treo mãi ở logo, hoặc tự tắt</summary><p>Kiểm tra image: nếu là API 37 trên máy Intel + AMD thì đổi sang API 35. Kiểm tra RAM/dung lượng trong <code>config.ini</code>. Sau khi đổi dung lượng của AVD đã chạy, có thể phải xóa dữ liệu: <code>emulator -avd Medium_Phone_API_35 -wipe-data</code> (mất toàn bộ app và dữ liệu trong máy ảo).</p></details>
+  <details class="error"><summary><code>INSTALL_FAILED_INSUFFICIENT_STORAGE</code></summary><p>Thiết bị hết chỗ. Gỡ bớt app, hoặc tăng <code>disk.dataPartition.size</code> như trên.</p></details>
+  <details class="error"><summary><code>INSTALL_FAILED_OLDER_SDK</code></summary><p>Thiết bị cũ hơn <code>minSdk</code> (35). Bạn thấy mã này khi cài bằng <code>adb install</code>; còn <code>./gradlew installDebug</code> thường bỏ qua thiết bị không đủ API và báo không còn thiết bị phù hợp (câu chữ tùy phiên bản). Dùng máy ảo API 35 hoặc điện thoại Android 15 trở lên. Đừng hạ <code>minSdk</code> chỉ để né lỗi: app dùng API mới có thể crash trên máy cũ.</p></details>
+
+  <h2>5. Bài tập</h2>
+  <div class="exercise"><div class="lv">Dễ</div><p>Kiểm tra phiên bản Java và adb, liệt kê các AVD đang có, và liệt kê các SDK platform đã cài.</p>
+    <details><summary>Gợi ý / lời giải</summary><div class="code terminal"><pre><code>
+java -version
+adb --version
+emulator -list-avds
+sdkmanager --list_installed
+    </code></pre></div><p>Đạt khi thấy Java 17, tên AVD <code>Medium_Phone_API_35</code>, và dòng <code>platforms;android-37.2</code>.</p></details>
+  </div>
+  <div class="exercise"><div class="lv">Trung bình</div><p>Dùng <code>adb</code> hỏi máy ảo đang chạy Android API mấy và kiến trúc CPU gì, rồi đối chiếu với màn hình <code>0001-hello</code>. Vì sao hai nơi phải cho cùng kết quả?</p>
+    <details><summary>Gợi ý / lời giải</summary><div class="code terminal"><pre><code>
+adb devices
+adb shell getprop ro.build.version.sdk     # 35
+adb shell getprop ro.product.cpu.abi       # x86_64 (Intel) hoặc arm64-v8a
+    </code></pre></div><p>Vì <code>Build.VERSION.SDK_INT</code> và <code>Build.SUPPORTED_ABIS</code> trong app đọc từ chính các thuộc tính hệ thống của thiết bị đó. Đạt khi số trên màn hình khớp số in ra terminal.</p></details>
+  </div>
+  <div class="exercise"><div class="lv">Khó</div><p>Viết script <code>start.sh</code>: bật máy ảo, đợi boot xong hẳn, cài app và mở màn hình <code>0001-hello</code>. Script phải chạy được cả khi terminal chưa có <code>JAVA_HOME</code>.</p>
+    <details><summary>Gợi ý / lời giải</summary><p>Gợi ý: <code>wait-for-device</code> chưa đủ, cần vòng lặp đợi <code>sys.boot_completed</code>. <code>adb shell</code> có thể trả ký tự xuống dòng thừa (<code>\r</code>), nên lọc đi.</p><div class="code terminal"><div class="file">start.sh (đặt ở thư mục gốc dự án, chạy: bash start.sh)</div><pre><code>
+export JAVA_HOME=$(/usr/libexec/java_home -v 17)
+SDK="$HOME/Library/Android/sdk"
+ADB="$SDK/platform-tools/adb"
+"$SDK/emulator/emulator" -avd Medium_Phone_API_35 &amp;
+"$ADB" wait-for-device
+until [ "$("$ADB" shell getprop sys.boot_completed | tr -d '\r')" = "1" ]; do
+  sleep 5
+done
+./gradlew installDebug &amp;&amp;
+"$ADB" shell am start -S -n com.example.myapplication/.MainActivity --es demo 0001-hello
+    </code></pre></div><p>Đạt khi tắt máy ảo, chạy <code>bash start.sh</code>, và màn hình kiểm tra tự hiện lên.</p></details>
+  </div>
+
+  <h2>6. Tự kiểm tra</h2>
+  <ul class="checklist">
+    <li><label><input type="checkbox"> Tôi giải thích được vai trò của Android Studio, JDK, SDK, Gradle, adb và emulator.</label></li>
+    <li><label><input type="checkbox"> <code>java -version</code> trên terminal cho ra bản 17, và tôi biết vì sao cần bản 17.</label></li>
+    <li><label><input type="checkbox"> Tôi có AVD API 35 với 6 GB dung lượng, 4 GB RAM.</label></li>
+    <li><label><input type="checkbox"> Tôi phân biệt được SDK Platform và System Image.</label></li>
+    <li><label><input type="checkbox"> Tôi đã chạy được app bằng cả nút Run lẫn <code>./gradlew installDebug</code>.</label></li>
+    <li><label><input type="checkbox"> Gặp lỗi cài đặt, tôi đoán được nó thuộc Java, SDK, adb hay máy ảo.</label></li>
+  </ul>
+
+  <div class="pager" id="pager"></div>
+</main>
+<script src="../assets/course.js"></script>
+</body>
+</html>

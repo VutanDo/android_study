@@ -1,0 +1,604 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bài 1.1 · Kotlin cơ bản — Khóa học Android</title>
+<link rel="stylesheet" href="../assets/style.css">
+<style>
+  figure.diagram svg text { font-family: var(--font); }
+  figure.diagram svg .m { font-family: var(--mono); }
+</style>
+</head>
+<body data-root="../" data-lesson="0101">
+<nav class="sidebar" id="sidebar"></nav>
+<main>
+  <div class="breadcrumb">Phần 1 · Cơ bản › Bài 1</div>
+  <h1>Kotlin cơ bản</h1>
+  <p class="lead">Kotlin là ngôn ngữ chính để viết Android. Bài này dạy những viên gạch đầu tiên: biến, kiểu, an toàn với null, rẽ nhánh, vòng lặp, hàm và class.</p>
+  <div class="meta"><span class="tag">Cơ bản</span><span class="tag">⏱ 90 phút</span></div>
+
+  <div class="goals">
+    <h3>🎯 Sau bài này bạn sẽ</h3>
+    <ul>
+      <li>Biết khi nào dùng <code>val</code>, khi nào dùng <code>var</code>, và hiểu type inference (suy luận kiểu).</li>
+      <li>Xử lý <code>null</code> an toàn bằng <code>?.</code>, <code>?:</code>, <code>let</code>, và hiểu vì sao nên tránh <code>!!</code>.</li>
+      <li>Giải thích được smart cast hoạt động khi nào và vì sao đôi khi compiler từ chối.</li>
+      <li>Dùng <code>if</code>/<code>when</code> như biểu thức, viết vòng lặp với range.</li>
+      <li>Viết hàm có default/named argument; chọn đúng giữa class, data class, object, enum, sealed.</li>
+    </ul>
+  </div>
+
+  <h2>1. Khái niệm</h2>
+
+  <p>Mọi thứ bạn viết trong khóa này, từ một nút bấm đến việc gọi mạng, đều là Kotlin. Bài này không cố dạy hết ngôn ngữ. Nó dạy những phần mà bạn sẽ gặp ngay trong code Android, và với mỗi phần trả lời bốn câu hỏi: nó giải quyết vấn đề gì, chuyện gì thật sự xảy ra, dùng thế nào, và khi nào đừng dùng. Nếu bạn đã biết Java, chú ý các chỗ Kotlin cố ý làm khác.</p>
+  <p>Kotlin là ngôn ngữ <b>biên dịch</b>: trước khi app chạy, một chương trình gọi là <b>compiler</b> (trình biên dịch) đọc toàn bộ code, kiểm tra rồi mới dịch ra mã máy ảo chạy trên điện thoại. Phần lớn điểm mạnh của Kotlin nằm ở bước này: nhiều lỗi mà ngôn ngữ khác chỉ lộ ra khi người dùng đang bấm, Kotlin bắt ngay lúc bạn đang gõ. Vì vậy đừng coi dòng báo đỏ là kẻ thù. Đó là lỗi được phát hiện sớm nhất và rẻ nhất có thể.</p>
+
+  <h3>val và var: nhãn dán cố định và nhãn dán lại được</h3>
+  <p>Hãy coi biến là một <b>nhãn tên</b> dán lên một giá trị. <code>val</code> (value) dán một lần là xong, không gỡ sang chỗ khác được. <code>var</code> (variable) thì gỡ ra dán sang giá trị khác được.</p>
+  <p>Vấn đề mà <code>val</code> giải quyết: trong một hàm dài, nếu mọi biến đều gán lại được thì để biết giá trị của <code>total</code> ở dòng 80, bạn phải đọc hết 79 dòng phía trên xem có ai đổi nó không. Với <code>val</code>, chỉ cần tìm đúng dòng khai báo. Mặc định hãy dùng <code>val</code>, chỉ đổi sang <code>var</code> khi thật sự cần gán lại (đếm, cộng dồn, trạng thái thay đổi theo thời gian). Android Studio cũng sẽ gợi ý đổi <code>var</code> thành <code>val</code> nếu bạn không gán lại nó.</p>
+
+  <figure class="diagram">
+    <svg viewBox="0 0 640 210" width="640" role="img" aria-label="val trỏ cố định tới một giá trị, var có thể chuyển sang giá trị khác">
+      <defs><marker id="a1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#7c8598"/></marker></defs>
+      <text x="20" y="22" font-size="15" font-weight="700" fill="currentColor">val name = "Lan"</text>
+      <rect x="20" y="40" width="100" height="44" rx="8" fill="#e3f3ea" stroke="#2e7d5b" stroke-width="2"/>
+      <text x="70" y="67" text-anchor="middle" font-size="15" fill="#1d2330">name 🔒</text>
+      <line x1="120" y1="62" x2="196" y2="62" stroke="#7c8598" stroke-width="2" marker-end="url(#a1)"/>
+      <rect x="200" y="40" width="90" height="44" rx="8" fill="#eef1f6" stroke="#7c8598"/>
+      <text x="245" y="67" text-anchor="middle" font-size="15" fill="#1d2330">"Lan"</text>
+      <text x="20" y="112" font-size="13.5" fill="#c0392b">name = "Hoa"  →  lỗi biên dịch</text>
+
+      <text x="350" y="22" font-size="15" font-weight="700" fill="currentColor">var age = 20; age = 21</text>
+      <rect x="350" y="80" width="90" height="44" rx="8" fill="#fdf3e1" stroke="#b7791f" stroke-width="2"/>
+      <text x="395" y="107" text-anchor="middle" font-size="15" fill="#1d2330">age</text>
+      <rect x="530" y="40" width="90" height="44" rx="8" fill="#eef1f6" stroke="#7c8598" stroke-dasharray="5 4"/>
+      <text x="575" y="67" text-anchor="middle" font-size="15" fill="#5b6475">20</text>
+      <rect x="530" y="126" width="90" height="44" rx="8" fill="#eef1f6" stroke="#7c8598"/>
+      <text x="575" y="153" text-anchor="middle" font-size="15" fill="#1d2330">21</text>
+      <line x1="440" y1="94" x2="526" y2="64" stroke="#7c8598" stroke-width="2" stroke-dasharray="5 4" marker-end="url(#a1)"/>
+      <line x1="440" y1="110" x2="526" y2="146" stroke="#b7791f" stroke-width="2.5" marker-end="url(#a1)"/>
+      <text x="350" y="195" font-size="13.5" fill="currentColor">Nhãn age chuyển từ 20 sang 21</text>
+    </svg>
+    <figcaption><b>Hình 1.</b> <code>val</code> khóa mũi tên lại; <code>var</code> cho phép chuyển mũi tên.</figcaption>
+  </figure>
+
+  <div class="callout warn"><span class="title">⚠️ val không có nghĩa là "bất biến hoàn toàn"</span><code>val list = mutableListOf(1)</code> không cho gán <code>list</code> sang list khác, nhưng vẫn <code>list.add(2)</code> được. Nhãn cố định, còn nội dung bên trong thì tùy loại đối tượng. Cũng vậy, một <code>val</code> có hàm <code>get()</code> riêng có thể trả về giá trị khác nhau ở mỗi lần đọc.</div>
+
+  <p>Có thêm một loại nữa là <code>const val</code>: hằng số biết trước ngay lúc biên dịch, chỉ dành cho số, <code>Boolean</code>, <code>Char</code> và <code>String</code>, khai báo ở ngoài hàm hoặc trong <code>object</code>. Bạn sẽ gặp nó ở thẻ log: <code>private const val TAG = "Main"</code>.</p>
+
+  <h3>Kiểu dữ liệu và type inference</h3>
+  <p>Kotlin là ngôn ngữ <b>statically typed</b> (kiểu tĩnh): mỗi biến, mỗi tham số có một kiểu được xác định lúc biên dịch và không đổi. Bạn thường không phải ghi ra vì compiler tự suy từ giá trị bên phải (<b>type inference</b>). <code>val count = 10</code> và <code>val count: Int = 10</code> tạo ra đúng cùng một thứ. Suy luận kiểu không biến Kotlin thành ngôn ngữ kiểu động: sau <code>var x = 10</code>, dòng <code>x = "mười"</code> là lỗi biên dịch.</p>
+  <table>
+    <tr><th>Kiểu</th><th>Ví dụ</th><th>So với Java</th></tr>
+    <tr><td><code>Int</code>, <code>Long</code></td><td><code>10</code>, <code>10L</code></td><td><code>int</code>/<code>Integer</code> gộp làm một</td></tr>
+    <tr><td><code>Double</code>, <code>Float</code></td><td><code>9.5</code>, <code>9.5f</code></td><td>Số thập phân mặc định là <code>Double</code></td></tr>
+    <tr><td><code>Boolean</code></td><td><code>true</code></td><td><code>boolean</code></td></tr>
+    <tr><td><code>Char</code>, <code>String</code></td><td><code>'A'</code>, <code>"Xin chào"</code></td><td><code>==</code> so sánh <b>nội dung</b> (gọi <code>equals</code>); <code>===</code> mới so sánh tham chiếu</td></tr>
+    <tr><td><code>Unit</code></td><td>Hàm không trả gì</td><td>Giống <code>void</code>, nhưng là một kiểu thật</td></tr>
+    <tr><td><code>Any</code></td><td>Cha của mọi kiểu khác null</td><td>Giống <code>Object</code></td></tr>
+  </table>
+  <p>Kotlin <b>không tự đổi kiểu số</b>. Gán một <code>Int</code> vào biến <code>Long</code> là lỗi; bạn phải viết <code>x.toLong()</code>. Nghe phiền, nhưng nhờ vậy bạn không bao giờ mất độ chính xác mà không biết. Phép tính giữa hai số nguyên cho kết quả nguyên (<code>7 / 2</code> là <code>3</code>), và <code>Int</code> chỉ chứa được tới khoảng 2,1 tỷ: <code>Int.MAX_VALUE + 1</code> quay vòng thành số âm mà không báo gì. Tiền tính theo đồng hoặc thời gian tính bằng mili giây nên dùng <code>Long</code>.</p>
+  <p><b>String template</b>: chèn biến bằng <code>$ten</code>, chèn biểu thức bằng <code>${...}</code>, không cần nối chuỗi bằng <code>+</code>. Chỗ dễ sai: <code>"$user.name"</code> chỉ chèn <code>user</code> rồi ghi nguyên chữ <code>.name</code>; muốn lấy thuộc tính phải viết <code>"${user.name}"</code>.</p>
+
+  <h3>Null safety: chiếc hộp có thể rỗng</h3>
+  <p><code>null</code> nghĩa là "không có giá trị": người dùng chưa nhập biệt danh, server không trả ảnh đại diện, không tìm thấy phần tử. Trong Java, mọi biến đối tượng đều có thể là null và trình biên dịch không nhắc gì. Gọi phương thức trên null gây <code>NullPointerException</code> (NPE) lúc đang chạy, tức là người dùng thấy app văng, và thường văng ở một chỗ rất xa nơi giá trị null được tạo ra.</p>
+  <p>Kotlin giải quyết bằng cách ghi khả năng null <b>vào kiểu</b>: <code>String</code> không bao giờ chứa null, còn <code>String?</code> là "hộp có thể rỗng". Compiler không cho bạn đọc <code>length</code> của <code>String?</code> cho tới khi bạn chứng minh hộp có đồ hoặc nói rõ làm gì khi nó rỗng. Lúc chạy, <code>String?</code> không phải một cái hộp thật tốn bộ nhớ: nó vẫn là tham chiếu như Java, khác biệt chỉ nằm ở khâu kiểm tra của compiler.</p>
+
+  <figure class="diagram">
+    <svg viewBox="0 0 660 270" width="660" role="img" aria-label="Luồng xử lý của biểu thức name?.length ?: 0">
+      <defs><marker id="a2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#7c8598"/></marker></defs>
+      <text x="330" y="24" text-anchor="middle" font-size="16" font-weight="700" class="m" fill="currentColor">name?.length ?: 0</text>
+      <polygon points="330,45 420,90 330,135 240,90" fill="#e8f0fd" stroke="#2f6fd6" stroke-width="2"/>
+      <text x="330" y="95" text-anchor="middle" font-size="14" fill="#1d2330">name == null?</text>
+      <path d="M240,90 L140,90 L140,160" fill="none" stroke="#7c8598" stroke-width="2" marker-end="url(#a2)"/>
+      <text x="185" y="80" text-anchor="middle" font-size="13" fill="currentColor">Không</text>
+      <rect x="60" y="164" width="160" height="46" rx="8" fill="#e8f5e9" stroke="#2e7d32" stroke-width="2"/>
+      <text x="140" y="192" text-anchor="middle" font-size="14" fill="#1d2330">đọc name.length</text>
+      <path d="M420,90 L520,90 L520,160" fill="none" stroke="#7c8598" stroke-width="2" marker-end="url(#a2)"/>
+      <text x="475" y="80" text-anchor="middle" font-size="13" fill="currentColor">Có</text>
+      <rect x="440" y="164" width="160" height="46" rx="8" fill="#fdf3e1" stroke="#b7791f" stroke-width="2"/>
+      <text x="520" y="192" text-anchor="middle" font-size="14" fill="#1d2330">?. cho null → ?: lấy 0</text>
+      <path d="M140,210 L140,240 L250,240" fill="none" stroke="#7c8598" stroke-width="2" marker-end="url(#a2)"/>
+      <path d="M520,210 L520,240 L410,240" fill="none" stroke="#7c8598" stroke-width="2" marker-end="url(#a2)"/>
+      <rect x="254" y="220" width="152" height="40" rx="20" fill="#e3f3ea" stroke="#2e7d5b" stroke-width="2"/>
+      <text x="330" y="245" text-anchor="middle" font-size="14" fill="#1d2330">Int (chắc chắn có)</text>
+    </svg>
+    <figcaption><b>Hình 2.</b> <code>?.</code> dừng sớm khi gặp null, <code>?:</code> đưa ra giá trị thay thế.</figcaption>
+  </figure>
+
+  <table>
+    <tr><th>Toán tử</th><th>Ý nghĩa</th><th>Khi nào dùng</th></tr>
+    <tr><td><code>String?</code></td><td>Kiểu cho phép null</td><td>Dữ liệu có thể thiếu (biệt danh, ảnh đại diện…)</td></tr>
+    <tr><td><code>a?.b</code></td><td>Gọi an toàn: a null thì cả biểu thức là null</td><td>Đọc thuộc tính</td></tr>
+    <tr><td><code>a ?: x</code></td><td>Elvis: a null thì lấy x</td><td>Giá trị mặc định, hoặc <code>?: return</code></td></tr>
+    <tr><td><code>a?.let { }</code></td><td>Chạy khối lệnh chỉ khi a khác null</td><td>Làm một việc với giá trị có thật</td></tr>
+    <tr><td><code>a!!</code></td><td>"Tôi thề a không null", sai thì văng NPE</td><td>Gần như không bao giờ</td></tr>
+  </table>
+  <p>Các toán tử ghép nối được: <code>user?.address?.city?.length ?: 0</code> đọc từ trái sang, gặp null ở bất kỳ mắt nào thì dừng và nhận <code>0</code>. Vế phải của <code>?:</code> còn có thể là <code>return</code> hoặc <code>throw</code>, tạo ra kiểu viết "kiểm tra rồi thoát sớm" mà bạn sẽ thấy khắp code Android: <code>val name = intent.getStringExtra("demo") ?: return</code>. Sau dòng đó <code>name</code> là <code>String</code>, phần còn lại của hàm không phải lo null nữa.</p>
+  <p>Vì sao tránh <code>!!</code>? Nó không xử lý null, nó chỉ tắt cảnh báo và chuyển lỗi về lại lúc chạy, đúng cái thứ Kotlin muốn giúp bạn thoát. Khi thấy mình muốn gõ <code>!!</code>, hãy tự hỏi "nếu nó null thật thì người dùng nên thấy gì?" và viết đúng điều đó. Nếu chắc chắn null là lỗi lập trình, dùng <code>requireNotNull(x) { "thiếu id đơn hàng" }</code>: vẫn văng, nhưng log nói rõ vì sao.</p>
+  <div class="callout info"><span class="title">💡 Ranh giới với Java</span>Giá trị đi ra từ code Java không ghi chú nullability có "platform type" (IDE hiển thị là <code>String!</code>). Compiler không ép kiểm tra, nên NPE vẫn có thể xảy ra ở đó. Phần lớn Android SDK đã được ghi chú, nhưng thư viện Java cũ thì chưa chắc.</div>
+
+  <h3>Smart cast: compiler nhớ điều bạn vừa kiểm tra</h3>
+  <p>Trong Java, sau khi viết <code>if (value instanceof String)</code> bạn vẫn phải ép kiểu thêm một lần. Kotlin thấy bạn đã kiểm tra nên tự coi <code>value</code> là <code>String</code> trong nhánh đó. Cơ chế này tên là <b>smart cast</b> (ép kiểu thông minh). Nó áp dụng cho cả kiểm tra kiểu (<code>is</code>) lẫn kiểm tra null: sau <code>if (name != null)</code>, hoặc sau <code>val n = name ?: return</code>, kiểu được thu hẹp từ <code>String?</code> thành <code>String</code>.</p>
+  <p>Smart cast không phải phép màu lúc chạy. Compiler chỉ lần theo các nhánh của code và hỏi: "từ lúc kiểm tra đến lúc dùng, giá trị này có thể bị đổi không?". Với <code>val</code> cục bộ, câu trả lời là không. Với một <code>var</code> <b>thuộc tính của object</b>, câu trả lời là có thể: một luồng khác hoặc một hàm khác gán lại nó ngay giữa hai dòng. Lúc đó compiler từ chối và báo "<i>Smart cast to 'String' is impossible</i>".</p>
+
+  <figure class="diagram">
+    <svg viewBox="0 0 660 250" width="660" role="img" aria-label="Vì sao smart cast bị từ chối với var thuộc tính và cách chốt giá trị vào val cục bộ">
+      <defs><marker id="a4" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8a93a6"/></marker></defs>
+      <text x="10" y="22" font-size="14" font-weight="700" fill="currentColor">Đọc thẳng thuộc tính var: hai lần đọc, có thể khác nhau</text>
+      <g text-anchor="middle" font-size="13" fill="#1d2330">
+        <rect x="10" y="36" width="190" height="50" rx="8" fill="#d6e4fb" stroke="#2f6fd6"/><text x="105" y="66">u.name != null ? (đọc 1)</text>
+        <rect x="240" y="36" width="180" height="50" rx="8" fill="#f6d5d0" stroke="#c0392b"/><text x="330" y="66">nơi khác: u.name = null</text>
+        <rect x="460" y="36" width="190" height="50" rx="8" fill="#f6d5d0" stroke="#c0392b"/><text x="555" y="66">u.name.length (đọc 2)</text>
+      </g>
+      <g stroke="#8a93a6" stroke-width="2" marker-end="url(#a4)"><line x1="200" y1="61" x2="236" y2="61"/><line x1="420" y1="61" x2="456" y2="61"/></g>
+      <text x="10" y="140" font-size="14" font-weight="700" fill="currentColor">Chốt vào val cục bộ: đọc đúng một lần</text>
+      <g text-anchor="middle" font-size="13" fill="#1d2330">
+        <rect x="10" y="155" width="190" height="50" rx="8" fill="#cfe9dc" stroke="#2e7d5b" stroke-width="2"/><text x="105" y="185">val n = u.name</text>
+        <rect x="240" y="155" width="180" height="50" rx="8" fill="#eef0f4" stroke="#8a93a6"/><text x="330" y="185">u.name đổi? Không sao</text>
+        <rect x="460" y="155" width="190" height="50" rx="8" fill="#cfe9dc" stroke="#2e7d5b" stroke-width="2"/><text x="555" y="185">n.length an toàn</text>
+      </g>
+      <g stroke="#8a93a6" stroke-width="2" marker-end="url(#a4)"><line x1="200" y1="180" x2="236" y2="180"/><line x1="420" y1="180" x2="456" y2="180"/></g>
+      <text x="330" y="236" text-anchor="middle" font-size="13" fill="currentColor">n là bản chụp của giá trị, không đổi theo u.name nữa</text>
+    </svg>
+    <figcaption><b>Hình 3.</b> Smart cast chỉ áp dụng khi compiler chắc giá trị không thể đổi giữa lúc kiểm tra và lúc dùng.</figcaption>
+  </figure>
+
+  <p>Muốn thử ép kiểu mà không chắc, dùng <code>as?</code>: sai kiểu thì nhận <code>null</code>. Còn <code>as</code> trơn mà sai kiểu sẽ ném <code>ClassCastException</code>, cùng họ rủi ro với <code>!!</code>.</p>
+
+  <h3>if và when là biểu thức</h3>
+  <p><b>Expression</b> (biểu thức) là thứ <i>trả về giá trị</i>. Trong Kotlin, <code>if</code> và <code>when</code> đều là biểu thức, nên không cần toán tử ba ngôi <code>a ? b : c</code> của Java. Lợi ích không chỉ là gọn: viết <code>val label = if (online) "Trực tuyến" else "Ngoại tuyến"</code> thì <code>label</code> là <code>val</code> và chắc chắn được gán ở mọi nhánh. Cách viết cũ phải khai báo <code>var</code> trước rồi gán trong từng nhánh, quên một nhánh là sai.</p>
+  <p><code>when</code> thay cho <code>switch</code>, không cần <code>break</code> (không có chuyện "rơi" sang nhánh sau). Điều kiện có thể là giá trị, danh sách giá trị cách nhau bởi dấu phẩy, khoảng (<code>in 1..5</code>), kiểu (<code>is String</code>), hoặc khi không có đối số trong ngoặc thì là biểu thức <code>Boolean</code> bất kỳ. Các nhánh được xét từ trên xuống, gặp nhánh đúng đầu tiên thì dừng, nên <b>thứ tự có ý nghĩa</b>: điều kiện hẹp phải đứng trước điều kiện rộng.</p>
+  <p>Khi <code>when</code> được dùng làm giá trị, nó phải <b>exhaustive</b> (bao hết mọi khả năng), vì compiler cần biết sẽ trả gì. Với <code>Int</code> hay <code>String</code> số khả năng là vô hạn nên bắt buộc có <code>else</code>. Với <code>Boolean</code>, enum và sealed, compiler đếm được, nên đủ nhánh là xong, không cần <code>else</code>. Với enum và sealed, điều này đúng cả khi <code>when</code> đứng một mình như một câu lệnh.</p>
+
+  <h3>Vòng lặp và range</h3>
+  <p><code>1..5</code> là 1 đến 5 (gồm cả 5), <code>0 until 4</code> (hoặc <code>0..&lt;4</code>) bỏ số cuối, <code>downTo</code> đếm ngược, <code>step</code> là bước nhảy. Vấn đề hay gặp nhất là lệch một đơn vị khi duyệt theo chỉ số: <code>for (i in 0..list.size)</code> chạy thừa một vòng và văng <code>IndexOutOfBoundsException</code>. Đừng tự tính chỉ số khi không cần: viết <code>for (x in list)</code>, cần cả vị trí thì <code>for ((i, x) in list.withIndex())</code> hoặc dùng <code>list.indices</code>. Còn <code>repeat(3) { }</code> dành cho việc lặp đúng N lần. Nhiều vòng lặp dùng để lọc hoặc biến đổi danh sách sẽ được thay bằng hàm collection ở bài 1.2.</p>
+
+  <h3>Hàm: tham số có tên và giá trị mặc định</h3>
+  <p>Trong Java, để người gọi được bỏ bớt tham số, bạn viết nhiều hàm trùng tên (overload). Kotlin cho ghi giá trị mặc định ngay trong chữ ký: <code>fun coffee(size: String = "M", sugar: Boolean = true)</code>. Một hàm phục vụ mọi kiểu gọi. <b>Named argument</b> (gọi theo tên) giúp dòng gọi tự giải thích: <code>coffee(sugar = false)</code> rõ hơn nhiều so với <code>coffee("M", false)</code>, và không sợ đảo nhầm hai tham số cùng kiểu. Bạn sẽ thấy gần như mọi composable của Compose dùng đúng kiểu này: <code>Text(text = "A", color = Color.Red)</code>.</p>
+  <p>Hàm có thân là một biểu thức viết được bằng dấu <code>=</code> và được suy kiểu trả về. Với hàm công khai dùng ở nhiều nơi, vẫn nên ghi kiểu trả về để người đọc khỏi đoán. Tham số của hàm luôn là <code>val</code>: bạn không gán lại được bên trong.</p>
+
+  <h3>Class và các "biến thể"</h3>
+  <p><b>Class</b> là bản thiết kế, <b>object</b> (đối tượng) là ngôi nhà xây từ bản thiết kế đó. Kotlin không dùng từ khóa <code>new</code>, và constructor viết ngay sau tên class: <code>class Counter(val label: String)</code> vừa khai báo tham số vừa tạo thuộc tính. Class mặc định là <code>final</code>; muốn cho kế thừa phải ghi <code>open</code>, để kế thừa là quyết định có chủ đích chứ không phải tai nạn.</p>
+  <table>
+    <tr><th>Loại</th><th>Dùng để</th><th>Đời thường</th></tr>
+    <tr><td><code>class</code></td><td>Có trạng thái và hành vi</td><td>Cái máy đếm khách</td></tr>
+    <tr><td><code>data class</code></td><td>Chứa dữ liệu; tự có <code>equals</code>, <code>hashCode</code>, <code>toString</code>, <code>copy</code> (dựa trên các thuộc tính trong constructor)</td><td>Tấm thẻ sinh viên</td></tr>
+    <tr><td><code>object</code></td><td>Singleton: mỗi process chỉ có một</td><td>Máy phát số thứ tự duy nhất ở quầy</td></tr>
+    <tr><td><code>enum class</code></td><td>Tập giá trị cố định, mỗi giá trị cùng cấu trúc</td><td>Đèn giao thông</td></tr>
+    <tr><td><code>sealed interface/class</code></td><td>Tập <i>kiểu con</i> cố định, mỗi kiểu mang dữ liệu riêng</td><td>Đơn hàng: đang giao / đã giao (kèm giờ) / bị hủy (kèm lý do)</td></tr>
+  </table>
+  <p><b>data class</b> giải quyết một việc nhàm chán: với class thường, <code>Student("An", 7) == Student("An", 7)</code> là <code>false</code> vì mặc định <code>equals</code> so sánh "có phải cùng một đối tượng không". <code>data class</code> so sánh theo nội dung. Điều này quan trọng với Compose: nó thường so sánh giá trị cũ và mới để quyết định có cần vẽ lại (bài 1.5). Hai giới hạn: thuộc tính khai báo trong thân class (không nằm trong constructor) không được tính vào <code>equals</code>/<code>copy</code>; và <code>copy</code> chỉ sao chép <b>nông</b> (shallow), một list bên trong vẫn là cùng một list với bản gốc. Vì vậy hãy để data class gồm các <code>val</code> và kiểu chỉ đọc.</p>
+  <p><b>object</b> tiện cho thứ chỉ cần một bản, nhưng nó sống suốt đời process và ai cũng sửa được, nên đừng dùng làm "kho chứa biến toàn cục". <b>enum</b> và <b>sealed</b> đều là "danh sách đóng". Chọn enum khi các giá trị giống nhau về cấu trúc (mức độ, màu đèn); chọn sealed khi mỗi trường hợp cần mang dữ liệu khác nhau. Với enum, <code>Level.entries</code> cho danh sách mọi giá trị.</p>
+
+  <figure class="diagram">
+    <svg viewBox="0 0 660 190" width="660" role="img" aria-label="Sealed interface LoadState có ba kiểu con">
+      <defs><marker id="a3" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#7c8598"/></marker></defs>
+      <rect x="230" y="10" width="200" height="50" rx="10" fill="#e8f0fd" stroke="#2f6fd6" stroke-width="2"/>
+      <text x="330" y="31" text-anchor="middle" font-size="12" fill="#5b6475">«sealed interface»</text>
+      <text x="330" y="50" text-anchor="middle" font-size="15" font-weight="700" fill="#1d2330">LoadState</text>
+      <line x1="110" y1="110" x2="270" y2="62" stroke="#7c8598" stroke-width="2" marker-end="url(#a3)"/>
+      <line x1="330" y1="110" x2="330" y2="64" stroke="#7c8598" stroke-width="2" marker-end="url(#a3)"/>
+      <line x1="550" y1="110" x2="390" y2="62" stroke="#7c8598" stroke-width="2" marker-end="url(#a3)"/>
+      <rect x="30" y="112" width="160" height="62" rx="10" fill="#fdf3e1" stroke="#b7791f" stroke-width="2"/>
+      <text x="110" y="140" text-anchor="middle" font-size="14" font-weight="700" fill="#1d2330">Loading</text>
+      <text x="110" y="160" text-anchor="middle" font-size="12.5" fill="#5b6475">không có dữ liệu</text>
+      <rect x="250" y="112" width="160" height="62" rx="10" fill="#e8f5e9" stroke="#2e7d32" stroke-width="2"/>
+      <text x="330" y="140" text-anchor="middle" font-size="14" font-weight="700" fill="#1d2330">Success</text>
+      <text x="330" y="160" text-anchor="middle" font-size="12.5" fill="#5b6475">items: List&lt;String&gt;</text>
+      <rect x="470" y="112" width="160" height="62" rx="10" fill="#fbe9e7" stroke="#c0392b" stroke-width="2"/>
+      <text x="550" y="140" text-anchor="middle" font-size="14" font-weight="700" fill="#1d2330">Failure</text>
+      <text x="550" y="160" text-anchor="middle" font-size="12.5" fill="#5b6475">message: String</text>
+    </svg>
+    <figcaption><b>Hình 4.</b> Compiler biết chỉ có đúng 3 trường hợp, nên <code>when</code> không cần <code>else</code>. Thêm trường hợp thứ 4 mà quên xử lý thì code không biên dịch được. Đây là cách người ta mô tả trạng thái màn hình trong Android.</figcaption>
+  </figure>
+
+  <h2>2. Thực hành từng bước</h2>
+  <p>Mỗi demo là một màn hình gồm nhiều thẻ: phần trên là code, phần dưới (chữ màu) là kết quả chạy thật. Bạn không cần hiểu phần vẽ giao diện; hãy tập trung vào đoạn code trong thẻ, tự đoán kết quả trước rồi mới nhìn đáp án.</p>
+  <ol class="steps">
+    <li><b>Tạo file</b> <code>app/src/main/java/com/example/myapplication/course/p1/Lesson0101.kt</code>. Phần khung <code>Snippet</code>/<code>SnippetScreen</code> (giao diện Compose) sẽ học ở bài 1.4, giờ cứ dùng như có sẵn. Để ý <code>data class Snippet</code> đang dùng đúng những gì bài này dạy: ba <code>val</code>, trong đó <code>run</code> là một hàm (bài 1.2 giải thích):
+<div class="code" data-src="course/p1/Lesson0101.kt#snippet"><div class="file">Lesson0101.kt (trích)</div><pre><code>
+/** Một đoạn code mẫu: [code] để hiển thị, [run] chạy đúng đoạn đó và trả về kết quả. */
+internal data class Snippet(val title: String, val code: String, val run: () -&gt; String)
+
+/** Màn hình dùng chung cho bài 0101 và 0102: mỗi snippet là một thẻ gồm code và output. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun SnippetScreen(title: String, snippets: List&lt;Snippet&gt;) {
+    Scaffold(
+        modifier = Modifier.fillMaxSize(),
+        topBar = { TopAppBar(title = { Text(title) }) },
+    ) { innerPadding -&gt;
+        LazyColumn(
+            modifier = Modifier.fillMaxSize().padding(innerPadding),
+            contentPadding = PaddingValues(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            items(snippets) { snippet -&gt; SnippetCard(snippet) }
+        }
+    }
+}
+</code></pre></div>
+    </li>
+    <li><b>val, var và kiểu</b>. Chỗ cần để ý: <code>age</code> là <code>var</code> vì có dòng gán lại; không ghi kiểu nào mà compiler vẫn biết.
+<div class="code" data-src="course/p1/Lesson0101.kt#name"><pre><code>
+val name = "Lan"     // không gán lại được
+var age = 20         // gán lại được
+age = age + 1
+"$name, $age tuổi"
+</code></pre></div>
+<div class="code" data-src="course/p1/Lesson0101.kt#count"><pre><code>
+val count = 10            // Int
+val price = 9.5           // Double
+val big = 3_000_000_000   // Long
+val ok: Boolean = true
+"${count * price} | ${7 / 2} | ${7 / 2.0}"
+</code></pre></div>
+      <p>Kết quả dòng cuối: <code>95.0 | 3 | 3.5</code>. <code>count * price</code> là <code>Int * Double</code>, cho <code>Double</code>. <code>7 / 2</code> là chia số nguyên nên ra <code>3</code>. <code>3_000_000_000</code> vượt quá <code>Int</code> nên được suy ra là <code>Long</code>; dấu gạch dưới chỉ để dễ đọc.</p>
+<div class="code"><pre><code>
+val item = "Cà phê"
+val qty = 3
+"$qty ly $item = ${qty * 25_000}đ"
+</code></pre></div>
+    </li>
+    <li><b>Null safety</b>. Ba hàm đi từ "trả null tiếp" đến "luôn có kết quả":
+<div class="code"><pre><code>
+fun lengthOrNull(name: String?): Int? =
+    name?.length
+
+"${lengthOrNull("Kotlin")} | ${lengthOrNull(null)}"
+</code></pre></div>
+<div class="code"><pre><code>
+fun lengthOrZero(name: String?): Int =
+    name?.length ?: 0
+
+"${lengthOrZero("Kotlin")} | ${lengthOrZero(null)}"
+</code></pre></div>
+<div class="code" data-src="course/p1/Lesson0101.kt#greet"><pre><code>
+fun greet(name: String?): String {
+    return name?.let { "Chào $it!" }
+        ?: "Chào bạn lạ!"
+}
+greet("Minh") + "\n" + greet(null)
+</code></pre></div>
+<div class="code" data-src="course/p1/Lesson0101.kt#input"><pre><code>
+val input: String? = null
+try {
+    input!!.length.toString()
+} catch (e: NullPointerException) {
+    "Crash: NullPointerException"
+}
+</code></pre></div>
+      <p>So kiểu trả về: <code>lengthOrNull</code> trả <code>Int?</code>, đẩy việc xử lý cho người gọi; <code>lengthOrZero</code> trả <code>Int</code>, tự quyết định giá trị thay thế. Cả hai đều đúng, tùy bạn muốn ai chịu trách nhiệm. Demo cuối bắt lỗi bằng <code>try/catch</code> để app không văng. Trong file demo, giá trị null được lấy từ một list để compiler không đoán trước được.</p>
+    </li>
+    <li><b>Smart cast, as?, enum</b> (màn <code>0101-smart-cast</code>). Trong <code>describe</code>, không có dòng ép kiểu nào mà vẫn gọi được <code>value.length</code> và <code>value * 2</code>:
+<div class="code" data-src="course/p1/Lesson0101.kt#describe"><pre><code>
+fun describe(value: Any?): String = when (value) {
+    null -&gt; "không có gì"
+    is String -&gt; "chuỗi dài ${value.length}"
+    is Int -&gt; "số, gấp đôi là ${value * 2}"
+    else -&gt; "kiểu khác"
+}
+
+listOf("Kotlin", 21, 3.5, null)
+    .joinToString("\n") { describe(it) }
+</code></pre></div>
+<div class="code" data-src="course/p1/Lesson0101.kt#safe-cast"><pre><code>
+val data: Any = "42"
+val number = data as? Int        // null, không văng
+val text = data as? String
+"$number | ${text?.toIntOrNull()}"
+</code></pre></div>
+      <p><code>Any?</code> là "bất cứ thứ gì, kể cả null", nên nhánh <code>null</code> và <code>else</code> đều cần. <code>data as? Int</code> cho <code>null</code> vì <code>"42"</code> là chuỗi; <code>as?</code> chỉ kiểm tra kiểu, không chuyển đổi nội dung. Muốn đổi chuỗi thành số phải dùng <code>toIntOrNull()</code>.</p>
+<div class="code" data-src="course/p1/Lesson0101.kt#nickname"><pre><code>
+class Account(var nickname: String?)
+
+fun nicknameLength(account: Account): Int {
+    val nickname = account.nickname ?: return 0
+    return nickname.length
+}
+"${nicknameLength(Account("Bo"))} | ${nicknameLength(Account(null))}"
+</code></pre></div>
+<div class="code" data-src="course/p1/Lesson0101.kt#light"><pre><code>
+enum class Light { RED, YELLOW, GREEN }
+
+fun action(light: Light): String = when (light) {
+    Light.RED -&gt; "Dừng"
+    Light.YELLOW -&gt; "Chậm lại"
+    Light.GREEN -&gt; "Đi"
+}
+
+Light.entries.joinToString { "${it.name}=${action(it)}" }
+</code></pre></div>
+      <p><code>nickname</code> được đọc một lần vào <code>val</code> rồi mới dùng: đây là cách sửa chuẩn khi smart cast bị từ chối. Hãy thử thêm <code>BLINKING</code> vào <code>Light</code> rồi biên dịch: <code>when</code> trong <code>action</code> báo đỏ ngay.</p>
+    </li>
+    <li><b>if, when, vòng lặp</b>
+<div class="code" data-src="course/p1/Lesson0101.kt#a"><pre><code>
+val a = 7
+val b = 12
+val max = if (a &gt; b) a else b
+"max = $max"
+</code></pre></div>
+<div class="code" data-src="course/p1/Lesson0101.kt#rank"><pre><code>
+fun rank(score: Int): String = when {
+    score &gt;= 8 -&gt; "Giỏi"
+    score &gt;= 6.5 -&gt; "Khá"
+    score &gt;= 5 -&gt; "Trung bình"
+    else -&gt; "Yếu"
+}
+
+fun dayName(day: Int): String = when (day) {
+    1 -&gt; "Chủ nhật"
+    2, 3, 4, 5, 6 -&gt; "Ngày đi làm"
+    7 -&gt; "Thứ bảy"
+    else -&gt; "Không hợp lệ"
+}
+"${rank(9)}, ${rank(5)} | ${dayName(3)}"
+</code></pre></div>
+      <p><code>rank</code> nhận <code>Int</code> nên <code>score &gt;= 6.5</code> so số nguyên với số thực: điểm 7 ra "Khá". Thử đảo nhánh <code>&gt;= 5</code> lên đầu: mọi điểm từ 5 trở lên thành "Trung bình", vì <code>when</code> dừng ở nhánh đúng đầu tiên. <code>dayName</code> là dạng có đối số, một nhánh gộp nhiều giá trị.</p>
+<div class="code" data-src="course/p1/Lesson0101.kt#sum"><pre><code>
+var sum = 0
+for (i in 1..5) sum += i        // 1,2,3,4,5
+val a = (0 until 4).toList()    // bỏ số 4
+val b = (10 downTo 0 step 5).toList()
+"sum=$sum\n$a\n$b"
+</code></pre></div>
+    </li>
+    <li><b>Hàm: default và named argument</b>
+<div class="code" data-src="course/p1/Lesson0101.kt#coffee"><pre><code>
+fun coffee(size: String = "M",
+           sugar: Boolean = true): String =
+    "Cà phê size $size, đường: $sugar"
+
+coffee() + "\n" + coffee(sugar = false)
+</code></pre></div>
+      <p>Lần gọi thứ hai bỏ qua <code>size</code> và chỉ định <code>sugar</code> theo tên. Không có named argument thì không thể "nhảy cóc" qua tham số đầu.</p>
+    </li>
+    <li><b>class, data class, object, enum, sealed</b>. Các khai báo class trong file demo để ở ngoài hàm (top-level).
+<div class="code" data-src="course/p1/Lesson0101.kt#counter"><pre><code>
+class Counter(val label: String) {
+    var value = 0
+        private set
+    fun increase() { value++ }
+}
+val c = Counter("Lượt xem")
+c.increase()
+c.increase()
+"${c.label}: ${c.value}"
+</code></pre></div>
+      <p><code>private set</code>: bên ngoài đọc được <code>value</code> nhưng không gán được, mọi thay đổi phải đi qua <code>increase()</code>. Đó là đóng gói (encapsulation).</p>
+<div class="code" data-src="course/p1/Lesson0101.kt#student"><pre><code>
+data class Student(val name: String,
+                   val score: Int)
+
+val s1 = Student("An", 7)
+val s2 = s1.copy(score = 9)
+"$s2\n${s1 == Student("An", 7)}"
+</code></pre></div>
+<div class="code" data-src="course/p1/Lesson0101.kt#shallow"><pre><code>
+data class Cart(val items: MutableList&lt;String&gt;)
+
+val first = Cart(mutableListOf("Cà phê"))
+val second = first.copy()   // chung một list!
+second.items.add("Trà")
+"${first.items}\n${first.items === second.items}"
+</code></pre></div>
+      <p><code>copy</code> tạo đối tượng mới và chỉ đổi phần bạn chỉ định. Ví dụ thứ hai cho thấy cái bẫy sao chép nông: thêm vào <code>second.items</code> làm <code>first.items</code> đổi theo, vì cả hai trỏ tới cùng một <code>MutableList</code> (<code>===</code> trả <code>true</code>). Cách tránh: dùng <code>val items: List&lt;String&gt;</code> và đổi bằng <code>copy(items = items + "Trà")</code>.</p>
+<div class="code" data-src="course/p1/Lesson0101.kt#id-generator"><pre><code>
+object IdGenerator {
+    private var last = 0
+    fun next(): Int = ++last
+}
+enum class Level(val label: String) {
+    BASIC("Cơ bản"), ADVANCED("Nâng cao")
+}
+val first = IdGenerator.next()
+val second = IdGenerator.next()
+"${second - first} | ${Level.BASIC.label}"
+</code></pre></div>
+<div class="code" data-src="course/p1/Lesson0101.kt#load-state"><pre><code>
+sealed interface LoadState {
+    data object Loading : LoadState
+    data class Success(val items: List&lt;String&gt;)
+        : LoadState
+    data class Failure(val message: String)
+        : LoadState
+}
+fun render(state: LoadState): String =
+    when (state) {
+        LoadState.Loading -&gt; "Đang tải..."
+        is LoadState.Success -&gt;
+            "Có ${state.items.size} mục"
+        is LoadState.Failure -&gt;
+            "Lỗi: ${state.message}"
+    }
+listOf(
+    LoadState.Loading,
+    LoadState.Success(listOf("a", "b")),
+    LoadState.Failure("mất mạng"),
+).joinToString("\n") { render(it) }
+</code></pre></div>
+      <p><code>data object Loading</code> là <code>object</code> có <code>toString</code> đẹp. Để ý <code>is</code> đi với các kiểu mang dữ liệu: vào nhánh là smart cast, đọc được <code>state.items</code> mà không ép kiểu.</p>
+    </li>
+    <li><b>Khai báo demo</b> ở cuối file; <code>lesson0101Demos</code> đã được đưa vào <code>allDemos</code> trong <code>DemoRegistry.kt</code>:
+<div class="code" data-src="course/p1/Lesson0101.kt#lesson0101-demos"><div class="file">Lesson0101.kt</div><pre><code>
+val lesson0101Demos: List&lt;Demo&gt; = listOf(
+    Demo("0101-bien-kieu", "1.1 · Biến, kiểu, string template") {
+        SnippetScreen("Biến &amp; kiểu", variableSnippets)
+    },
+    Demo("0101-null-safety", "1.1 · Null-safety") {
+        SnippetScreen("Null-safety", nullSnippets)
+    },
+    Demo("0101-if-when-loops", "1.1 · if, when, vòng lặp") {
+        SnippetScreen("if · when · for", flowSnippets)
+    },
+    Demo("0101-class-sealed", "1.1 · Hàm, class, sealed") {
+        SnippetScreen("Hàm &amp; class", classSnippets)
+    },
+    Demo("0101-smart-cast", "1.1 · Smart cast, as?, enum") {
+        SnippetScreen("Smart cast", smartCastSnippets)
+    },
+)
+</code></pre></div>
+    </li>
+  </ol>
+
+  <div class="compare">
+    <div class="bad-side"><div class="label">❌ Sai</div>
+<div class="code"><pre><code>
+val city = user!!.address!!.city
+</code></pre></div>
+      <p>Một mắt xích null là app văng, và log không cho biết ngay <code>!!</code> nào gây ra nếu cùng một dòng.</p></div>
+    <div class="good-side"><div class="label">✅ Đúng</div>
+<div class="code"><pre><code>
+val city = user?.address?.city
+    ?: "Chưa rõ"
+</code></pre></div>
+      <p>Luôn có kết quả hợp lệ, không bao giờ NPE.</p></div>
+  </div>
+
+  <h2>3. Chạy thử</h2>
+<div class="code terminal"><div class="file">Terminal</div><pre><code>
+./gradlew installDebug
+adb shell am start -S -n com.example.myapplication/.MainActivity --es demo 0101-null-safety
+</code></pre></div>
+  <p>Cờ <code>-S</code> tắt app trước khi mở lại, để tham số <code>demo</code> mới có tác dụng. Đổi id để xem các màn khác. Danh sách thẻ cuộn được, kéo xuống để xem hết.</p>
+  <div class="phones">
+    <figure class="phone-wrap">
+      <div class="phone"><img src="../assets/img/0101-bien-kieu.png" alt="Biến, kiểu, template"></div>
+      <figcaption>Biến, kiểu, template<br><code>--es demo 0101-bien-kieu</code></figcaption>
+    </figure>
+    <figure class="phone-wrap">
+      <div class="phone"><img src="../assets/img/0101-null-safety.png" alt="Null safety"></div>
+      <figcaption>Null safety<br><code>--es demo 0101-null-safety</code></figcaption>
+    </figure>
+    <figure class="phone-wrap">
+      <div class="phone"><img src="../assets/img/0101-smart-cast.png" alt="Smart cast, as?, enum"></div>
+      <figcaption>Smart cast, as?, enum<br><code>--es demo 0101-smart-cast</code></figcaption>
+    </figure>
+    <figure class="phone-wrap">
+      <div class="phone"><img src="../assets/img/0101-if-when-loops.png" alt="if, when, for"></div>
+      <figcaption>if, when, for<br><code>--es demo 0101-if-when-loops</code></figcaption>
+    </figure>
+    <figure class="phone-wrap">
+      <div class="phone"><img src="../assets/img/0101-class-sealed.png" alt="Hàm và class"></div>
+      <figcaption>Hàm và class<br><code>--es demo 0101-class-sealed</code></figcaption>
+    </figure>
+  </div>
+  <h3>Thử nghiệm</h3>
+  <ul>
+    <li>Trong <code>greet</code>, bỏ phần <code>?: "Chào bạn lạ!"</code>. Compiler báo sai kiểu trả về, vì <code>name?.let { }</code> có kiểu <code>String?</code> còn hàm hứa trả <code>String</code>.</li>
+    <li>Trong <code>nicknameLength</code>, thay hai dòng bằng <code>if (account.nickname != null) return account.nickname.length</code> rồi thêm <code>return 0</code>. Đọc kỹ thông báo lỗi, rồi quay lại cách cũ.</li>
+    <li>Thêm một kiểu con <code>data object Empty</code> vào <code>LoadState</code> và biên dịch: <code>render</code> báo thiếu nhánh.</li>
+  </ul>
+  <p>Cách nhanh nhất để nghịch Kotlin mà không chạy app là viết hàm thuần (không đụng tới Android) rồi gọi nó trong một <b>unit test</b> chạy trên máy tính. Lời giải các bài tập bên dưới nằm trong <code>course/p1/exercises/Exercises0101.kt</code> và đã có test:</p>
+<div class="code terminal"><div class="file">Terminal</div><pre><code>
+./gradlew :app:testDebugUnitTest --tests "com.example.myapplication.course.p1.Exercises0101Test"
+</code></pre></div>
+  <p>Lệnh in <code>BUILD SUCCESSFUL</code> nghĩa là mọi kiểm tra đều đạt. Cách viết test được dạy kỹ ở <a href="11-test-dau-tien.html">bài 1.11</a>.</p>
+
+  <h2>4. Lỗi thường gặp</h2>
+  <details class="error"><summary><code>'val' cannot be reassigned.</code></summary><p>Bạn gán lại một <code>val</code>, ví dụ <code>val x = 1; x = 2</code>. Đổi thành <code>var</code> nếu thật sự cần đổi, hoặc tạo một <code>val</code> mới với tên khác. Tham số của hàm cũng là <code>val</code>.</p></details>
+  <details class="error"><summary><code>Unsafe call on receiver of nullable type 'String?'</code></summary><p>Bạn đọc thuộc tính trên <code>String?</code>, ví dụ <code>s.length</code>. Thông báo gợi ý <code>?.</code> hoặc <code>!!.</code>: chọn <code>?.</code> kèm <code>?:</code>, hoặc kiểm tra <code>if (s != null)</code>. Đừng chữa bằng <code>!!</code>.</p></details>
+  <details class="error"><summary><code>Initializer type mismatch: expected 'String', actual 'String?'.</code></summary><p>Bạn gán một giá trị có thể null vào chỗ không nhận null. Cho giá trị dự phòng (<code>s ?: ""</code>) hoặc đổi kiểu đích thành <code>String?</code> nếu "không có" là trạng thái hợp lệ.</p></details>
+  <details class="error"><summary><code>'when' expression must be exhaustive.</code></summary><p>Thông báo kèm <code>Add the 'B' branch or an 'else' branch</code> với sealed/enum, hoặc <code>Add an 'else' branch</code> với <code>Int</code>/<code>String</code>. Với sealed/enum nên thêm đúng nhánh còn thiếu thay vì <code>else</code>: <code>else</code> sẽ nuốt luôn các trường hợp bạn thêm sau này.</p></details>
+  <details class="error"><summary><code>Smart cast to 'String' is impossible, because 'name' is a mutable property that could be mutated concurrently.</code></summary><p>Sau <code>if (u.name != null)</code> với <code>var name</code> của class, compiler không chắc giá trị còn khác null. Chốt vào biến cục bộ: <code>val n = u.name ?: return</code>.</p></details>
+  <details class="error"><summary>App văng <code>NullPointerException</code> hoặc <code>ClassCastException</code> dù đã dùng Kotlin</summary><p>Tìm <code>!!</code> và <code>as</code> trong stack trace (cách đọc ở bài 0.3). Hai toán tử này tắt kiểm tra của compiler. Thay bằng <code>?.</code>/<code>?:</code> và <code>as?</code>.</p></details>
+  <details class="error"><summary>Chia ra 0 hoặc bị cụt số</summary><p><code>1 / 2</code> là <code>0</code> vì chia số nguyên. Dùng <code>1.0 / 2</code> hoặc <code>a.toDouble() / b</code>. Viết <code>(a / b).toDouble()</code> là quá muộn: phần lẻ đã mất.</p></details>
+
+  <h2>5. Bài tập</h2>
+  <div class="exercise"><div class="lv">Dễ</div><p>Viết hàm <code>hello(name: String?)</code> trả về "Xin chào, &lt;tên&gt;". Tên null hoặc chỉ toàn dấu cách thì trả "Xin chào, khách".</p>
+    <details><summary>Gợi ý</summary><p><code>trim()</code> rồi <code>takeIf { it.isNotEmpty() }</code>: trả về chính giá trị nếu điều kiện đúng, ngược lại trả <code>null</code>.</p></details>
+    <details><summary>Lời giải</summary>
+<div class="code" data-src="course/p1/exercises/Exercises0101.kt#hello"><div class="file">Exercises0101.kt</div><pre><code>
+fun hello(name: String?): String {
+    val shown = name?.trim()?.takeIf { it.isNotEmpty() } ?: "khách"
+    return "Xin chào, $shown"
+}
+</code></pre></div>
+    <p>Kiểm tra: test <code>hello_nullOrBlank_greetsGuest</code>.</p></details></div>
+  <div class="exercise"><div class="lv">Trung bình</div><p>(a) Viết <code>parseAge(input: String?): Int?</code>: trả tuổi nếu chuỗi là số từ 0 đến 150, ngược lại <code>null</code>, không được văng. (b) Viết <code>fizzBuzz(n: Int): String</code>: chia hết cho 15 trả "FizzBuzz", cho 3 trả "Fizz", cho 5 trả "Buzz", còn lại trả chính số đó; in thử từ 1 đến 15.</p>
+    <details><summary>Gợi ý</summary><p>(a) <code>toIntOrNull()</code> ghép bằng <code>?.</code>. (b) Nghĩ xem nhánh nào phải đứng đầu.</p></details>
+    <details><summary>Lời giải</summary>
+<div class="code" data-src="course/p1/exercises/Exercises0101.kt#parse-age"><pre><code>
+fun parseAge(input: String?): Int? =
+    input?.trim()?.toIntOrNull()?.takeIf { it in 0..150 }
+</code></pre></div>
+<div class="code" data-src="course/p1/exercises/Exercises0101.kt#fizz-buzz"><pre><code>
+fun fizzBuzz(n: Int): String = when {
+    n % 15 == 0 -&gt; "FizzBuzz"
+    n % 3 == 0 -&gt; "Fizz"
+    n % 5 == 0 -&gt; "Buzz"
+    else -&gt; n.toString()
+}
+</code></pre></div>
+    <p>Nhánh 15 phải đứng đầu vì <code>when</code> dừng ở nhánh đúng đầu tiên. In thử: <code>for (i in 1..15) println(fizzBuzz(i))</code>.</p></details></div>
+  <div class="exercise"><div class="lv">Khó</div><p>Mô tả kết quả thanh toán bằng sealed interface: thành công (mã giao dịch), thất bại (lý do, có thể null), đang chờ. Viết hàm trả về câu thông báo, không dùng <code>else</code>. Sau đó thêm một <code>Snippet</code> hiển thị nó trong demo.</p>
+    <details><summary>Gợi ý</summary><p>Trường hợp không mang dữ liệu nên là <code>data object</code>.</p></details>
+    <details><summary>Lời giải</summary>
+<div class="code" data-src="course/p1/exercises/Exercises0101.kt#payment"><pre><code>
+sealed interface Payment {
+    data class Paid(val code: String) : Payment
+    data class Failed(val reason: String?) : Payment
+    data object Pending : Payment
+}
+
+fun paymentMessage(payment: Payment): String = when (payment) {
+    is Payment.Paid -&gt; "Đã thanh toán: ${payment.code}"
+    is Payment.Failed -&gt; "Thất bại: ${payment.reason ?: "không rõ"}"
+    Payment.Pending -&gt; "Đang chờ"
+}
+</code></pre></div>
+    <p>Để hiển thị: thêm một <code>Snippet</code> gọi <code>paymentMessage(Payment.Failed(null))</code> vào danh sách <code>classSnippets</code>. Kết quả đúng là "Thất bại: không rõ". Test đầy đủ:</p>
+<div class="code" data-src="/app/src/test/java/com/example/myapplication/course/p1/Exercises0101Test.kt#test-0101"><div class="file">Exercises0101Test.kt</div><pre><code>
+class Exercises0101Test {
+
+    @Test
+    fun hello_nullOrBlank_greetsGuest() {
+        assertEquals("Xin chào, Lan", hello("Lan"))
+        assertEquals("Xin chào, khách", hello(null))
+        assertEquals("Xin chào, khách", hello("   "))
+    }
+
+    @Test
+    fun parseAge_rejectsGarbage() {
+        assertEquals(20, parseAge(" 20 "))
+        assertNull(parseAge("hai mươi"))
+        assertNull(parseAge("-1"))
+        assertNull(parseAge(null))
+    }
+
+    @Test
+    fun fizzBuzz_checks15First() {
+        assertEquals("FizzBuzz", fizzBuzz(15))
+        assertEquals("Fizz", fizzBuzz(9))
+        assertEquals("Buzz", fizzBuzz(10))
+        assertEquals("7", fizzBuzz(7))
+    }
+
+    @Test
+    fun paymentMessage_coversEveryCase() {
+        assertEquals("Đã thanh toán: A1", paymentMessage(Payment.Paid("A1")))
+        assertEquals("Thất bại: không rõ", paymentMessage(Payment.Failed(null)))
+        assertEquals("Đang chờ", paymentMessage(Payment.Pending))
+    }
+}
+</code></pre></div>
+    </details></div>
+
+  <h2>6. Tự kiểm tra</h2>
+  <ul class="checklist">
+    <li><label><input type="checkbox"> Tôi giải thích được khác nhau giữa <code>val</code> và <code>var</code>, và vì sao <code>val</code> không đồng nghĩa với bất biến.</label></li>
+    <li><label><input type="checkbox"> Tôi phân biệt được <code>String</code> và <code>String?</code>, dùng đúng <code>?.</code>, <code>?:</code>, <code>let</code>.</label></li>
+    <li><label><input type="checkbox"> Tôi nói được vì sao smart cast bị từ chối với <code>var</code> thuộc tính và cách sửa.</label></li>
+    <li><label><input type="checkbox"> Tôi viết được <code>if</code>/<code>when</code> trả về giá trị, và biết khi nào cần <code>else</code>.</label></li>
+    <li><label><input type="checkbox"> Tôi biết <code>1..5</code> khác <code>0 until 5</code> thế nào.</label></li>
+    <li><label><input type="checkbox"> Tôi biết chọn class, data class, object, enum hay sealed, và cái bẫy của <code>copy</code>.</label></li>
+  </ul>
+
+  <div class="pager" id="pager"></div>
+</main>
+<script src="../assets/course.js"></script>
+</body>
+</html>

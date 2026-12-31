@@ -1,0 +1,623 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bài 1.9 · Dự án Notes (1): UI — Khóa học Android</title>
+<link rel="stylesheet" href="../assets/style.css">
+<style>
+figure.diagram svg text { font-family: var(--font); }
+.code .file { padding-right: 90px; }
+</style>
+</head>
+<body data-root="../" data-lesson="0109">
+<nav class="sidebar" id="sidebar"></nav>
+<main>
+  <div class="breadcrumb">Phần 1 · Cơ bản › Bài 9</div>
+  <h1>🛠 Dự án Notes (1): UI</h1>
+  <p class="lead">Tự tay xây một app ghi chú trong project của riêng bạn: danh sách, màn soạn thảo, chuyển màn và giữ dữ liệu khi xoay máy — ghép mọi thứ đã học thành một thứ chạy được.</p>
+  <div class="meta"><span class="tag">Cơ bản</span><span class="tag">⏱ 120 phút</span><span class="tag">Dự án</span></div>
+
+  <div class="goals">
+    <h3>🎯 Sau bài này bạn sẽ</h3>
+    <ul>
+      <li>Đi được từ yêu cầu → phác thảo → phân chia trách nhiệm trước khi gõ code.</li>
+      <li>Tự viết app ghi chú hai màn hình: xem, thêm, sửa, trong project của mình.</li>
+      <li>Đặt state ở một chỗ (state holder), màn hình chỉ nhận dữ liệu và báo sự kiện.</li>
+      <li>Giải thích được dữ liệu sống sót thế nào qua xoay máy, và đâu là giới hạn.</li>
+    </ul>
+  </div>
+
+  <h2>1. Khái niệm: thiết kế trước khi code</h2>
+  <p>Tám bài trước, mỗi bài một kỹ năng, và đề bài cho sẵn code để gõ theo. Dự án thì khác: đề bài là một câu mơ hồ — "làm app ghi chú". Nếu mở Android Studio và gõ <code>@Composable</code> ngay, vài giờ sau bạn thường có một file 300 dòng, trong đó giao diện, dữ liệu và điều hướng quấn vào nhau, sửa chỗ này hỏng chỗ kia. Mười phút suy nghĩ trước khi gõ rẻ hơn nhiều. Ta làm bốn việc: liệt kê yêu cầu, vẽ phác thảo, chỉ định ai giữ dữ liệu, rồi chia file.</p>
+
+  <h3>Yêu cầu</h3>
+  <table>
+    <tr><th>#</th><th>Người dùng muốn</th><th>Kiến thức dùng</th></tr>
+    <tr><td>1</td><td>Xem danh sách ghi chú</td><td>LazyColumn, Card (<a href="07-lazy-list.html">bài 1.7</a>)</td></tr>
+    <tr><td>2</td><td>Biết phải làm gì khi chưa có ghi chú</td><td>Trạng thái rỗng (empty state)</td></tr>
+    <tr><td>3</td><td>Thêm và sửa ghi chú</td><td>TextField, state (<a href="05-state.html">bài 1.5</a>)</td></tr>
+    <tr><td>4</td><td>Chuyển giữa hai màn</td><td>Navigation (<a href="08-navigation.html">bài 1.8</a>)</td></tr>
+    <tr><td>5</td><td>Xoay máy không mất dữ liệu</td><td>rememberSaveable</td></tr>
+  </table>
+  <p>Xóa, tìm kiếm, màu nhãn để dành cho bài 1.10. Đây là thói quen đáng giữ: làm một <b>lát cắt mỏng chạy được từ đầu đến cuối</b> (xem → thêm → sửa) trước, rồi mới đắp thêm. App chạy được sớm cho bạn chỗ để thử, và cho thấy thiết kế sai ở đâu khi còn rẻ để sửa.</p>
+
+  <h3>Phác thảo (wireframe)</h3>
+  <p><b>Wireframe</b> là bản vẽ thô: hộp và chữ, không màu, không font. Vẽ trên giấy là đủ. Nó buộc bạn trả lời những câu mà code sẽ hỏi: màn này có nút gì, bấm vào đi đâu, khi không có dữ liệu thì trông thế nào. Trạng thái rỗng hay bị quên nhất, vì lúc phát triển bạn luôn có dữ liệu mẫu — còn người dùng mới thì thấy nó đầu tiên.</p>
+  <figure class="diagram">
+<svg viewBox="0 0 720 390" width="720" role="img" aria-label="Phác thảo ba màn hình: danh sách, trạng thái rỗng, soạn thảo">
+<defs><marker id="f1-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8a93a6"/></marker></defs>
+<g font-family="sans-serif">
+<rect x="30" y="20" width="200" height="330" rx="22" fill="none" stroke="#8a93a6" stroke-width="2"/>
+<text x="48" y="55" text-anchor="start" font-size="13" fill="currentColor" font-weight="700">Ghi chú của tôi</text>
+<text x="130" y="375" text-anchor="middle" font-size="13" fill="currentColor">Danh sách</text>
+<rect x="260" y="20" width="200" height="330" rx="22" fill="none" stroke="#8a93a6" stroke-width="2"/>
+<text x="278" y="55" text-anchor="start" font-size="13" fill="currentColor" font-weight="700">Ghi chú của tôi</text>
+<text x="360" y="375" text-anchor="middle" font-size="13" fill="currentColor">Trạng thái rỗng</text>
+<rect x="490" y="20" width="200" height="330" rx="22" fill="none" stroke="#8a93a6" stroke-width="2"/>
+<text x="508" y="55" text-anchor="start" font-size="13" fill="currentColor" font-weight="700">←  Sửa ghi chú      ✓</text>
+<text x="590" y="375" text-anchor="middle" font-size="13" fill="currentColor">Soạn thảo</text>
+<rect x="46" y="72" width="168" height="52" rx="9" fill="#d6e4fb" stroke="#2f6fd6" stroke-width="2"/>
+<text x="130.0" y="93.0" text-anchor="middle" font-size="12" fill="#1d2330" font-weight="700">Tiêu đề</text>
+<text x="130.0" y="113.0" text-anchor="middle" font-size="12" fill="#1d2330">nội dung 2 dòng…</text>
+<rect x="46" y="134" width="168" height="52" rx="9" fill="#d6e4fb" stroke="#2f6fd6" stroke-width="2"/>
+<text x="130.0" y="155.0" text-anchor="middle" font-size="12" fill="#1d2330" font-weight="700">Tiêu đề</text>
+<text x="130.0" y="175.0" text-anchor="middle" font-size="12" fill="#1d2330">nội dung 2 dòng…</text>
+<rect x="46" y="196" width="168" height="52" rx="9" fill="#d6e4fb" stroke="#2f6fd6" stroke-width="2"/>
+<text x="130.0" y="217.0" text-anchor="middle" font-size="12" fill="#1d2330" font-weight="700">Tiêu đề</text>
+<text x="130.0" y="237.0" text-anchor="middle" font-size="12" fill="#1d2330">nội dung 2 dòng…</text>
+<rect x="166" y="290" width="44" height="44" rx="9" fill="#cfe9dc" stroke="#2e7d5b" stroke-width="2"/>
+<text x="188.0" y="317.0" text-anchor="middle" font-size="22" fill="#1d2330">+</text>
+<text x="360" y="170" text-anchor="middle" font-size="36" fill="currentColor">✎</text>
+<text x="360" y="205" text-anchor="middle" font-size="13" fill="currentColor">Chưa có ghi chú nào</text>
+<text x="360" y="227" text-anchor="middle" font-size="12" fill="currentColor">Bấm nút + để viết</text>
+<rect x="396" y="290" width="44" height="44" rx="9" fill="#cfe9dc" stroke="#2e7d5b" stroke-width="2"/>
+<text x="418.0" y="317.0" text-anchor="middle" font-size="22" fill="#1d2330">+</text>
+<rect x="506" y="72" width="168" height="38" rx="9" fill="#eef0f4" stroke="#8a93a6" stroke-width="2"/>
+<text x="590.0" y="96.0" text-anchor="middle" font-size="12" fill="#1d2330">Tiêu đề</text>
+<rect x="506" y="120" width="168" height="214" rx="9" fill="#eef0f4" stroke="#8a93a6" stroke-width="2"/>
+<text x="590.0" y="222.0" text-anchor="middle" font-size="12" fill="#1d2330" font-weight="700">Nội dung</text>
+<text x="590.0" y="242.0" text-anchor="middle" font-size="12" fill="#1d2330">(cao hết phần còn lại)</text>
+</g>
+</svg>
+<figcaption><b>Hình 1.</b> Ba trạng thái cần code: có dữ liệu, rỗng, đang soạn. Thiếu hình nào là sẽ quên phần đó.</figcaption>
+</figure>
+
+  <h3>Ai giữ dữ liệu?</h3>
+  <p>Cả hai màn đều cần danh sách ghi chú: màn danh sách để hiện, màn soạn để sửa. Nếu mỗi màn giữ một danh sách, sửa ở màn này không thấy ở màn kia. Bài 1.5 đã cho câu trả lời: <b>hoist</b> state lên cha chung gần nhất. Cha chung của hai màn là composable chứa <code>NavHost</code>.</p>
+  <p>Khi state có kèm quy tắc ("ghi chú trống thì không lưu", "ghi chú mới lên đầu"), ta không để một đống <code>var</code> và lambda trong composable nữa mà gom vào một class thường gọi là <b>state holder</b> (nơi giữ state): ở đây là <code>NotesState</code>. Nghĩ tới một quán ăn: chỉ có <b>bếp</b> được nấu (sửa dữ liệu). Phục vụ (màn hình) mang món ra và chuyển yêu cầu vào. Nhờ chỉ có một nơi sửa, khi dữ liệu sai bạn biết phải tìm ở đâu.</p>
+  <figure class="diagram">
+<svg viewBox="0 0 720 260" width="720" role="img" aria-label="State đi xuống màn hình, sự kiện đi lên state holder">
+<defs><marker id="f2-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8a93a6"/></marker></defs>
+<g font-family="sans-serif">
+<rect x="250" y="15" width="220" height="60" rx="9" fill="#cfe9dc" stroke="#2e7d5b" stroke-width="2"/>
+<text x="360.0" y="40.0" text-anchor="middle" font-size="13" fill="#1d2330" font-weight="700">NotesState</text>
+<text x="360.0" y="60.0" text-anchor="middle" font-size="13" fill="#1d2330">danh sách ghi chú</text>
+<rect x="40" y="185" width="220" height="55" rx="9" fill="#d6e4fb" stroke="#2f6fd6" stroke-width="2"/>
+<text x="150.0" y="217.5" text-anchor="middle" font-size="13" fill="#1d2330">NoteListScreen</text>
+<rect x="460" y="185" width="220" height="55" rx="9" fill="#d6e4fb" stroke="#2f6fd6" stroke-width="2"/>
+<text x="570.0" y="217.5" text-anchor="middle" font-size="13" fill="#1d2330">NoteEditorScreen</text>
+<path d="M255,70 L120,182" fill="none" stroke="#8a93a6" stroke-width="2" marker-end="url(#f2-a)"/>
+<text x="150" y="115" text-anchor="middle" font-size="13" fill="currentColor">notes ↓</text>
+<path d="M465,70 L600,182" fill="none" stroke="#8a93a6" stroke-width="2" marker-end="url(#f2-a)"/>
+<text x="570" y="115" text-anchor="middle" font-size="13" fill="currentColor">note ↓</text>
+<path d="M520,182 L420,80" fill="none" stroke="#8a93a6" stroke-width="2" stroke-dasharray="6 4" marker-end="url(#f2-a)"/>
+<text x="410" y="185" text-anchor="middle" font-size="12" fill="currentColor">↑ onSave(title, content)</text>
+<path d="M190,182 L300,80" fill="none" stroke="#8a93a6" stroke-width="2" stroke-dasharray="6 4" marker-end="url(#f2-a)"/>
+<text x="320" y="160" text-anchor="middle" font-size="12" fill="currentColor">↑ onNoteClick(id)</text>
+</g>
+</svg>
+<figcaption><b>Hình 2.</b> State đi xuống (nét liền), sự kiện đi lên (nét đứt): Unidirectional Data Flow, dữ liệu chảy một chiều.</figcaption>
+</figure>
+  <p>Vòng đầy đủ khi người dùng sửa một ghi chú: bấm ✓ → màn soạn gọi <code>onSave</code> → <code>NotesApp</code> chuyển lời cho <code>state.save(…)</code> → danh sách bên trong đổi → Compose biết những composable nào đã đọc danh sách và vẽ lại chúng. Không ai phải gọi "refresh".</p>
+
+  <h3>Chia file theo trách nhiệm</h3>
+  <table>
+    <tr><th>File</th><th>Trách nhiệm</th><th>Không được biết</th></tr>
+    <tr><td><code>Note.kt</code></td><td>Một ghi chú là gì; dữ liệu mẫu</td><td>Compose, điều hướng</td></tr>
+    <tr><td><code>NotesState.kt</code></td><td>Giữ và sửa danh sách, lưu/khôi phục</td><td>Giao diện</td></tr>
+    <tr><td><code>NoteListScreen.kt</code></td><td>Vẽ danh sách và trạng thái rỗng</td><td>NavController, NotesState</td></tr>
+    <tr><td><code>NoteEditorScreen.kt</code></td><td>Vẽ form, giữ bản nháp</td><td>NavController, NotesState</td></tr>
+    <tr><td><code>NotesApp.kt</code></td><td>Ráp tất cả: route, NavHost, nối sự kiện với state</td><td>Chi tiết vẽ từng màn</td></tr>
+  </table>
+  <figure class="diagram">
+<svg viewBox="0 0 720 240" width="720" role="img" aria-label="Sáu file trong package notes và mũi tên phụ thuộc">
+<defs><marker id="f3-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8a93a6"/></marker></defs>
+<g font-family="sans-serif">
+<rect x="260" y="10" width="200" height="42" rx="9" fill="#f8e6c4" stroke="#b7791f" stroke-width="2"/>
+<text x="360.0" y="36.0" text-anchor="middle" font-size="13" fill="#1d2330">NotesApp.kt</text>
+<rect x="20" y="100" width="200" height="42" rx="9" fill="#d6e4fb" stroke="#2f6fd6" stroke-width="2"/>
+<text x="120.0" y="126.0" text-anchor="middle" font-size="13" fill="#1d2330">NoteListScreen.kt</text>
+<rect x="260" y="100" width="200" height="42" rx="9" fill="#d6e4fb" stroke="#2f6fd6" stroke-width="2"/>
+<text x="360.0" y="126.0" text-anchor="middle" font-size="13" fill="#1d2330">NoteEditorScreen.kt</text>
+<rect x="500" y="100" width="200" height="42" rx="9" fill="#cfe9dc" stroke="#2e7d5b" stroke-width="2"/>
+<text x="600.0" y="126.0" text-anchor="middle" font-size="13" fill="#1d2330">NotesState.kt</text>
+<rect x="260" y="190" width="200" height="42" rx="9" fill="#cfe9dc" stroke="#2e7d5b" stroke-width="2"/>
+<text x="360.0" y="216.0" text-anchor="middle" font-size="13" fill="#1d2330">Note.kt</text>
+<path d="M290,52 L140,97" fill="none" stroke="#8a93a6" stroke-width="2" marker-end="url(#f3-a)"/>
+<path d="M360,52 L360,97" fill="none" stroke="#8a93a6" stroke-width="2" marker-end="url(#f3-a)"/>
+<path d="M430,52 L580,97" fill="none" stroke="#8a93a6" stroke-width="2" marker-end="url(#f3-a)"/>
+<path d="M120,142 L275,188" fill="none" stroke="#8a93a6" stroke-width="2" marker-end="url(#f3-a)"/>
+<path d="M360,142 L360,187" fill="none" stroke="#8a93a6" stroke-width="2" marker-end="url(#f3-a)"/>
+<path d="M600,142 L445,188" fill="none" stroke="#8a93a6" stroke-width="2" marker-end="url(#f3-a)"/>
+<text x="80" y="215" text-anchor="middle" font-size="12" fill="currentColor">"A → B": A dùng B</text>
+</g>
+</svg>
+<figcaption><b>Hình 3.</b> Mọi mũi tên đi về phía Note; hai màn hình không biết gì về nhau.</figcaption>
+</figure>
+  <p>Nghe có vẻ nhiều file cho một app nhỏ. Cái được: đọc tên file là biết sửa ở đâu; màn hình có thể preview với dữ liệu giả; và ở Phần 2, khi thay <code>NotesState</code> bằng ViewModel + database, hai file màn hình gần như không đổi. Cái giá: bạn phải viết callback đi qua <code>NotesApp</code>. Với một app một màn hình thì tách thế này là thừa.</p>
+
+  <h3>Vì sao không dùng <code>mutableListOf</code>?</h3>
+  <p>Compose chỉ vẽ lại khi một <b>state nó theo dõi được</b> thay đổi. <code>mutableListOf()</code> là danh sách Kotlin thường: <code>add</code> đổi nội dung mà không báo cho ai. <code>mutableStateListOf()</code> trả về danh sách mà mỗi lần đọc trong composable được ghi nhận, và mỗi lần thêm/xóa/thay phần tử làm những chỗ đã đọc được vẽ lại. Nhưng nó chỉ theo dõi <b>danh sách</b>, không theo dõi bên trong từng phần tử: đổi <code>note.title</code> tại chỗ (nếu là <code>var</code>) thì không ai hay. Vì vậy <code>Note</code> để toàn <code>val</code>, và sửa nghĩa là <b>thay phần tử bằng bản sao</b> qua <code>copy()</code>.</p>
+
+  <h2>2. Thực hành từng bước</h2>
+  <p>Làm trong project <b>của riêng bạn</b>, không phải trong project khóa học: tạo project "Empty Activity" mới trong Android Studio, rồi tạo package <code>notes</code> cạnh <code>MainActivity</code>. Code dưới đây lấy từ <code>course/p1/notes/v1/</code> của khóa học (đã bỏ import — để Android Studio tự thêm).</p>
+  <ol class="steps">
+    <li><b>Dependency.</b> Cần Navigation và kotlinx.serialization như <a href="08-navigation.html">bài 1.8</a>, thêm bộ icon mở rộng và <code>lifecycle-runtime-compose</code> (cho <code>dropUnlessResumed</code>).
+<div class="code"><div class="file">gradle/libs.versions.toml</div><pre><code>
+[versions]
+lifecycleRuntimeKtx = "2.11.1"   # mẫu project thường đã có dòng này
+
+[libraries]
+# Version của icons do Compose BOM quản lý nên không ghi version
+androidx-compose-material-icons-extended = { group = "androidx.compose.material", name = "material-icons-extended" }
+androidx-lifecycle-runtime-compose = { group = "androidx.lifecycle", name = "lifecycle-runtime-compose", version.ref = "lifecycleRuntimeKtx" }
+</code></pre></div>
+<div class="code"><div class="file">app/build.gradle.kts</div><pre><code>
+dependencies {
+    implementation(libs.androidx.compose.material.icons.extended)
+    implementation(libs.androidx.lifecycle.runtime.compose)
+    // + navigation-compose, kotlinx-serialization-json và plugin serialization của bài 1.8
+}
+</code></pre></div>
+      <p>Bấm <b>Sync</b> và <b>Run</b> một lần trước khi viết tiếp. Nếu dependency sai, bạn muốn biết ngay, không phải sau 200 dòng code.</p>
+    </li>
+    <li><b>Model: một ghi chú gồm những gì.</b> <code>id</code> để phân biệt, kể cả khi hai ghi chú trùng tiêu đề và nội dung. Tiêu đề không làm khóa được vì người dùng đổi nó.
+      <div class="code" data-src="course/p1/notes/v1/Note.kt#note"><div class="file">notes/Note.kt</div><pre><code>
+/** Một ghi chú. data class cho sẵn equals() và copy(). */
+data class Note(
+    val id: Int,
+    val title: String,
+    val content: String,
+)
+</code></pre></div>
+      <div class="code" data-src="course/p1/notes/v1/Note.kt#samples"><div class="file">notes/Note.kt — dữ liệu mẫu</div><pre><code>
+/** Dữ liệu mẫu để mở app lên là có cái để nhìn. */
+val sampleNotes = listOf(
+    Note(1, "Đi chợ cuối tuần", "Trứng, sữa tươi, rau cải, cà chua, 1 kg gạo."),
+    Note(2, "Ý tưởng đồ án", "App ghi chi tiêu: thêm khoản chi, xem biểu đồ theo tháng."),
+    Note(3, "Học Android", "Ôn lại state hoisting. Làm bài tập Navigation trước thứ Sáu."),
+    Note(4, "Gọi cho mẹ", "Tối Chủ nhật, hỏi lịch về quê dịp Tết."),
+)
+</code></pre></div>
+    </li>
+    <li><b>State holder.</b> Đọc kỹ hàm <code>save</code>: một hàm cho cả sửa lẫn thêm, phân biệt bằng việc <code>id</code> đã có trong danh sách chưa.
+      <div class="code" data-src="course/p1/notes/v1/NotesState.kt#state"><div class="file">notes/NotesState.kt</div><pre><code>
+const val NEW_NOTE_ID = -1
+
+/** State holder: nơi DUY NHẤT được phép sửa danh sách ghi chú. */
+class NotesState(initialNotes: List&lt;Note&gt;) {
+    // Danh sách "quan sát được": thêm/sửa là UI tự vẽ lại
+    private val _notes = mutableStateListOf&lt;Note&gt;().apply { addAll(initialNotes) }
+    val notes: List&lt;Note&gt; get() = _notes
+
+    fun find(id: Int): Note? = _notes.find { it.id == id }
+
+    fun save(id: Int, title: String, content: String) {
+        val index = _notes.indexOfFirst { it.id == id }
+        if (index &gt;= 0) {
+            _notes[index] = _notes[index].copy(title = title, content = content)
+        } else if (title.isNotBlank() || content.isNotBlank()) {
+            val newId = (_notes.maxOfOrNull { it.id } ?: 0) + 1
+            _notes.add(0, Note(newId, title, content)) // ghi chú mới lên đầu
+        }
+    }
+</code></pre></div>
+      <p><code>private val _notes</code> là bản sửa được; <code>val notes: List&lt;Note&gt;</code> lộ ra ngoài chỉ để đọc. Màn hình muốn sửa bắt buộc phải đi qua <code>save</code> — trình biên dịch giữ kỷ luật hộ bạn. <code>NEW_NOTE_ID = -1</code> là giá trị quy ước "chưa có trong kho".</p>
+    </li>
+    <li><b>Dạy Compose cách cất NotesState.</b> <code>rememberSaveable</code> cất giá trị vào <code>Bundle</code> (gói dữ liệu hệ thống giữ hộ app qua xoay máy). Bundle nhận số, chuỗi, danh sách của chúng… nhưng không biết class của bạn. <b>Saver</b> là cặp hàm đổi qua đổi lại. Thêm khối này <b>bên trong</b> class <code>NotesState</code>:
+      <div class="code" data-src="course/p1/notes/v1/NotesState.kt#saver"><div class="file">notes/NotesState.kt — trong class</div><pre><code>
+    companion object {
+        // Bundle không biết class Note -&gt; "trải phẳng" thành id, title, content, id, ...
+        val Saver: Saver&lt;NotesState, Any&gt; = listSaver(
+            save = { state -&gt; state.notes.flatMap { listOf&lt;Any&gt;(it.id, it.title, it.content) } },
+            restore = { list -&gt;
+                NotesState(
+                    list.chunked(3).map { (id, title, content) -&gt;
+                        Note(id as Int, title as String, content as String)
+                    },
+                )
+            },
+        )
+    }
+}
+</code></pre></div>
+      <div class="code" data-src="course/p1/notes/v1/NotesState.kt#remember"><div class="file">notes/NotesState.kt — ngoài class</div><pre><code>
+/** Giữ NotesState qua recomposition, xoay màn hình và process death. */
+@Composable
+fun rememberNotesState(initialNotes: List&lt;Note&gt;): NotesState =
+    rememberSaveable(saver = NotesState.Saver) { NotesState(initialNotes) }
+</code></pre></div>
+      <figure class="diagram">
+<svg viewBox="0 0 720 210" width="720" role="img" aria-label="listSaver trải danh sách Note thành danh sách phẳng để cất vào Bundle rồi ghép lại">
+<defs><marker id="f4-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8a93a6"/></marker></defs>
+<g font-family="sans-serif">
+<rect x="20" y="20" width="220" height="70" rx="9" fill="#d6e4fb" stroke="#2f6fd6" stroke-width="2"/>
+<text x="130.0" y="50.0" text-anchor="middle" font-size="13" fill="#1d2330" font-weight="700">NotesState</text>
+<text x="130.0" y="70.0" text-anchor="middle" font-size="13" fill="#1d2330">[Note(1,…), Note(2,…)]</text>
+<rect x="480" y="20" width="220" height="70" rx="9" fill="#f8e6c4" stroke="#b7791f" stroke-width="2"/>
+<text x="590.0" y="50.0" text-anchor="middle" font-size="13" fill="#1d2330" font-weight="700">Bundle</text>
+<text x="590.0" y="70.0" text-anchor="middle" font-size="13" fill="#1d2330">[1,"A","a", 2,"B","b"]</text>
+<rect x="250" y="130" width="220" height="60" rx="9" fill="#d6e4fb" stroke="#2f6fd6" stroke-width="2"/>
+<text x="360.0" y="155.0" text-anchor="middle" font-size="13" fill="#1d2330" font-weight="700">NotesState mới</text>
+<text x="360.0" y="175.0" text-anchor="middle" font-size="13" fill="#1d2330">khôi phục y như cũ</text>
+<path d="M240,50 L477,50" fill="none" stroke="#8a93a6" stroke-width="2" marker-end="url(#f4-a)"/>
+<text x="360" y="40" text-anchor="middle" font-size="13" fill="currentColor">save: flatMap</text>
+<path d="M590,90 L474,150" fill="none" stroke="#8a93a6" stroke-width="2" marker-end="url(#f4-a)"/>
+<text x="610" y="135" text-anchor="middle" font-size="13" fill="currentColor">restore: chunked(3)</text>
+<text x="125" y="165" text-anchor="middle" font-size="12" fill="currentColor">Bundle không biết</text>
+<text x="125" y="185" text-anchor="middle" font-size="12" fill="currentColor">class Note là gì</text>
+</g>
+</svg>
+<figcaption><b>Hình 4.</b> Mỗi Note thành 3 phần tử liên tiếp; chunked(3) cắt lại đúng 3 để dựng lại. Thêm trường mới phải sửa cả hai phía.</figcaption>
+</figure>
+      <div class="callout warn"><span class="title">⚠️ Giới hạn</span><code>Bundle</code> chỉ hợp với dữ liệu nhỏ (giới hạn giao dịch của hệ thống khoảng 1 MB, dùng chung cho cả tiến trình; tài liệu Android khuyên giữ saved state dưới khoảng 50 KB) và <b>không</b> sống qua việc người dùng vuốt app khỏi danh sách gần đây. Lưu lâu dài cần database Room, học ở Phần 2.</div>
+    </li>
+    <li><b>Màn danh sách.</b> Chữ ký hàm là "hợp đồng" của màn: nhận <code>List&lt;Note&gt;</code>, báo ra hai sự kiện.
+      <div class="code" data-src="course/p1/notes/v1/NoteListScreen.kt#list"><div class="file">notes/NoteListScreen.kt</div><pre><code>
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun NoteListScreen(
+    notes: List&lt;Note&gt;,
+    onNoteClick: (Int) -&gt; Unit,
+    onAddClick: () -&gt; Unit,
+) {
+    Scaffold(
+        topBar = { TopAppBar(title = { Text("Ghi chú của tôi") }) },
+        floatingActionButton = {
+            FloatingActionButton(onClick = onAddClick) {
+                Icon(Icons.Filled.Add, contentDescription = "Thêm ghi chú")
+            }
+        },
+    ) { innerPadding -&gt;
+        if (notes.isEmpty()) {
+            EmptyNotes(Modifier.padding(innerPadding))
+        } else {
+            LazyColumn(
+                modifier = Modifier.fillMaxSize().padding(innerPadding),
+                contentPadding = PaddingValues(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                items(notes, key = { it.id }) { note -&gt;
+                    NoteCard(note, onClick = dropUnlessResumed { onNoteClick(note.id) })
+                }
+            }
+        }
+    }
+}
+</code></pre></div>
+      <p><code>key = { it.id }</code> giúp LazyColumn nhận ra đúng ghi chú khi một ghi chú mới chen lên đầu (bài 1.7). <code>FloatingActionButton</code> là vị trí quen thuộc của hành động chính "tạo mới".</p>
+    </li>
+    <li><b>Thẻ ghi chú và trạng thái rỗng.</b> Giới hạn số dòng để một ghi chú dài không chiếm cả màn hình.
+      <div class="code" data-src="course/p1/notes/v1/NoteListScreen.kt#card"><div class="file">notes/NoteListScreen.kt — thẻ</div><pre><code>
+@Composable
+fun NoteCard(note: Note, onClick: () -&gt; Unit) {
+    Card(onClick = onClick, modifier = Modifier.fillMaxWidth()) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Text(
+                text = note.title.ifBlank { "(Không tiêu đề)" },
+                style = MaterialTheme.typography.titleMedium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis, // dài quá thì thêm "..."
+            )
+            Text(
+                text = note.content,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+</code></pre></div>
+      <div class="code" data-src="course/p1/notes/v1/NoteListScreen.kt#empty"><div class="file">notes/NoteListScreen.kt — rỗng</div><pre><code>
+@Composable
+fun EmptyNotes(modifier: Modifier = Modifier) {
+    Column(
+        modifier = modifier.fillMaxSize().padding(32.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Icon(
+            Icons.Outlined.EditNote,
+            contentDescription = null, // chỉ để trang trí
+            modifier = Modifier.size(96.dp),
+            tint = MaterialTheme.colorScheme.primary,
+        )
+        Text("Chưa có ghi chú nào", style = MaterialTheme.typography.titleLarge)
+        Text("Bấm nút + để viết ghi chú đầu tiên")
+    }
+}
+</code></pre></div>
+    </li>
+    <li><b>Màn soạn thảo: bản nháp.</b> Chữ đang gõ <b>không</b> ghi thẳng vào kho. Nó là bản nháp riêng của màn này, chỉ gửi đi khi bấm ✓.
+      <div class="code" data-src="course/p1/notes/v1/NoteEditorScreen.kt#editor-state"><div class="file">notes/NoteEditorScreen.kt — phần đầu hàm</div><pre><code>
+/** [note] == null nghĩa là đang tạo ghi chú mới. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun NoteEditorScreen(
+    note: Note?,
+    onSave: (title: String, content: String) -&gt; Unit,
+    onBack: () -&gt; Unit,
+) {
+    // Bản nháp: chỉ màn này biết, bấm Lưu mới đẩy lên NotesState
+    var title by rememberSaveable { mutableStateOf(note?.title.orEmpty()) }
+    var content by rememberSaveable { mutableStateOf(note?.content.orEmpty()) }
+    // Đang chuyển màn thì bỏ qua cú bấm: bấm đúp ✓ không tạo 2 ghi chú
+    val save = dropUnlessResumed { onSave(title, content) }
+</code></pre></div>
+      <figure class="diagram">
+<svg viewBox="0 0 720 230" width="720" role="img" aria-label="Bản nháp chỉ đẩy lên NotesState khi bấm lưu; bấm Back thì bản nháp bị bỏ">
+<defs><marker id="f5-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8a93a6"/></marker></defs>
+<g font-family="sans-serif">
+<rect x="20" y="80" width="190" height="60" rx="9" fill="#eef0f4" stroke="#8a93a6" stroke-width="2"/>
+<text x="115.0" y="105.0" text-anchor="middle" font-size="13" fill="#1d2330" font-weight="700">Note trong kho</text>
+<text x="115.0" y="125.0" text-anchor="middle" font-size="13" fill="#1d2330">"Đi chợ"</text>
+<rect x="265" y="80" width="190" height="60" rx="9" fill="#f8e6c4" stroke="#b7791f" stroke-width="2"/>
+<text x="360.0" y="105.0" text-anchor="middle" font-size="13" fill="#1d2330" font-weight="700">Bản nháp</text>
+<text x="360.0" y="125.0" text-anchor="middle" font-size="13" fill="#1d2330">"Đi chợ Tết" (đang gõ)</text>
+<rect x="530" y="20" width="170" height="55" rx="9" fill="#cfe9dc" stroke="#2e7d5b" stroke-width="2"/>
+<text x="615.0" y="52.5" text-anchor="middle" font-size="13" fill="#1d2330">Kho được sửa</text>
+<rect x="530" y="150" width="170" height="55" rx="9" fill="#f6d5d0" stroke="#c0392b" stroke-width="2"/>
+<text x="615.0" y="182.5" text-anchor="middle" font-size="13" fill="#1d2330">Nháp bị vứt</text>
+<path d="M210,110 L262,110" fill="none" stroke="#8a93a6" stroke-width="2" marker-end="url(#f5-a)"/>
+<text x="237" y="70" text-anchor="middle" font-size="12" fill="currentColor">mở màn: chép</text>
+<path d="M455,95 L527,55" fill="none" stroke="#8a93a6" stroke-width="2" marker-end="url(#f5-a)"/>
+<text x="462" y="55" text-anchor="middle" font-size="13" fill="currentColor">✓ lưu</text>
+<path d="M455,125 L527,170" fill="none" stroke="#8a93a6" stroke-width="2" marker-end="url(#f5-a)"/>
+<text x="462" y="178" text-anchor="middle" font-size="13" fill="currentColor">← Back</text>
+</g>
+</svg>
+<figcaption><b>Hình 5.</b> Bản nháp cho người dùng quyền đổi ý: chỉ ✓ mới chạm vào dữ liệu thật.</figcaption>
+</figure>
+      <p>Bản nháp dùng <code>rememberSaveable</code> để xoay máy không mất chữ đang gõ. <code>dropUnlessResumed</code> chặn cú bấm ✓ thứ hai trong lúc màn đang đóng: thiếu nó, bấm đúp khi tạo ghi chú mới có thể gọi <code>save(-1, …)</code> hai lần và sinh hai bản.</p>
+    </li>
+    <li><b>Màn soạn thảo: giao diện.</b> Phần còn lại của cùng hàm.
+      <div class="code" data-src="course/p1/notes/v1/NoteEditorScreen.kt#editor-ui"><div class="file">notes/NoteEditorScreen.kt — phần giao diện</div><pre><code>
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text(if (note == null) "Ghi chú mới" else "Sửa ghi chú") },
+                navigationIcon = {
+                    IconButton(onClick = onBack) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Quay lại")
+                    }
+                },
+                actions = {
+                    IconButton(onClick = save) {
+                        Icon(Icons.Filled.Check, contentDescription = "Lưu")
+                    }
+                },
+            )
+        },
+    ) { innerPadding -&gt;
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+                .consumeWindowInsets(innerPadding)
+                .imePadding() // bàn phím hiện lên không che ô nhập
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            OutlinedTextField(
+                value = title,
+                onValueChange = { title = it },
+                label = { Text("Tiêu đề") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            OutlinedTextField(
+                value = content,
+                onValueChange = { content = it },
+                label = { Text("Nội dung") },
+                modifier = Modifier.fillMaxWidth().weight(1f), // chiếm phần còn lại
+            )
+        }
+    }
+}
+</code></pre></div>
+      <p><code>imePadding()</code> chừa chỗ cho bàn phím; <code>weight(1f)</code> cho ô nội dung chiếm phần còn lại sau ô tiêu đề. <code>contentDescription</code> trên icon để trình đọc màn hình (TalkBack) đọc được nút.</p>
+    </li>
+    <li><b>Nối hai màn hình.</b> Hai route: danh sách không tham số, soạn thảo nhận <code>noteId</code> (mặc định -1 = ghi chú mới).
+      <div class="code" data-src="course/p1/notes/v1/NotesApp.kt#routes"><div class="file">notes/NotesApp.kt — route</div><pre><code>
+@Serializable data object NoteListRoute
+
+@Serializable data class NoteEditorRoute(val noteId: Int = NEW_NOTE_ID)
+</code></pre></div>
+      <div class="code" data-src="course/p1/notes/v1/NotesApp.kt#app"><div class="file">notes/NotesApp.kt</div><pre><code>
+@Composable
+fun NotesApp(
+    initialNotes: List&lt;Note&gt; = sampleNotes,
+    navController: NavHostController = rememberNavController(),
+) {
+    // Tạo state ở TRÊN NavHost để hai màn hình dùng chung
+    val state = rememberNotesState(initialNotes)
+
+    NavHost(navController = navController, startDestination = NoteListRoute) {
+        composable&lt;NoteListRoute&gt; {
+            NoteListScreen(
+                notes = state.notes,
+                onNoteClick = { id -&gt; navController.navigate(NoteEditorRoute(id)) },
+                onAddClick = dropUnlessResumed { navController.navigate(NoteEditorRoute()) },
+            )
+        }
+        composable&lt;NoteEditorRoute&gt; { entry -&gt;
+            val noteId = entry.toRoute&lt;NoteEditorRoute&gt;().noteId
+            NoteEditorScreen(
+                note = state.find(noteId),
+                onSave = { title, content -&gt;
+                    state.save(noteId, title, content)
+                    navController.popBackStack&lt;NoteListRoute&gt;(inclusive = false)
+                },
+                onBack = dropUnlessResumed { navController.popBackStack() },
+            )
+        }
+    }
+}
+</code></pre></div>
+      <p>Để ý vị trí của <code>rememberNotesState</code>: nằm <b>ngoài</b> <code>NavHost</code>. Đặt nó trong <code>composable&lt;NoteListRoute&gt;</code> thì màn soạn không với tới được, và mỗi entry có hộp đồ riêng (bài 1.8). Màn soạn nhận <code>state.find(noteId)</code> — chỉ id đi qua route.</p>
+      <p><code>popBackStack&lt;NoteListRoute&gt;(inclusive = false)</code> nghĩa là "lùi tới khi danh sách ở đỉnh": gọi thừa một lần cũng không làm rỗng stack.</p>
+    </li>
+    <li><b>Gọi từ Activity của bạn.</b> Đây là toàn bộ phần thay đổi trong <code>MainActivity</code>:
+<div class="code"><div class="file">MainActivity.kt</div><pre><code>
+class MainActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        setContent {
+            MyApplicationTheme {   // tên theme theo project của bạn
+                NotesApp()
+            }
+        }
+    }
+}
+</code></pre></div>
+      <p><i>Ghi chú phụ cho ai chạy project khóa học:</i> ở đó app mở ra danh sách demo, và bài này đăng ký ba demo trong <code>Lesson0109.kt</code> (<code>0109-list</code>, <code>0109-empty</code>, <code>0109-editor</code>). Project của bạn không cần file đó.</p>
+    </li>
+  </ol>
+
+  <div class="compare">
+    <div class="bad-side"><div class="label">❌ Màn hình tự sửa dữ liệu</div>
+<div class="code"><pre><code>
+fun NoteEditorScreen(
+    notes: MutableList&lt;Note&gt;,
+    navController: NavController,
+)
+</code></pre></div>
+      <p>Màn hình dính chặt vào kho dữ liệu và điều hướng: khó preview, khó test, và có hai nơi cùng được phép sửa danh sách.</p></div>
+    <div class="good-side"><div class="label">✅ Nhận dữ liệu, báo sự kiện</div>
+<div class="code"><pre><code>
+fun NoteEditorScreen(
+    note: Note?,
+    onSave: (String, String) -&gt; Unit,
+    onBack: () -&gt; Unit,
+)
+</code></pre></div>
+      <p>Đổi cách lưu trữ sau này không phải sửa giao diện.</p></div>
+  </div>
+
+  <h3>Preview từng màn</h3>
+  <p>Phần thưởng của chữ ký "sạch": xem được từng trạng thái ngay trong Android Studio, không cần chạy app.</p>
+<div class="code"><div class="file">notes/NoteListScreen.kt (thêm vào cuối file)</div><pre><code>
+@Preview
+@Composable
+private fun EmptyListPreview() {
+    MyApplicationTheme {
+        NoteListScreen(notes = emptyList(), onNoteClick = {}, onAddClick = {})
+    }
+}
+</code></pre></div>
+
+  <h3>Đọc lại: mỗi mẩu dữ liệu đang sống ở đâu?</h3>
+  <p>Trước khi chạy, hãy trả lời câu này cho chính app của bạn. Đây là câu hỏi bạn sẽ hỏi ở mọi màn hình về sau, và trả lời sai là nguồn của phần lớn lỗi "mất dữ liệu".</p>
+  <table>
+    <tr><th>Dữ liệu</th><th>Ai giữ</th><th>Qua xoay máy?</th><th>Vuốt app khỏi danh sách gần đây?</th></tr>
+    <tr><td>Danh sách ghi chú</td><td><code>NotesState</code> (cất bằng Saver)</td><td>Còn</td><td>Mất</td></tr>
+    <tr><td>Bản nháp đang gõ</td><td><code>rememberSaveable</code> của entry màn soạn</td><td>Còn</td><td>Mất</td></tr>
+    <tr><td>Đang ở màn nào, sửa ghi chú nào</td><td>Back stack của <code>NavController</code></td><td>Còn</td><td>Mất</td></tr>
+    <tr><td>Vị trí cuộn danh sách</td><td><code>LazyListState</code> trong entry danh sách</td><td>Còn</td><td>Mất</td></tr>
+  </table>
+  <p>Cột cuối toàn "Mất" là đúng với thiết kế hiện tại, và cũng là lý do app này chưa dùng được ngoài đời. Ghi chú là dữ liệu người dùng tạo ra, họ kỳ vọng nó còn mãi; ba dòng còn lại chỉ là trạng thái giao diện, mất khi đóng hẳn app là chấp nhận được. Phần 2 sẽ tách đúng theo ranh giới đó: ghi chú vào database, trạng thái giao diện ở lại như bây giờ.</p>
+
+  <h2>3. Chạy thử</h2>
+  <p>Đi một vòng đúng như người dùng: bấm +, gõ tiêu đề và nội dung, ✓; bấm vào ghi chú vừa tạo, sửa, ✓; sửa tiếp nhưng bấm ← (thay đổi phải bị bỏ); xoay máy ở cả hai màn.</p>
+  <div class="phones">
+    <figure class="phone-wrap"><div class="phone"><img src="../assets/img/0109-list.png" alt="Danh sách bốn ghi chú mẫu"></div><figcaption><b>Hình 6.</b> Danh sách với dữ liệu mẫu</figcaption></figure>
+    <figure class="phone-wrap"><div class="phone"><img src="../assets/img/0109-empty.png" alt="Trạng thái chưa có ghi chú"></div><figcaption><b>Hình 7.</b> <code>NotesApp(initialNotes = emptyList())</code></figcaption></figure>
+    <figure class="phone-wrap"><div class="phone"><img src="../assets/img/0109-editor.png" alt="Màn sửa ghi chú Đi chợ cuối tuần"></div><figcaption><b>Hình 8.</b> Màn sửa ghi chú số 1</figcaption></figure>
+  </div>
+  <p><b>Thí nghiệm 1.</b> Trong <code>NotesState</code>, đổi <code>mutableStateListOf</code> thành <code>mutableListOf</code> rồi thêm một ghi chú. Khi quay về danh sách bạn có thể <i>vẫn</i> thấy ghi chú mới, vì màn danh sách được dựng lại từ đầu và đọc lại dữ liệu. Đừng để điều đó đánh lừa: không còn ai được báo khi danh sách đổi, nên chỉ cần sửa dữ liệu trong lúc màn đang hiển thị (như nút xóa ở bài 1.10) là giao diện đứng im. Lỗi "lúc đúng lúc sai" khó tìm hơn lỗi sai hẳn.</p>
+  <p><b>Thí nghiệm 2.</b> Đổi <code>rememberSaveable</code> của bản nháp thành <code>remember</code>, gõ dở rồi xoay máy: chữ biến mất, còn ghi chú đã lưu vẫn còn, vì hai thứ được cất riêng.</p>
+  <p><b>Thí nghiệm 3: tiến trình bị thu hồi.</b> Thêm một ghi chú, bấm Home, chạy lệnh dưới (thay bằng applicationId của bạn), rồi mở app lại từ danh sách gần đây. Ghi chú vẫn còn: dữ liệu đã nằm trong Bundle do hệ thống giữ, không chỉ trong bộ nhớ app.</p>
+<div class="code terminal"><div class="file">Terminal</div><pre><code>
+adb shell am kill com.example.myapplication
+</code></pre></div>
+
+  <h2>4. Lỗi thường gặp</h2>
+  <details class="error"><summary>Thêm ghi chú nhưng danh sách không đổi</summary><p>Dùng <code>mutableListOf</code> thường nên Compose không biết nó thay đổi. Dùng <code>mutableStateListOf</code>.</p></details>
+  <details class="error"><summary>Sửa note.title mà màn hình không cập nhật</summary><p>Đừng đổi <code>val</code> thành <code>var</code> rồi sửa tại chỗ. Thay phần tử bằng bản sao: <code>_notes[i] = _notes[i].copy(title = …)</code>.</p></details>
+  <details class="error"><summary>Crash: ... cannot be saved using the current SaveableStateRegistry</summary><p><code>rememberSaveable</code> gặp kiểu không cất được vào <code>Bundle</code>. Truyền <code>saver = NotesState.Saver</code>.</p></details>
+  <details class="error"><summary>Crash sau khi xoay máy: ClassCastException trong restore</summary><p>Bạn thêm một trường vào <code>Note</code> và sửa <code>save</code> nhưng quên đổi <code>chunked(3)</code> (hoặc ngược lại), nên các phần tử bị lệch ô. Số trong <code>chunked</code> phải đúng bằng số phần tử mỗi ghi chú sinh ra.</p></details>
+  <details class="error"><summary>Xoay máy thì chữ đang gõ biến mất</summary><p>Bản nháp dùng <code>remember</code>. Đổi thành <code>rememberSaveable</code>.</p></details>
+  <details class="error"><summary>Crash: IllegalArgumentException: Key "1" was already used</summary><p>Hai ghi chú trùng <code>id</code> trong LazyColumn. Kiểm tra cách sinh id (<code>max + 1</code>, không phải <code>size + 1</code> một khi đã có xóa).</p></details>
+  <details class="error"><summary>Lỗi biên dịch: Unresolved reference 'items' hoặc LazyColumn đòi kiểu Int</summary><p>Thiếu <code>import androidx.compose.foundation.lazy.items</code>; không có nó, Kotlin chọn hàm <code>items(count: Int)</code>.</p></details>
+
+  <h2>5. Bài tập</h2>
+  <div class="exercise"><div class="lv">Dễ</div><p>Hiện số lượng ghi chú trên tiêu đề, ví dụ "Ghi chú (4)". <b>Kiểm tra:</b> thêm một ghi chú, số tăng.</p>
+    <details><summary>Gợi ý</summary><p>Màn danh sách đã có đủ dữ liệu, không cần state mới.</p></details>
+    <details><summary>Lời giải</summary>
+<div class="code"><pre><code>
+TopAppBar(title = { Text("Ghi chú (${notes.size})") })
+</code></pre></div>
+    </details></div>
+  <div class="exercise"><div class="lv">Trung bình</div><p>Hiện tại bạn có thể mở một ghi chú, xóa sạch chữ rồi ✓, để lại một thẻ rỗng. Hãy vô hiệu hóa nút ✓ khi cả tiêu đề và nội dung đều trống. <b>Kiểm tra:</b> ở màn ghi chú mới, ✓ mờ cho đến khi bạn gõ.</p>
+    <details><summary>Gợi ý</summary><p><code>IconButton</code> có tham số <code>enabled</code>. Điều kiện này tính được từ state sẵn có.</p></details>
+    <details><summary>Lời giải</summary>
+<div class="code"><pre><code>
+IconButton(
+    onClick = save,
+    enabled = title.isNotBlank() || content.isNotBlank(),
+) { Icon(Icons.Filled.Check, contentDescription = "Lưu") }
+</code></pre></div>
+      <p>Không cần biến <code>var canSave</code>: nó là giá trị dẫn xuất từ <code>title</code> và <code>content</code>, và hai state này đổi thì hàm được gọi lại.</p>
+    </details></div>
+  <div class="exercise"><div class="lv">Khó</div><p>Thêm trường <code>updatedAt: Long</code> (thời điểm sửa cuối), hiện ghi chú sửa gần nhất lên đầu, và đảm bảo xoay máy không làm mất hay lệch dữ liệu.</p>
+    <details><summary>Gợi ý</summary><p>Ba chỗ phải đổi: model, <code>save</code>, và <b>cả hai</b> nửa của Saver. Việc sắp xếp không cần sửa kho.</p></details>
+    <details><summary>Lời giải</summary>
+<div class="code"><pre><code>
+data class Note(val id: Int, val title: String, val content: String, val updatedAt: Long = 0L)
+
+// Trong NotesState.save
+val now = System.currentTimeMillis()
+if (index &gt;= 0) {
+    _notes[index] = _notes[index].copy(title = title, content = content, updatedAt = now)
+} else if (title.isNotBlank() || content.isNotBlank()) {
+    val newId = (_notes.maxOfOrNull { it.id } ?: 0) + 1
+    _notes.add(0, Note(newId, title, content, now))
+}
+
+// Saver: 4 phần tử mỗi ghi chú
+save = { state -&gt; state.notes.flatMap { listOf&lt;Any&gt;(it.id, it.title, it.content, it.updatedAt) } },
+restore = { list -&gt;
+    NotesState(list.chunked(4).map { f -&gt;
+        Note(f[0] as Int, f[1] as String, f[2] as String, f[3] as Long)
+    })
+},
+
+// Trong NoteListScreen, trước LazyColumn
+val sorted = notes.sortedByDescending { it.updatedAt }
+// rồi đổi items(notes, ...) thành items(sorted, ...)
+</code></pre></div>
+      <p>Sắp xếp là cách <i>hiển thị</i>, nên làm ở nơi hiển thị và giữ kho đơn giản. Kiểm tra: sửa ghi chú cuối, ✓, nó phải nhảy lên đầu và vẫn ở đầu sau khi xoay máy.</p>
+    </details></div>
+
+  <h2>6. Tự kiểm tra</h2>
+  <ul class="checklist">
+    <li><label><input type="checkbox"> App trong project của tôi thêm và sửa được ghi chú.</label></li>
+    <li><label><input type="checkbox"> Trạng thái rỗng hiển thị đúng.</label></li>
+    <li><label><input type="checkbox"> Xoay máy không mất dữ liệu lẫn bản nháp.</label></li>
+    <li><label><input type="checkbox"> Tôi giải thích được "state đi xuống, sự kiện đi lên" bằng chính app của mình.</label></li>
+    <li><label><input type="checkbox"> Tôi nói được mỗi file chịu trách nhiệm gì và không được biết gì.</label></li>
+    <li><label><input type="checkbox"> Tôi biết vì sao cần Saver và nó không thay được database.</label></li>
+  </ul>
+
+  <div class="pager" id="pager"></div>
+</main>
+<script src="../assets/course.js"></script>
+</body>
+</html>

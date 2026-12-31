@@ -1,0 +1,381 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bài 0.3 · Logcat &amp; Debugger — Khóa học Android</title>
+<link rel="stylesheet" href="../assets/style.css">
+<style>
+  /* SVG đổi màu theo nền sáng/tối */
+  figure.diagram svg text { fill: var(--text); }
+  figure.diagram .mono { font-family: var(--mono); white-space: pre; }
+  figure.diagram .g { fill: var(--accent-soft); stroke: var(--accent); stroke-width: 2; }
+  figure.diagram .b { fill: var(--info-soft); stroke: var(--info); stroke-width: 2; }
+  figure.diagram .w { fill: var(--warn-soft); stroke: var(--warn); stroke-width: 2; }
+  figure.diagram .bad { fill: var(--bad-soft); stroke: var(--bad); stroke-width: 2; }
+  figure.diagram .s { fill: var(--surface); stroke: var(--muted); stroke-width: 1.5; }
+  figure.diagram .ln { stroke: var(--muted); stroke-width: 2; }
+  figure.diagram .head { fill: var(--muted); }
+</style>
+</head>
+<body data-root="../" data-lesson="0003">
+<nav class="sidebar" id="sidebar"></nav>
+<main>
+  <div class="breadcrumb">Phần 0 · Chuẩn bị › Bài 3</div>
+  <h1>Logcat &amp; Debugger</h1>
+  <p class="lead">Khi app chạy sai, đừng đoán. Hãy đọc nhật ký, hoặc dừng chương trình lại để nhìn tận mắt.</p>
+  <div class="meta"><span class="tag">Chuẩn bị</span><span class="tag">⏱ 75 phút</span></div>
+
+  <div class="goals">
+    <h3>🎯 Sau bài này bạn sẽ</h3>
+    <ul>
+      <li>Giải thích được log đi từ app tới cửa sổ Logcat ra sao, và ghi log đúng mức độ.</li>
+      <li>Lọc được Logcat trong Studio và bằng <code>adb logcat</code>.</li>
+      <li>Đặt breakpoint, breakpoint có điều kiện, Step Over/Into/Out và Evaluate Expression.</li>
+      <li>Đọc stack trace (kể cả <code>Caused by</code>) để tìm đúng dòng gây lỗi.</li>
+      <li>Tự tìm ra 2 lỗi trong một giỏ hàng tính sai tiền.</li>
+    </ul>
+  </div>
+
+  <h2>1. Khái niệm</h2>
+
+  <h3>Vấn đề: chương trình chạy trong bóng tối</h3>
+  <p>Code chạy trên điện thoại, còn bạn ngồi ở máy tính. Khi màn hình hiện số tiền sai hoặc app tự đóng, bạn không nhìn thấy biến nào đang mang giá trị gì. Cách làm tệ nhất là đọc lại code, đoán chỗ sai, sửa thử rồi chạy lại. Mỗi vòng như vậy mất vài phút, và một lần đoán đúng không cho bạn biết <i>vì sao</i> nó sai.</p>
+  <p>Có hai cách nhìn vào chương trình đang chạy. <b>Logcat</b> giống <b>hộp đen máy bay</b>: app ghi lại chuyện đã xảy ra, bạn đọc lại sau. <b>Debugger</b> giống nút <b>tạm dừng video</b>: chương trình đứng yên tại một dòng và bạn soi từng biến. Phép so sánh hộp đen đúng ở chỗ ghi trước, đọc sau; nhưng khác ở chỗ bạn phải tự quyết định ghi cái gì. Cái không ghi thì không có.</p>
+
+  <h3>Cơ chế: một dòng log đi đâu</h3>
+  <p>Khi code gọi <code>Log.d("LogDemo", "…")</code>, thông điệp không in thẳng ra máy tính. Nó được gửi tới dịch vụ ghi log của Android trên thiết bị (<code>logd</code>), nơi giữ các dòng trong một số <b>ring buffer</b> (bộ đệm vòng: đầy thì dòng cũ nhất bị ghi đè). Công cụ <code>adb logcat</code> đọc bộ đệm đó qua adb, và cửa sổ Logcat của Studio làm điều tương tự rồi lọc và tô màu.</p>
+  <figure class="diagram">
+    <svg viewBox="0 0 660 200" width="660" role="img" aria-label="Đường đi của một dòng log từ app qua logd tới Logcat">
+      <defs><marker id="l1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path class="head" d="M0,0 L10,5 L0,10 z"/></marker></defs>
+      <text x="200" y="22" text-anchor="middle" font-weight="700">Thiết bị</text>
+      <rect class="s" x="10" y="34" width="390" height="150" rx="10"/>
+      <rect class="g" x="28" y="80" width="130" height="64" rx="8"/><text x="93" y="107" text-anchor="middle" font-weight="700">App</text><text x="93" y="129" text-anchor="middle" font-size="12">Log.d(tag, msg)</text>
+      <rect class="w" x="228" y="66" width="156" height="92" rx="8"/><text x="306" y="92" text-anchor="middle" font-weight="700">logd</text><text x="306" y="114" text-anchor="middle" font-size="12">ring buffer:</text><text x="306" y="134" text-anchor="middle" font-size="12">main · system · crash</text>
+      <line class="ln" x1="158" y1="112" x2="226" y2="112" marker-end="url(#l1)"/>
+      <rect class="b" x="480" y="80" width="170" height="64" rx="8"/><text x="565" y="107" text-anchor="middle" font-weight="700">adb logcat / Studio</text><text x="565" y="129" text-anchor="middle" font-size="12">lọc, hiển thị</text>
+      <line class="ln" x1="384" y1="112" x2="478" y2="112" marker-end="url(#l1)"/>
+      <text x="565" y="174" text-anchor="middle" font-size="12">Máy tính của bạn</text>
+    </svg>
+    <figcaption><b>Hình 1.</b> Log nằm trên thiết bị; máy tính chỉ đọc. Bộ đệm có giới hạn nên log rất cũ biến mất.</figcaption>
+  </figure>
+  <p>Hai hệ quả thực tế. Thứ nhất, bạn có thể mở Logcat <i>sau khi</i> lỗi đã xảy ra mà vẫn đọc được, miễn chưa bị ghi đè. Thứ hai, ghi quá nhiều (ví dụ trong một vòng lặp chạy hàng nghìn lần) làm trôi mất chính dòng bạn cần, và còn làm app chậm đi.</p>
+
+  <h3>Level và tag</h3>
+  <p>Mỗi dòng log có <b>level</b> (mức độ nghiêm trọng) và <b>tag</b> (nhãn để lọc):</p>
+  <figure class="diagram">
+    <svg viewBox="0 0 640 230" width="640" role="img" aria-label="Năm mức log từ Verbose đến Error">
+      <rect class="s" x="20" y="180" width="110" height="34" rx="6"/><text x="75" y="202" text-anchor="middle" font-weight="700">V Verbose</text><text x="150" y="202" font-size="13">mọi chi tiết vụn vặt</text>
+      <rect class="b" x="20" y="140" width="190" height="34" rx="6"/><text x="115" y="162" text-anchor="middle" font-weight="700">D Debug</text><text x="230" y="162" font-size="13">giá trị biến khi đang phát triển</text>
+      <rect class="g" x="20" y="100" width="270" height="34" rx="6"/><text x="155" y="122" text-anchor="middle" font-weight="700">I Info</text><text x="310" y="122" font-size="13">sự kiện bình thường đáng ghi</text>
+      <rect class="w" x="20" y="60" width="350" height="34" rx="6"/><text x="195" y="82" text-anchor="middle" font-weight="700">W Warn</text><text x="390" y="82" font-size="13">bất thường nhưng vẫn chạy</text>
+      <rect class="bad" x="20" y="20" width="430" height="34" rx="6"/><text x="235" y="42" text-anchor="middle" font-weight="700">E Error</text><text x="470" y="42" font-size="13">đã hỏng việc</text>
+    </svg>
+    <figcaption><b>Hình 2.</b> Càng lên cao càng nghiêm trọng. Lọc <code>level:warn</code> sẽ thấy từ Warn trở lên.</figcaption>
+  </figure>
+  <p>Level không đổi hành vi của app; nó chỉ là thông tin cho người đọc. Quy tắc chọn: thứ bạn chỉ cần khi đang lần một lỗi thì <code>d</code>; một mốc đáng nhớ trong vận hành bình thường thì <code>i</code>; chuyện bất thường mà app tự xử lý được thì <code>w</code>; một thao tác đã thất bại thì <code>e</code>. Nếu mọi thứ đều là Error, Error không còn ý nghĩa.</p>
+  <p>Tag thường là một hằng số theo tính năng hoặc theo class (<code>private const val LOG_TAG = "LogDemo"</code>), để lọc đúng phần bạn quan tâm trong biển log của hệ thống.</p>
+  <figure class="diagram">
+    <svg viewBox="0 0 660 170" width="660" role="img" aria-label="Các phần của một dòng Logcat">
+      <rect class="s" x="5" y="50" width="650" height="44" rx="8"/>
+      <g class="mono" font-size="12.5">
+        <text x="14" y="77">MM-DD hh:mm:ss.sss</text><text x="166" y="77">PID TID</text><text x="262" y="77">LogDemo</text><text x="336" y="77" font-weight="700">W</text><text x="362" y="77">Warn: mạng chậm, đang thử lại</text>
+      </g>
+      <g font-size="12" text-anchor="middle">
+        <text x="78" y="30">① thời gian</text><text x="190" y="128">② tiến trình, luồng</text><text x="290" y="30">③ tag</text><text x="340" y="128">④ level</text><text x="470" y="30">⑤ nội dung</text>
+      </g>
+      <path class="ln" fill="none" d="M78,36 V58 M190,115 V88 M290,36 V58 M340,115 V88 M470,36 V58"/>
+      <text x="330" y="158" text-anchor="middle" font-size="12">Studio và terminal sắp xếp cột hơi khác nhau nhưng cùng thông tin.</text>
+    </svg>
+    <figcaption><b>Hình 3.</b> Các phần của một dòng log. PID là số tiến trình của app, TID là số của luồng (thread) đã ghi.</figcaption>
+  </figure>
+
+  <h3>Cơ chế của debugger</h3>
+  <p>Debugger hoạt động khác hẳn. Studio <b>gắn</b> (attach) vào tiến trình của app qua adb. Khi chương trình chạy tới dòng có <b>breakpoint</b> (điểm dừng), máy ảo Android tạm đình chỉ luồng đó và báo cho Studio. Trong lúc đứng yên, Studio hỏi được giá trị biến, chuỗi lời gọi, thậm chí chạy thử một biểu thức. Chỉ app <b>debuggable</b> mới cho gắn vào như vậy: bản debug thì được, bản release (bài 0.2) thì không, và đó là chủ ý bảo mật.</p>
+  <p>Vì sao không chỉ dùng log? Log trả lời câu hỏi bạn đã nghĩ trước; debugger cho bạn hỏi câu mới ngay tại chỗ. Ngược lại, debugger dừng chương trình nên không hợp với lỗi phụ thuộc thời gian (mạng trả về chậm, hai việc chạy đồng thời) và không dùng được trên máy người dùng. Đó là ranh giới: <b>lỗi tái hiện được trên máy bạn</b> thì debugger; <b>cần biết chuyện đã xảy ra</b> thì log.</p>
+
+  <h2>2. Thực hành từng bước</h2>
+  <h3>A. Ghi và đọc log</h3>
+  <ol class="steps">
+    <li><b>Xem code ghi log</b> của demo <code>0003-logcat</code>. Mỗi nút gọi một hàm của class <code>Log</code>, đồng thời thêm một dòng vào danh sách <code>history</code> để bạn đối chiếu ngay trên màn hình:
+      <div class="code" data-src="course/p0/Lesson0003.kt#log-buttons"><div class="file">course/p0/Lesson0003.kt (trích)</div><pre><code>
+LogButton("Log.v · Verbose (chi tiết vụn vặt)") {
+    Log.v(LOG_TAG, "Verbose: nút vừa được chạm")
+    history.add("V  nút vừa được chạm")
+}
+LogButton("Log.d · Debug (khi phát triển)") {
+    Log.d(LOG_TAG, "Debug: số dòng đã ghi = ${history.size}")
+    history.add("D  số dòng đã ghi")
+}
+LogButton("Log.i · Info (sự kiện bình thường)") {
+    Log.i(LOG_TAG, "Info: người dùng mở giỏ hàng")
+    history.add("I  người dùng mở giỏ hàng")
+}
+LogButton("Log.w · Warn (đáng ngờ)") {
+    Log.w(LOG_TAG, "Warn: mạng chậm, đang thử lại")
+    history.add("W  mạng chậm, đang thử lại")
+}
+LogButton("Log.e · Error kèm stack trace") {
+    try {
+        parsePrice("45k") // cố ý sai: "45k" không phải là số
+    } catch (e: NumberFormatException) {
+        // Truyền e làm tham số thứ 3 để Logcat in cả stack trace
+        Log.e(LOG_TAG, "Error: không đọc được giá", e)
+        history.add("E  không đọc được giá")
+    }
+}
+</code></pre></div>
+      <p>Hai điều đáng chú ý. Nút cuối cố đổi <code>"45k"</code> thành số qua hàm này:</p>
+      <div class="code" data-src="course/p0/Lesson0003.kt#parse-price"><div class="file">course/p0/Lesson0003.kt (trích)</div><pre><code>
+private fun parsePrice(text: String): Int = text.toInt()
+</code></pre></div>
+      <p><code>toInt()</code> ném <code>NumberFormatException</code> vì "45k" không phải số. <code>try/catch</code> "bắt" lỗi đó nên app không chết. Và <code>e</code> được truyền làm <b>tham số thứ ba</b> của <code>Log.e</code>: khi đó Logcat in cả stack trace. Viết <code>Log.e(LOG_TAG, "lỗi: $e")</code> chỉ cho bạn một dòng, mất thông tin "lỗi xảy ra ở đâu".</p>
+    </li>
+    <li><b>Mở Logcat</b> (<kbd>View</kbd> → <kbd>Tool Windows</kbd> → <kbd>Logcat</kbd>, phím <kbd>⌘6</kbd>; phím tắt có thể khác nếu bạn đổi keymap) và gõ vào ô lọc:
+      <table>
+        <tr><th>Bộ lọc</th><th>Ý nghĩa</th></tr>
+        <tr><td><code>package:mine</code></td><td>Chỉ log của app đang mở trong dự án</td></tr>
+        <tr><td><code>tag:LogDemo</code></td><td>Tag có chứa LogDemo</td></tr>
+        <tr><td><code>level:warn</code></td><td>Warn trở lên</td></tr>
+        <tr><td><code>package:mine level:error</code></td><td>Kết hợp nhiều điều kiện</td></tr>
+        <tr><td><code>message:giá</code></td><td>Nội dung có chữ "giá"</td></tr>
+        <tr><td><code>-tag:LogDemo</code></td><td>Dấu <code>-</code> phủ định: mọi tag trừ LogDemo</td></tr>
+        <tr><td><code>age:5m</code></td><td>Chỉ log trong 5 phút gần đây</td></tr>
+        <tr><td><code>is:crash</code>, <code>is:stacktrace</code></td><td>Chỉ crash; hoặc mọi thứ trông giống stack trace</td></tr>
+      </table>
+      <p>Khi bạn cài lại app, tiến trình cũ chết và tiến trình mới ra đời; Studio chèn dòng <code>PROCESS ENDED</code> / <code>PROCESS STARTED</code> để bạn không lẫn log của hai lần chạy.</p>
+    </li>
+    <li><b>Hoặc dùng terminal.</b> Hữu ích khi không mở Studio, khi cần lưu log gửi người khác, hay khi chạy trên CI:
+      <div class="code terminal"><div class="file">Terminal</div><pre><code>
+adb logcat -c                          # xóa log cũ
+adb logcat -s LogDemo                  # chỉ tag LogDemo
+adb logcat "*:E"                       # mọi tag, từ Error trở lên
+adb logcat -d -s LogDemo &gt; log.txt     # -d: in ra rồi thoát, lưu vào file
+adb logcat --pid=$(adb shell pidof -s com.example.myapplication)   # chỉ tiến trình app
+adb logcat -b crash -d                 # chỉ bộ đệm crash
+      </code></pre></div>
+      <p>Cú pháp <code>TAG:LEVEL</code> đặt mức tối thiểu cho từng tag, còn <code>*:S</code> (silent) tắt mọi tag khác; <code>-s</code> là cách viết tắt của ý đó. Dấu nháy quanh <code>"*:E"</code> là để zsh không coi <code>*</code> là tên file.</p>
+    </li>
+  </ol>
+  <div class="callout warn"><span class="title">⚠️ Chú ý</span>Không bao giờ log mật khẩu, token hay thông tin cá nhân. Người có quyền truy cập thiết bị qua adb đọc được log, và log hay bị đính kèm vào báo lỗi. Cũng nhớ rằng lời gọi <code>Log.d</code> <i>không tự biến mất</i> trong bản release: nếu muốn loại bỏ phải cấu hình R8 hoặc tự kiểm tra cờ debug.</div>
+
+  <h3>B. Dùng debugger bắt lỗi giỏ hàng</h3>
+  <p>Giỏ hàng có 90.000 (cà phê 45.000 × 2) + 75.000 (bánh mì 25.000 × 3) + 35.000 (trà sữa) = <b>200.000 đ</b>. Đơn từ 200.000 đ được miễn ship, nên tổng phải là <b>200.000 đ</b>. Nhưng app tính ra <b>195.000 đ</b>. Vì sao? Hai hàm sau <b>có lỗi cố ý</b>; đừng đọc kỹ để đoán, hãy để debugger chỉ cho bạn.</p>
+  <div class="code" data-src="course/p0/Lesson0003.kt#calculate-subtotal"><div class="file">course/p0/Lesson0003.kt (trích)</div><pre><code>
+// Hai hàm dưới đây có lỗi CỐ Ý để bạn tập debug.
+internal fun calculateSubtotal(items: List&lt;CartItem&gt;): Int {
+    var sum = 0
+    for (i in 0 until items.size - 1) {
+        val item = items[i]
+        sum += item.price * item.quantity
+    }
+    return sum
+}
+
+internal fun shippingFee(subtotal: Int): Int {
+    return if (subtotal &gt; FREE_SHIP_FROM) 0 else SHIP_FEE
+}
+</code></pre></div>
+  <p>Và đây là nơi chúng được gọi, khi bạn bấm <b>Tính tổng</b>:</p>
+  <div class="code" data-src="course/p0/Lesson0003.kt#cart-click"><div class="file">course/p0/Lesson0003.kt (trích)</div><pre><code>
+onClick = {
+    val subtotal = calculateSubtotal(sampleCart)
+    val ship = shippingFee(subtotal)
+    result = "Tiền hàng: $subtotal đ\nPhí ship: $ship đ\nTổng: ${subtotal + ship} đ"
+},
+</code></pre></div>
+  <ol class="steps">
+    <li><b>Đặt breakpoint:</b> bấm vào lề trái, cạnh dòng <code>sum += item.price * item.quantity</code>. Chấm đỏ xuất hiện (phím tắt <kbd>⌘F8</kbd>). Chọn đúng dòng này vì nó chạy một lần cho mỗi món: đếm số lần dừng là biết có bao nhiêu món được cộng.</li>
+    <li><b>Chạy ở chế độ Debug</b> bằng nút 🐞. Nếu app đang chạy sẵn, dùng <kbd>Run</kbd> → <kbd>Attach Debugger to Android Process</kbd>, không cần cài lại. Trong app, mở <b>Bài 0.3 · Debug giỏ hàng tính sai</b> rồi bấm <b>Tính tổng</b>.</li>
+    <li><b>Quan sát</b> khi chương trình dừng. Dưới đây là sơ đồ lần dừng thứ hai; giá trị biến suy ra trực tiếp từ dữ liệu giỏ hàng:
+      <figure class="diagram">
+        <svg viewBox="0 0 660 320" width="660" role="img" aria-label="Sơ đồ cửa sổ debugger với dòng đang dừng, nút điều khiển, frames và variables">
+          <rect class="s" x="5" y="5" width="650" height="310" rx="10"/>
+          <rect class="b" x="30" y="78" width="610" height="24"/>
+          <g class="mono" font-size="13">
+            <text x="50" y="35">for (i in 0 until items.size - 1) {</text>
+            <text x="81" y="65">val item = items[i]</text>
+            <text x="81" y="95">sum += item.price * item.quantity</text>
+            <text x="50" y="125">}</text>
+          </g>
+          <circle class="bad" cx="30" cy="90" r="8"/>
+          <text x="430" y="95" font-size="12">① dòng đang dừng (chưa chạy)</text>
+          <line class="ln" x1="5" y1="142" x2="655" y2="142"/>
+          <text x="20" y="165" font-weight="700" font-size="13">② Điều khiển:  ▶ Resume   ⤵ Step Over   ↓ Step Into   ↑ Step Out</text>
+          <line class="ln" x1="5" y1="180" x2="655" y2="180"/>
+          <line class="ln" x1="300" y1="180" x2="300" y2="315"/>
+          <text x="20" y="202" font-weight="700" font-size="13">③ Frames (ai gọi ai)</text>
+          <rect class="g" x="14" y="212" width="276" height="24" rx="4"/>
+          <g class="mono" font-size="12">
+            <text x="20" y="229">calculateSubtotal</text>
+            <text x="20" y="254">lambda onClick của nút</text>
+            <text x="20" y="279">… code của Compose / Android</text>
+            <text x="318" y="229">items = list, size = 3</text>
+            <text x="318" y="254">sum = 90000</text>
+            <text x="318" y="279">i = 1</text>
+            <text x="318" y="304">item = CartItem(name=Bánh mì, …)</text>
+          </g>
+          <text x="318" y="202" font-weight="700" font-size="13">④ Variables</text>
+        </svg>
+        <figcaption><b>Hình 4.</b> Sơ đồ cửa sổ Debug: dòng tô sáng là dòng <i>sắp</i> chạy. Tên khung trong Frames do trình biên dịch đặt nên có thể trông dài hơn.</figcaption>
+      </figure>
+      <table>
+        <tr><th>Nút</th><th>Phím (macOS)</th><th>Tác dụng</th></tr>
+        <tr><td>Step Over</td><td><kbd>F8</kbd></td><td>Chạy hết dòng hiện tại, dừng ở dòng kế</td></tr>
+        <tr><td>Step Into</td><td><kbd>F7</kbd></td><td>Chui vào bên trong hàm được gọi ở dòng này</td></tr>
+        <tr><td>Step Out</td><td><kbd>⇧F8</kbd></td><td>Chạy nốt hàm hiện tại rồi quay ra nơi gọi</td></tr>
+        <tr><td>Resume</td><td><kbd>⌥⌘R</kbd></td><td>Chạy tiếp tới breakpoint kế</td></tr>
+        <tr><td>Evaluate Expression</td><td><kbd>⌥F8</kbd></td><td>Gõ biểu thức bất kỳ và tính ngay</td></tr>
+      </table>
+      <p>Bấm Resume liên tục và đếm: vòng lặp chỉ dừng <b>2 lần</b> (i = 0, 1) dù có <b>3 món</b>. Đó là bằng chứng đầu tiên. Trên máy Mac laptop, phím F7/F8 có thể cần giữ thêm <kbd>fn</kbd>.</p>
+    </li>
+    <li><b>Evaluate Expression:</b> khi đang dừng, nhấn <kbd>⌥F8</kbd> và thử lần lượt <code>items.size - 1</code> (ra 2), <code>items.lastIndex</code> (cũng ra 2), <code>(0 until items.size - 1).toList()</code> (ra [0, 1]). <code>until</code> vốn đã loại số cuối; trừ thêm 1 là mất món cuối. Đây là kiểu lỗi <b>off-by-one</b> (lệch một đơn vị) kinh điển.</li>
+    <li><b>Breakpoint có điều kiện:</b> chuột phải vào chấm đỏ, ô <b>Condition</b> nhập <code>item.name == "Trà sữa"</code>. Chương trình chỉ dừng khi điều kiện đúng. Ở đây nó <b>không bao giờ dừng</b>: món Trà sữa chưa từng được xử lý. Điều kiện rất có ích khi danh sách có hàng trăm phần tử và chỉ một phần tử gây lỗi. Đổi lại, debugger phải kiểm tra điều kiện ở mỗi lần đi qua nên chạy chậm hơn hẳn.</li>
+    <li><b>Sửa, rồi tính lại.</b> Sau khi sửa vòng lặp, kết quả là 230.000 đ, <i>vẫn sai</i>. Một lỗi che mất lỗi kia. Đặt breakpoint ở dòng <code>val ship = shippingFee(subtotal)</code>, xem <code>subtotal</code>, rồi Step Into và Evaluate <code>subtotal &gt; FREE_SHIP_FROM</code>.
+      <details><summary>Xem lời giải 2 lỗi</summary>
+        <div class="compare">
+          <div class="bad-side"><div class="label">❌ Sai</div><div class="code"><pre><code>
+for (i in 0 until items.size - 1)
+
+subtotal &gt; FREE_SHIP_FROM
+          </code></pre></div><p>Bỏ sót món cuối; đơn đúng 200.000 đ không được miễn ship.</p></div>
+          <div class="good-side"><div class="label">✅ Đúng</div><div class="code"><pre><code>
+for (i in items.indices)
+
+subtotal &gt;= FREE_SHIP_FROM
+          </code></pre></div><p>Duyệt đủ mọi phần tử; "từ 200.000" bao gồm cả 200.000.</p></div>
+        </div>
+      </details>
+    </li>
+  </ol>
+  <div class="callout tip"><span class="title">✅ Mẹo</span><kbd>⇧</kbd> + bấm vào lề tạo <b>logging breakpoint</b>: in thông tin ra cửa sổ Debug mà không dừng chương trình, không cần thêm <code>Log.d</code> rồi build lại. Trong <b>Run → View Breakpoints</b> bạn còn thêm được <b>exception breakpoint</b>, dừng ngay tại chỗ một loại exception được ném.</div>
+
+  <h3>C. Đọc stack trace khi app crash</h3>
+  <p><b>Stack trace</b> là "chuỗi ai gọi ai" tại lúc lỗi xảy ra: dòng trên cùng là nơi lỗi phát sinh, các dòng dưới là những người gọi, ngược dần về điểm bắt đầu. Khi một exception không ai bắt, Android ghi dòng <code>FATAL EXCEPTION</code> kèm stack trace (tag <code>AndroidRuntime</code>) rồi kết thúc tiến trình.</p>
+  <p>Lỗi thật hay bị "gói" nhiều lớp. Ví dụ đoạn code bắt <code>NumberFormatException</code> rồi ném tiếp một lỗi dễ hiểu hơn, giữ lỗi cũ làm nguyên nhân:</p>
+  <div class="code"><div class="file">Ví dụ thử nghiệm (unit test)</div><pre><code>
+private fun parsePrice(text: String): Int = text.toInt()
+
+private fun loadCart() {
+    try {
+        parsePrice("45k")
+    } catch (e: NumberFormatException) {
+        throw IllegalStateException("Không tải được giỏ hàng", e)
+    }
+}
+  </code></pre></div>
+  <p>Chạy nó trong một unit test trên máy tính và in stack trace, kết quả thật là (rút gọn phần giữa bằng <code>…</code>):</p>
+  <div class="code terminal"><div class="file">Kết quả chạy trên JVM</div><pre><code>
+java.lang.IllegalStateException: Không tải được giỏ hàng
+	at com.example.myapplication.course.p0.TraceTestKt.loadCart(TraceTest.kt:11)
+	…
+	at com.example.myapplication.course.p0.TraceTest.trace(TraceTest.kt:18)
+	at java.base/jdk.internal.reflect.NativeMethodAccessorImpl.invoke0(Native Method)
+	…
+Caused by: java.lang.NumberFormatException: For input string: "45k"
+	at java.base/java.lang.NumberFormatException.forInputString(NumberFormatException.java:67)
+	at java.base/java.lang.Integer.parseInt(Integer.java:668)
+	at java.base/java.lang.Integer.parseInt(Integer.java:786)
+	at com.example.myapplication.course.p0.TraceTestKt.parsePrice(TraceTest.kt:5)
+	at com.example.myapplication.course.p0.TraceTestKt.loadCart(TraceTest.kt:9)
+	... 48 more
+  </code></pre></div>
+  <p>Đọc như sau. Dòng đầu cho biết <i>cái gì</i> hỏng ở tầng cao. Khối <code>Caused by</code> cho biết <i>vì sao</i>: chuỗi "45k" không đổi thành số được. Trong khối đó, mấy dòng trên cùng là code của thư viện Java; dòng đầu tiên thuộc package của bạn (<code>TraceTest.kt:5</code>, hàm <code>parsePrice</code>) là chỗ cần mở. <code>... 48 more</code> nghĩa là phần còn lại trùng với khối trên nên được lược đi. Trên thiết bị, Logcat thêm tiền tố thời gian, tag và level trước mỗi dòng, và đường dẫn class thư viện khác đi, nhưng cấu trúc giống hệt.</p>
+  <figure class="diagram">
+    <svg viewBox="0 0 660 210" width="660" role="img" aria-label="Thứ tự đọc stack trace">
+      <rect class="bad" x="20" y="10" width="420" height="40" rx="8"/><text x="230" y="35" text-anchor="middle">Loại exception + thông báo</text><text x="460" y="35" font-weight="700">① CÁI GÌ hỏng</text>
+      <rect class="w" x="20" y="60" width="420" height="40" rx="8"/><text x="230" y="85" text-anchor="middle">Caused by: … (xem khối CUỐI)</text><text x="460" y="85" font-weight="700">② nguyên nhân gốc</text>
+      <rect class="s" x="20" y="110" width="420" height="40" rx="8"/><text x="230" y="135" text-anchor="middle">at java.lang… (code thư viện)</text><text x="460" y="135">③ lướt qua</text>
+      <rect class="g" x="20" y="160" width="420" height="40" rx="8"/><text x="230" y="185" text-anchor="middle">at com.example.myapplication…(File.kt:dòng)</text><text x="460" y="185" font-weight="700">④ Ở ĐÂU: mở dòng này</text>
+    </svg>
+    <figcaption><b>Hình 5.</b> Nếu có nhiều <code>Caused by</code>, khối cuối cùng là gốc; trong đó tìm dòng đầu tiên thuộc package của bạn. Trong Studio, bấm vào tên file để nhảy tới đúng dòng.</figcaption>
+  </figure>
+
+  <h2>3. Chạy thử</h2>
+  <div class="code terminal"><div class="file">Terminal</div><pre><code>
+./gradlew installDebug
+adb shell am start -S -n com.example.myapplication/.MainActivity --es demo 0003-logcat
+# demo thứ hai:
+adb shell am start -S -n com.example.myapplication/.MainActivity --es demo 0003-debugger
+  </code></pre></div>
+  <p>Tùy chọn <code>-S</code> tắt app trước khi mở lại, để extra <code>demo</code> mới có hiệu lực.</p>
+  <div class="phones">
+    <figure class="phone-wrap">
+      <div class="phone"><img src="../assets/img/0003-logcat.png" alt="Màn hình demo Logcat với năm nút ghi log và bộ đếm số dòng"></div>
+      <figcaption><b>Hình 6.</b> <code>0003-logcat</code>: mỗi nút ghi một mức log.</figcaption>
+    </figure>
+    <figure class="phone-wrap">
+      <div class="phone"><img src="../assets/img/0003-debugger.png" alt="Màn hình demo giỏ hàng ba món với nút Tính tổng và nút Log"></div>
+      <figcaption><b>Hình 7.</b> <code>0003-debugger</code>: giỏ hàng có lỗi cố ý.</figcaption>
+    </figure>
+  </div>
+  <p><b>Thử nghiệm 1:</b> mở <code>0003-logcat</code>, lọc <code>tag:LogDemo</code>, bấm lần lượt năm nút. Bạn sẽ thấy năm mức V, D, I, W, E; riêng dòng E kèm nhiều dòng stack trace bên dưới, trong đó có hàm <code>parsePrice</code>. Đổi ô lọc thành <code>tag:LogDemo level:warn</code>: chỉ còn W và E.</p>
+  <p><b>Thử nghiệm 2:</b> ở màn giỏ hàng bấm nút <b>Log</b>, rồi chạy <code>adb logcat -d -s CartDemo</code>. Khi lỗi vòng lặp chưa sửa, bạn sẽ thấy dòng Debug in cả giỏ, dòng Warn với <code>subtotal = 165000, số món = 3</code>, và dòng Error <code>Sai tiền hàng! mong đợi 200000, nhận 165000</code>. Để ý: dòng Error này tự phát hiện lỗi nhờ so sánh với <code>sumOf</code>, một kỹ thuật hữu ích khi bạn có hai cách tính cùng một kết quả.</p>
+
+  <h2>4. Lỗi thường gặp</h2>
+  <details class="error"><summary>Logcat trống trơn hoặc toàn log lạ</summary><p>Chọn sai thiết bị hoặc tiến trình trong thanh chọn của Logcat, ô lọc còn điều kiện cũ, hoặc level đang quá cao. Xóa ô lọc, chọn lại thiết bị, thử <code>package:mine</code>.</p></details>
+  <details class="error"><summary>Breakpoint không dừng</summary><p>Bạn bấm Run thay vì Debug; code chưa chạy tới (chưa bấm nút); hoặc app trên máy cũ hơn code đang xem (cài lại bằng 🐞). Cũng kiểm tra breakpoint có đang bị tắt hay có điều kiện luôn sai không.</p></details>
+  <details class="error"><summary>Chấm đỏ bị gạch chéo hoặc có dấu cảnh báo</summary><p>Dòng đó không sinh ra lệnh chạy được (dòng trống, khai báo, comment) hoặc code chưa được nạp. Đặt ở một dòng có lệnh thật.</p></details>
+  <details class="error"><summary>App "đơ" hoặc hiện hộp thoại "isn't responding" khi đang debug</summary><p>Bạn đang dừng ở <b>main thread</b> (luồng vẽ giao diện) nên app không xử lý được thao tác chạm; sau vài giây Android tưởng app treo (<b>ANR</b>, Application Not Responding). Khi debug thì bình thường: bấm Resume, hoặc chọn Wait.</p></details>
+  <details class="error"><summary>Debugger đứng ở dòng lạ, số dòng lệch với code</summary><p>APK trên thiết bị được build từ mã cũ. Build và cài lại. Số dòng trong stack trace cũng lệch vì lý do này.</p></details>
+  <details class="error"><summary>Log của chính mình không thấy sau một lúc</summary><p>Bộ đệm vòng đã ghi đè, hoặc app log quá nhiều. Dùng <code>adb logcat -c</code> rồi tái hiện lại ngay, hoặc ghi ra file bằng <code>adb logcat &gt; log.txt</code> trong khi tái hiện.</p></details>
+
+  <h2>5. Bài tập</h2>
+  <div class="exercise"><div class="lv">Dễ</div><p>Chỉ hiển thị Warn và Error của tag <code>LogDemo</code>, cả trong Studio lẫn terminal.</p>
+    <details><summary>Gợi ý / lời giải</summary><p>Studio: <code>tag:LogDemo level:warn</code>.</p><div class="code terminal"><pre><code>
+adb logcat -s LogDemo:W
+    </code></pre></div><p>Đạt khi bấm cả năm nút mà chỉ thấy hai mức W và E.</p></details>
+  </div>
+  <div class="exercise"><div class="lv">Trung bình</div><p>Chỉ dùng debugger, không thêm log: khi nút <b>Tính tổng</b> chạy, <code>subtotal</code> và <code>ship</code> có giá trị gì trước khi sửa lỗi? Sau khi chỉ sửa lỗi vòng lặp thì sao?</p>
+    <details><summary>Gợi ý / lời giải</summary><p>Đặt breakpoint ở dòng <code>result = …</code> trong <code>onClick</code>. Trước khi sửa: <code>subtotal = 165000</code>, <code>ship = 30000</code>, Evaluate <code>subtotal + ship</code> ra <code>195000</code>. Chỉ sửa vòng lặp: <code>subtotal = 200000</code>, <code>ship</code> vẫn <code>30000</code>, tổng <code>230000</code>.</p></details>
+  </div>
+  <div class="exercise"><div class="lv">Khó</div><p>Sửa hai lỗi, nhưng trước đó hãy viết unit test (chạy trên máy tính, không cần máy ảo) <i>bắt được</i> cả hai lỗi, để chúng không quay lại.</p>
+    <details><summary>Gợi ý / lời giải</summary><p>Gợi ý: hai hàm khai là <code>internal</code> nên test cùng module gọi được. Với phí ship, hãy thử đúng giá trị biên 200.000 và ngay dưới nó.</p><div class="code"><div class="file">app/src/test/java/com/example/myapplication/course/p0/CartTest.kt</div><pre><code>
+package com.example.myapplication.course.p0
+
+import org.junit.Assert.assertEquals
+import org.junit.Test
+
+class CartTest {
+    @Test
+    fun subtotal_includesLastItem() {
+        val cart = listOf(CartItem("A", 10_000, 1), CartItem("B", 20_000, 2))
+        assertEquals(50_000, calculateSubtotal(cart))
+    }
+
+    @Test
+    fun shipping_isFreeAtThreshold() {
+        assertEquals(0, shippingFee(200_000))
+        assertEquals(30_000, shippingFee(199_999))
+    }
+}
+    </code></pre></div>
+      <div class="code terminal"><pre><code>
+./gradlew :app:testDebugUnitTest --tests "com.example.myapplication.course.p0.CartTest"
+      </code></pre></div>
+      <p>Trước khi sửa, kết quả thật là:</p>
+      <div class="code terminal"><pre><code>
+CartTest &gt; subtotal_includesLastItem FAILED
+    java.lang.AssertionError at CartTest.kt:10
+
+CartTest &gt; shipping_isFreeAtThreshold FAILED
+    java.lang.AssertionError at CartTest.kt:15
+      </code></pre></div>
+      <p>Sửa xong, lệnh kết thúc bằng <code>BUILD SUCCESSFUL</code>. Vòng lặp còn viết gọn hơn được: <code>items.sumOf { it.price * it.quantity }</code>, và khi đó không còn chỗ cho lỗi off-by-one. Làm xong hãy hoàn tác phần sửa lỗi để demo vẫn khớp bài học.</p></details>
+  </div>
+
+  <h2>6. Tự kiểm tra</h2>
+  <ul class="checklist">
+    <li><label><input type="checkbox"> Tôi giải thích được log nằm ở đâu và vì sao log cũ biến mất.</label></li>
+    <li><label><input type="checkbox"> Tôi chọn đúng level và lọc được Logcat theo tag, level, package.</label></li>
+    <li><label><input type="checkbox"> Tôi phân biệt được Step Over, Step Into, Step Out.</label></li>
+    <li><label><input type="checkbox"> Tôi đặt được breakpoint có điều kiện và dùng Evaluate Expression.</label></li>
+    <li><label><input type="checkbox"> Nhìn stack trace có Caused by, tôi chỉ ra được nguyên nhân gốc và dòng code cần mở.</label></li>
+    <li><label><input type="checkbox"> Tôi biết khi nào dùng log, khi nào dùng debugger.</label></li>
+  </ul>
+
+  <div class="pager" id="pager"></div>
+</main>
+<script src="../assets/course.js"></script>
+</body>
+</html>

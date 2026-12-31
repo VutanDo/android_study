@@ -1,0 +1,1361 @@
+{
+ "0108-args": {
+  "steps": [
+   [
+    "sleep",
+    1
+   ],
+   [
+    "tapText",
+    "Chuột không dây"
+   ],
+   [
+    "sleep",
+    1.5
+   ],
+   [
+    "key",
+    "BACK"
+   ],
+   [
+    "sleep",
+    1
+   ],
+   [
+    "tapText",
+    "Đèn bàn LED"
+   ],
+   [
+    "sleep",
+    1.5
+   ]
+  ]
+ },
+ "0103-lifecycle": {
+  "steps": [
+   [
+    "sleep",
+    1
+   ],
+   [
+    "tapText",
+    "remember: 0"
+   ],
+   [
+    "tapText",
+    "remember: 1"
+   ],
+   [
+    "tapText",
+    "saveable: 0"
+   ],
+   [
+    "tapText",
+    "saveable: 1"
+   ],
+   [
+    "sleep",
+    1
+   ],
+   [
+    "rotate",
+    1
+   ],
+   [
+    "sleep",
+    2.5
+   ],
+   [
+    "rotate",
+    0
+   ],
+   [
+    "sleep",
+    2
+   ]
+  ]
+ },
+ "0104-click-area": {
+  "steps": [
+   [
+    "sleep",
+    1
+   ],
+   [
+    "tapText",
+    "A đã bấm 0 lần"
+   ],
+   [
+    "sleep",
+    1
+   ],
+   [
+    "tapText",
+    "B đã bấm 0 lần"
+   ],
+   [
+    "sleep",
+    1.5
+   ]
+  ]
+ },
+ "0105-list-state": {
+  "steps": [
+   [
+    "sleep",
+    1
+   ],
+   [
+    "tapText",
+    "Thêm (sai)"
+   ],
+   [
+    "tapText",
+    "Thêm (sai)"
+   ],
+   [
+    "sleep",
+    1
+   ],
+   [
+    "tapText",
+    "Thêm (gán mới)"
+   ],
+   [
+    "tapText",
+    "Thêm (stateList)"
+   ],
+   [
+    "sleep",
+    1.5
+   ]
+  ]
+ },
+ "0105-form": {
+  "steps": [
+   [
+    "sleep",
+    1
+   ],
+   [
+    "tapText",
+    "Xóa form"
+   ],
+   [
+    "tapText",
+    "Tạo tài khoản"
+   ],
+   [
+    "sleep",
+    1.5
+   ],
+   [
+    "tapText",
+    "Họ tên"
+   ],
+   [
+    "text",
+    "Minh Anh"
+   ],
+   [
+    "tapText",
+    "Email"
+   ],
+   [
+    "text",
+    "anh@vidu.com"
+   ],
+   [
+    "key",
+    "BACK"
+   ],
+   [
+    "sleep",
+    1.5
+   ]
+  ]
+ },
+ "0106-theme-switch": {
+  "steps": [
+   [
+    "sleep",
+    1
+   ],
+   [
+    "tapText",
+    "Giao diện tối"
+   ],
+   [
+    "sleep",
+    1.5
+   ],
+   [
+    "tapText",
+    "Màu động"
+   ],
+   [
+    "sleep",
+    1.5
+   ],
+   [
+    "tapText",
+    "Giao diện tối"
+   ],
+   [
+    "sleep",
+    1.5
+   ]
+  ]
+ },
+ "0106-insets": {
+  "steps": [
+   [
+    "sleep",
+    1
+   ],
+   [
+    "tapText",
+    "Áp safeDrawingPadding()"
+   ],
+   [
+    "sleep",
+    2
+   ],
+   [
+    "tapText",
+    "Áp safeDrawingPadding()"
+   ],
+   [
+    "sleep",
+    1.5
+   ]
+  ]
+ },
+ "0107-contacts": {
+  "steps": [
+   [
+    "sleep",
+    1
+   ],
+   [
+    "swipe",
+    540,
+    1800,
+    540,
+    700,
+    500
+   ],
+   [
+    "sleep",
+    1
+   ],
+   [
+    "swipe",
+    540,
+    1800,
+    540,
+    700,
+    500
+   ],
+   [
+    "sleep",
+    1
+   ],
+   [
+    "tapText",
+    "Lên đầu"
+   ],
+   [
+    "sleep",
+    2
+   ]
+  ]
+ },
+ "0107-keys": {
+  "steps": [
+   [
+    "sleep",
+    1.5
+   ],
+   [
+    "tapText",
+    "Chèn lên đầu"
+   ],
+   [
+    "sleep",
+    1.5
+   ],
+   [
+    "swipe",
+    810,
+    700,
+    810,
+    1100,
+    400
+   ],
+   [
+    "sleep",
+    1.5
+   ]
+  ]
+ },
+ "0107-select-delete": {
+  "steps": [
+   [
+    "sleep",
+    1
+   ],
+   [
+    "tapText",
+    "Công việc số 6"
+   ],
+   [
+    "sleep",
+    1
+   ],
+   [
+    "tapText",
+    "Xóa mục đã chọn"
+   ],
+   [
+    "sleep",
+    2
+   ]
+  ]
+ },
+ "0201-todo-udf": {
+  "steps": [
+   [
+    "sleep",
+    1
+   ],
+   [
+    "tapText",
+    "Việc mới"
+   ],
+   [
+    "text",
+    "Hoc Flow"
+   ],
+   [
+    "tapText",
+    "Thêm"
+   ],
+   [
+    "sleep",
+    2.5
+   ]
+  ]
+ },
+ "0202-cancel": {
+  "steps": [
+   [
+    "sleep",
+    2.5
+   ],
+   [
+    "tapText",
+    "Chạy lại"
+   ],
+   [
+    "tapText",
+    "Hủy"
+   ],
+   [
+    "sleep",
+    3
+   ]
+  ]
+ },
+ "0203-search": {
+  "steps": [
+   [
+    "sleep",
+    1
+   ],
+   [
+    "tapText",
+    "Tên món"
+   ],
+   [
+    "key",
+    "MOVE_END"
+   ],
+   [
+    "text",
+    " phe"
+   ],
+   [
+    "sleep",
+    2
+   ],
+   [
+    "tapText",
+    "Chỉ món còn hàng"
+   ],
+   [
+    "sleep",
+    1.5
+   ]
+  ]
+ },
+ "0204-tasks": {
+  "steps": [
+   [
+    "sleep",
+    1
+   ],
+   [
+    "tapText",
+    "Việc mới"
+   ],
+   [
+    "text",
+    "Hoc Room"
+   ],
+   [
+    "tapText",
+    "Thêm"
+   ],
+   [
+    "sleep",
+    1.5
+   ],
+   [
+    "tapText",
+    "Xóa Hoc Room"
+   ],
+   [
+    "sleep",
+    1.5
+   ]
+  ]
+ },
+ "0206-posts": {
+  "steps": [
+   [
+    "sleep",
+    1
+   ],
+   [
+    "tapText",
+    "Lỗi 500"
+   ],
+   [
+    "sleep",
+    1.5
+   ],
+   [
+    "tapText",
+    "Mất mạng"
+   ],
+   [
+    "sleep",
+    1.5
+   ],
+   [
+    "tapText",
+    "JSON hỏng"
+   ],
+   [
+    "sleep",
+    1.5
+   ],
+   [
+    "tapText",
+    "Thành công"
+   ],
+   [
+    "sleep",
+    1.5
+   ]
+  ]
+ },
+ "0207-hilt-cafe": {
+  "steps": [
+   [
+    "sleep",
+    1
+   ],
+   [
+    "tapText",
+    "Thêm trà đào"
+   ],
+   [
+    "sleep",
+    1
+   ],
+   [
+    "tapText",
+    "Thêm cà phê sữa"
+   ],
+   [
+    "sleep",
+    2
+   ]
+  ]
+ },
+ "0208-sync": {
+  "steps": [
+   [
+    "sleep",
+    1
+   ],
+   [
+    "tapText",
+    "Đồng bộ ngay"
+   ],
+   [
+    "sleep",
+    8
+   ]
+  ]
+ },
+ "0210-final": {
+  "steps": [
+   [
+    "sleep",
+    2
+   ],
+   [
+    "swipe",
+    540,
+    700,
+    540,
+    1800,
+    300
+   ],
+   [
+    "sleep",
+    2
+   ],
+   [
+    "tapText",
+    "Thư viện thành phố mở cửa đến 22 giờ"
+   ],
+   [
+    "sleep",
+    1
+   ],
+   [
+    "tapText",
+    "Yêu thích"
+   ],
+   [
+    "sleep",
+    1
+   ],
+   [
+    "key",
+    "BACK"
+   ],
+   [
+    "sleep",
+    1
+   ],
+   [
+    "tapText",
+    "Yêu thích"
+   ],
+   [
+    "sleep",
+    2
+   ],
+   [
+    "tapText",
+    "Thư viện thành phố mở cửa đến 22 giờ"
+   ],
+   [
+    "sleep",
+    1
+   ],
+   [
+    "tapText",
+    "Bỏ yêu thích"
+   ],
+   [
+    "sleep",
+    1
+   ],
+   [
+    "key",
+    "BACK"
+   ],
+   [
+    "sleep",
+    1
+   ],
+   [
+    "tapText",
+    "Tất cả"
+   ],
+   [
+    "sleep",
+    1
+   ]
+  ]
+ },
+ "0303-donut": {
+  "steps": [
+   [
+    "sleep",
+    1.5
+   ],
+   [
+    "tapText",
+    "Ăn uống"
+   ],
+   [
+    "sleep",
+    1.2
+   ],
+   [
+    "tapText",
+    "Đổi tháng"
+   ],
+   [
+    "sleep",
+    1.5
+   ],
+   [
+    "tapText",
+    "Đổi tháng"
+   ],
+   [
+    "sleep",
+    1.5
+   ]
+  ]
+ },
+ "0303-swipe": {
+  "steps": [
+   [
+    "sleep",
+    1
+   ],
+   [
+    "swipe",
+    450,
+    800,
+    620,
+    800,
+    900
+   ],
+   [
+    "sleep",
+    1.5
+   ],
+   [
+    "swipe",
+    400,
+    800,
+    800,
+    800,
+    90
+   ],
+   [
+    "sleep",
+    1.5
+   ],
+   [
+    "swipe",
+    700,
+    800,
+    250,
+    800,
+    90
+   ],
+   [
+    "sleep",
+    1.5
+   ],
+   [
+    "tapText",
+    "Lưu"
+   ],
+   [
+    "sleep",
+    1.5
+   ]
+  ]
+ },
+ "0303-shared": {
+  "steps": [
+   [
+    "sleep",
+    1
+   ],
+   [
+    "tapText",
+    "Trà đào"
+   ],
+   [
+    "sleep",
+    1.5
+   ],
+   [
+    "tapText",
+    "+"
+   ],
+   [
+    "sleep",
+    0.5
+   ],
+   [
+    "tapText",
+    "+"
+   ],
+   [
+    "sleep",
+    1
+   ],
+   [
+    "key",
+    "BACK"
+   ],
+   [
+    "sleep",
+    1.5
+   ]
+  ]
+ },
+ "0304-paging": {
+  "steps": [
+   [
+    "sleep",
+    1.5
+   ],
+   [
+    "tapText",
+    "Lỗi trang sau"
+   ],
+   [
+    "swipe",
+    540,
+    2000,
+    540,
+    400,
+    120
+   ],
+   [
+    "swipe",
+    540,
+    2000,
+    540,
+    400,
+    120
+   ],
+   [
+    "swipe",
+    540,
+    2000,
+    540,
+    400,
+    120
+   ],
+   [
+    "swipe",
+    540,
+    2000,
+    540,
+    400,
+    120
+   ],
+   [
+    "swipe",
+    540,
+    2000,
+    540,
+    400,
+    120
+   ],
+   [
+    "sleep",
+    1.5
+   ],
+   [
+    "tapText",
+    "Lỗi trang sau"
+   ],
+   [
+    "tapText",
+    "Thử lại"
+   ],
+   [
+    "sleep",
+    2
+   ]
+  ]
+ },
+ "0205-settings": {
+  "steps": [
+   [
+    "sleep",
+    1
+   ],
+   [
+    "tap",
+    962,
+    521
+   ],
+   [
+    "sleep",
+    1
+   ],
+   [
+    "tapText",
+    "Lớn"
+   ],
+   [
+    "sleep",
+    1
+   ],
+   [
+    "tapText",
+    "Khách"
+   ],
+   [
+    "key",
+    "MOVE_END"
+   ],
+   [
+    "key",
+    "DEL"
+   ],
+   [
+    "key",
+    "DEL"
+   ],
+   [
+    "key",
+    "DEL"
+   ],
+   [
+    "key",
+    "DEL"
+   ],
+   [
+    "key",
+    "DEL"
+   ],
+   [
+    "key",
+    "DEL"
+   ],
+   [
+    "text",
+    "Lan"
+   ],
+   [
+    "tapText",
+    "Lưu tên"
+   ],
+   [
+    "sleep",
+    1.5
+   ],
+   [
+    "tapText",
+    "Vừa"
+   ],
+   [
+    "tap",
+    962,
+    521
+   ],
+   [
+    "sleep",
+    1
+   ]
+  ]
+ },
+ "0301-after": {
+  "steps": [
+   [
+    "sleep",
+    1.5
+   ],
+   [
+    "tapText",
+    "Yêu thích Git không sợ"
+   ],
+   [
+    "sleep",
+    2
+   ]
+  ]
+ },
+ "0302-wrong-key": {
+  "steps": [
+   [
+    "sleep",
+    1
+   ],
+   [
+    "tapText",
+    "Vẽ lại"
+   ],
+   [
+    "tapText",
+    "Vẽ lại"
+   ],
+   [
+    "tapText",
+    "Vẽ lại"
+   ],
+   [
+    "sleep",
+    1
+   ],
+   [
+    "tapText",
+    "Đổi user"
+   ],
+   [
+    "sleep",
+    2
+   ]
+  ]
+ },
+ "0302-disposable": {
+  "steps": [
+   [
+    "sleep",
+    1
+   ],
+   [
+    "tapText",
+    "Ẩn widget"
+   ],
+   [
+    "tapText",
+    "Hiện widget"
+   ],
+   [
+    "sleep",
+    1
+   ],
+   [
+    "tap",
+    105,
+    251
+   ],
+   [
+    "sleep",
+    1
+   ],
+   [
+    "tapText",
+    "Ẩn widget"
+   ],
+   [
+    "tapText",
+    "Hiện widget"
+   ],
+   [
+    "tapText",
+    "Ẩn widget"
+   ],
+   [
+    "tapText",
+    "Hiện widget"
+   ],
+   [
+    "sleep",
+    2
+   ]
+  ]
+ },
+ "0302-updated-state": {
+  "steps": [
+   [
+    "sleep",
+    4
+   ],
+   [
+    "tapText",
+    "Chạy lại"
+   ],
+   [
+    "sleep",
+    4
+   ]
+  ]
+ },
+ "0302-snapshot-flow": {
+  "steps": [
+   [
+    "sleep",
+    1
+   ],
+   [
+    "swipe",
+    540,
+    1900,
+    540,
+    900,
+    200
+   ],
+   [
+    "sleep",
+    2
+   ],
+   [
+    "swipe",
+    540,
+    1900,
+    540,
+    900,
+    200
+   ],
+   [
+    "sleep",
+    2
+   ]
+  ]
+ },
+ "0302-events": {
+  "steps": [
+   [
+    "sleep",
+    2
+   ],
+   [
+    "tapText",
+    "Dựng lại giao diện"
+   ],
+   [
+    "sleep",
+    3
+   ]
+  ]
+ },
+ "0305-city-search": {
+  "steps": [
+   [
+    "sleep",
+    2
+   ],
+   [
+    "tapText",
+    "Tên thành phố"
+   ],
+   [
+    "text",
+    "Tok"
+   ],
+   [
+    "sleep",
+    2
+   ],
+   [
+    "tapText",
+    "Yêu thích Tokyo"
+   ],
+   [
+    "sleep",
+    1
+   ],
+   [
+    "key",
+    "DEL"
+   ],
+   [
+    "key",
+    "DEL"
+   ],
+   [
+    "key",
+    "DEL"
+   ],
+   [
+    "text",
+    "loi"
+   ],
+   [
+    "sleep",
+    2
+   ],
+   [
+    "tapText",
+    "Thử lại"
+   ],
+   [
+    "sleep",
+    2
+   ]
+  ]
+ },
+ "0306-fragment": {
+  "steps": [
+   [
+    "sleep",
+    2
+   ],
+   [
+    "tapText",
+    "Xóa log"
+   ],
+   [
+    "sleep",
+    1
+   ],
+   [
+    "tapText",
+    "Thay bằng B"
+   ],
+   [
+    "sleep",
+    2.5
+   ],
+   [
+    "tapText",
+    "Quay lại"
+   ],
+   [
+    "sleep",
+    2.5
+   ]
+  ]
+ },
+ "0307-cham": {
+  "steps": [
+   [
+    "sleep",
+    2
+   ],
+   [
+    "swipe",
+    540,
+    1800,
+    540,
+    900,
+    300
+   ],
+   [
+    "sleep",
+    1
+   ],
+   [
+    "swipe",
+    540,
+    900,
+    540,
+    1800,
+    300
+   ],
+   [
+    "sleep",
+    1
+   ],
+   [
+    "tapText",
+    "Chèn đầu"
+   ],
+   [
+    "sleep",
+    2
+   ]
+  ]
+ },
+ "0405-list-detail": {
+  "steps": [
+   [
+    "sleep",
+    1
+   ],
+   [
+    "tapText",
+    "Bún chả"
+   ],
+   [
+    "sleep",
+    1.5
+   ],
+   [
+    "rotate",
+    1
+   ],
+   [
+    "sleep",
+    2.5
+   ],
+   [
+    "rotate",
+    0
+   ],
+   [
+    "sleep",
+    1.5
+   ],
+   [
+    "key",
+    "BACK"
+   ],
+   [
+    "sleep",
+    1
+   ]
+  ]
+ },
+ "0407-capstone-skeleton": {
+  "steps": [
+   [
+    "sleep",
+    1
+   ],
+   [
+    "tapText",
+    "Đồng bộ"
+   ],
+   [
+    "sleep",
+    1.5
+   ],
+   [
+    "tapText",
+    "Giả lập có mạng · 2 khoản chờ gửi"
+   ],
+   [
+    "sleep",
+    0.5
+   ],
+   [
+    "tapText",
+    "Đồng bộ"
+   ],
+   [
+    "sleep",
+    1.5
+   ],
+   [
+    "tapText",
+    "Thêm trà đá"
+   ],
+   [
+    "sleep",
+    1.5
+   ]
+  ]
+ },
+ "0404-leak": {
+  "steps": [
+   [
+    "sleep",
+    1
+   ],
+   [
+    "tapText",
+    "Rò rỉ: giữ Activity rồi tạo lại"
+   ],
+   [
+    "sleep",
+    1.5
+   ],
+   [
+    "tapText",
+    "Rò rỉ: giữ Activity rồi tạo lại"
+   ],
+   [
+    "sleep",
+    1.5
+   ],
+   [
+    "tapText",
+    "Gỡ rò rỉ và chạy GC"
+   ],
+   [
+    "sleep",
+    1.5
+   ]
+  ]
+ },
+ "0404-jank": {
+  "steps": [
+   [
+    "sleep",
+    1
+   ],
+   [
+    "tapText",
+    "Chặn main 300 ms"
+   ],
+   [
+    "sleep",
+    1.5
+   ],
+   [
+    "tapText",
+    "Đếm số nguyên tố trên main"
+   ],
+   [
+    "sleep",
+    3
+   ],
+   [
+    "tapText",
+    "Cùng việc đó trên Dispatchers.Default"
+   ],
+   [
+    "sleep",
+    3
+   ]
+  ]
+ },
+ "0401-restart": {
+  "steps": [
+   [
+    "sleep",
+    1
+   ],
+   [
+    "tapText",
+    "Recompose cha"
+   ],
+   [
+    "sleep",
+    1
+   ],
+   [
+    "tapText",
+    "Recompose cha"
+   ],
+   [
+    "sleep",
+    2
+   ]
+  ]
+ },
+ "0402-bridge": {
+  "steps": [
+   [
+    "sleep",
+    2
+   ],
+   [
+    "tapText",
+    "Tải"
+   ],
+   [
+    "sleep",
+    0.3
+   ],
+   [
+    "tapText",
+    "Hủy"
+   ],
+   [
+    "sleep",
+    1
+   ],
+   [
+    "tapText",
+    "Lỗi"
+   ],
+   [
+    "sleep",
+    2
+   ]
+  ]
+ }
+}

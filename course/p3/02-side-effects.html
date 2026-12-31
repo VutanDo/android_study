@@ -1,0 +1,910 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bài 3.2 · Compose: side-effects — Khóa học Android</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body data-root="../" data-lesson="0302">
+<nav class="sidebar" id="sidebar"></nav>
+<main>
+<div class="breadcrumb">Phần 3 · Nâng cao › Bài 2</div>
+<h1>Compose: side-effects</h1>
+<p class="lead">Làm việc với thế giới bên ngoài composition: chạy lúc nào, hủy lúc nào, và đếm cho bằng được.</p>
+<div class="meta"><span class="tag level-3">Nâng cao</span><span class="tag">⏱ 150 phút</span></div>
+
+<div class="goals"><h3>🎯 Sau bài này bạn sẽ</h3><ul>
+<li>Giải thích được vì sao không được gây side effect ngay trong thân composable.</li>
+<li>Chọn đúng key cho <code>LaunchedEffect</code> và <code>DisposableEffect</code>, và biết khi nào effect bị khởi động lại.</li>
+<li>Dùng đúng <code>rememberCoroutineScope</code>, <code>DisposableEffect</code>, <code>SideEffect</code>, <code>rememberUpdatedState</code>, <code>produceState</code>, <code>derivedStateOf</code>, <code>snapshotFlow</code>.</li>
+<li>Nhận ra ba lỗi kinh điển: giá trị cũ, effect chạy lại liên tục, listener rò rỉ.</li>
+<li>Xử lý “sự kiện một lần” từ ViewModel theo khuyến nghị chính thức và nói được Channel hỏng ở đâu.</li>
+</ul></div>
+
+<h2>1. Khái niệm</h2>
+
+<h3>Side effect là gì, và vì sao composable ghét nó</h3>
+<p><b>Side effect</b> (tác dụng phụ) là bất cứ thay đổi nào một composable gây ra cho thế giới bên ngoài nó: gọi mạng, ghi log, đăng ký listener, mở Snackbar, điều hướng, ghi vào một object toàn cục. Vẽ giao diện từ tham số thì không phải.</p>
+<p>Nhớ lại bài 1.5: Compose gọi hàm composable của bạn để <i>hỏi</i> giao diện trông thế nào, và có quyền hỏi lại bất cứ lúc nào. Recomposition có thể xảy ra mỗi frame khi có animation, có thể bỏ qua hàm của bạn vì tham số không đổi, có thể bắt đầu rồi bỏ dở vì state lại đổi. Vì vậy một dòng như <code>analytics.track("mở màn")</code> đặt thẳng trong thân hàm sẽ chạy một số lần bạn không kiểm soát được. Lời gọi mạng đặt ở đó, nếu kết quả của nó ghi vào state mà hàm đang đọc, còn tạo thành vòng lặp: vẽ, gọi, đổi state, vẽ, gọi…</p>
+<p>Compose cung cấp các <b>effect API</b>: những hàm composable không vẽ gì, chỉ hẹn “chạy đoạn này sau khi composition thành công, và hủy nó khi tôi không còn trên màn hình”. Mỗi API trả lời hai câu hỏi: <i>khi nào chạy</i> và <i>khi nào dọn</i>.</p>
+<figure class="diagram"><svg viewBox="0 0 720 225" width="720" role="img" aria-label="Thứ tự: composition, rồi apply thay đổi, sau đó coroutine của effect mới chạy; composition bị bỏ thì effect không chạy"><defs><marker id="f1-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8a93a6"/></marker></defs><g font-family="sans-serif">
+<rect x="20" y="50" width="190" height="70" rx="9" fill="#d6e4fb" stroke="#2f6fd6" stroke-width="2"/>
+<text x="115.0" y="70.0" text-anchor="middle" font-size="13" fill="#1d2330" font-weight="700">Composition</text>
+<text x="115.0" y="90.0" text-anchor="middle" font-size="13" fill="#1d2330">chạy composable</text>
+<text x="115.0" y="110.0" text-anchor="middle" font-size="13" fill="#1d2330">có thể bị bỏ giữa chừng</text>
+<rect x="265" y="50" width="190" height="70" rx="9" fill="#f8e6c4" stroke="#b7791f" stroke-width="2"/>
+<text x="360.0" y="70.0" text-anchor="middle" font-size="13" fill="#1d2330" font-weight="700">Apply</text>
+<text x="360.0" y="90.0" text-anchor="middle" font-size="13" fill="#1d2330">thay đổi được chốt</text>
+<text x="360.0" y="110.0" text-anchor="middle" font-size="13" fill="#1d2330">DisposableEffect, SideEffect</text>
+<rect x="510" y="50" width="190" height="70" rx="9" fill="#cfe9dc" stroke="#2e7d5b" stroke-width="2"/>
+<text x="605.0" y="70.0" text-anchor="middle" font-size="13" fill="#1d2330" font-weight="700">Coroutine của effect</text>
+<text x="605.0" y="90.0" text-anchor="middle" font-size="13" fill="#1d2330">LaunchedEffect</text>
+<text x="605.0" y="110.0" text-anchor="middle" font-size="13" fill="#1d2330">bắt đầu sau đó</text>
+<line x1="210" y1="85" x2="262" y2="85" stroke="#8a93a6" stroke-width="2" marker-end="url(#f1-a)"/>
+<line x1="455" y1="85" x2="507" y2="85" stroke="#8a93a6" stroke-width="2" marker-end="url(#f1-a)"/>
+<rect x="20" y="160" width="190" height="50" rx="9" fill="#f6d5d0" stroke="#c0392b" stroke-width="2"/>
+<text x="115.0" y="180.0" text-anchor="middle" font-size="13" fill="#1d2330" font-weight="700">bỏ composition</text>
+<text x="115.0" y="200.0" text-anchor="middle" font-size="13" fill="#1d2330">effect không chạy</text>
+<line x1="115" y1="120" x2="115" y2="157" stroke="#8a93a6" stroke-width="2" stroke-dasharray="6 4" marker-end="url(#f1-a)"/>
+<text x="150" y="143" text-anchor="start" font-size="12" fill="currentColor">hủy</text>
+</g></svg><figcaption><b>Hình 1.</b> Effect API chỉ chạy sau khi composition đã thành công. Code viết thẳng trong thân composable thì chạy ngay ở ô đầu, kể cả khi kết quả bị vứt đi.</figcaption></figure>
+<p>Thứ tự ở Hình 1 không phải suy đoán. Project có một test chạy Compose runtime trên máy tính (không emulator), và nó ghi lại đúng chuỗi: <code>thân hàm 0 → side 0 → launched → thân hàm 1 → side 1</code>. Bạn sẽ thấy test này ở mục 2.</p>
+<p>Trước khi viết effect, hãy tự hỏi: việc này có cần effect không? Việc do người dùng bấm thì làm trong <code>onClick</code>. Việc nghiệp vụ (lưu, tải) thì thuộc ViewModel (bài 2.1). Giá trị tính được từ state thì cứ tính. Effect dành cho phần còn lại: những việc gắn với <i>sự xuất hiện</i> của giao diện.</p>
+
+<h3>LaunchedEffect và key</h3>
+<p><code>LaunchedEffect(key) { … }</code> mở một coroutine khi nó vào composition, và cancel coroutine đó khi rời composition. Khối bên trong là <code>suspend</code> nên gọi được <code>delay</code>, <code>showSnackbar</code>, <code>collect</code>.</p>
+<p>Phần đáng hiểu nhất là <b>key</b>. Mỗi lần recomposition, Compose so key mới với key cũ bằng <code>equals</code>. Bằng nhau: không làm gì, coroutine cũ chạy tiếp, <i>kể cả khi khối lệnh mới đọc biến khác</i>. Khác nhau: cancel coroutine cũ rồi chạy khối mới. Có thể truyền nhiều key; chỉ cần một cái đổi là khởi động lại.</p>
+<figure class="diagram"><svg viewBox="0 0 720 220" width="720" role="img" aria-label="Coroutine của LaunchedEffect sống qua các lần vẽ lại cùng key, bị hủy và chạy mới khi key đổi, bị hủy khi rời composition"><defs><marker id="f2-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8a93a6"/></marker></defs><g font-family="sans-serif">
+<text x="20" y="22" text-anchor="start" font-size="12" fill="#8a93a6">thời gian →</text>
+<line x1="60" y1="45" x2="60" y2="185" stroke="#8a93a6" stroke-width="1" stroke-dasharray="4 4"/>
+<text x="60" y="42" text-anchor="middle" font-size="12" fill="currentColor">vào composition</text>
+<line x1="270" y1="45" x2="270" y2="185" stroke="#8a93a6" stroke-width="1" stroke-dasharray="4 4"/>
+<text x="270" y="42" text-anchor="middle" font-size="12" fill="currentColor">vẽ lại, key như cũ</text>
+<line x1="440" y1="45" x2="440" y2="185" stroke="#8a93a6" stroke-width="1" stroke-dasharray="4 4"/>
+<text x="440" y="42" text-anchor="middle" font-size="12" fill="currentColor">key đổi 1 → 2</text>
+<line x1="650" y1="45" x2="650" y2="185" stroke="#8a93a6" stroke-width="1" stroke-dasharray="4 4"/>
+<text x="650" y="42" text-anchor="middle" font-size="12" fill="currentColor">rời composition</text>
+<rect x="60" y="70" width="380" height="42" rx="9" fill="#d6e4fb" stroke="#2f6fd6" stroke-width="2"/>
+<text x="250.0" y="96.0" text-anchor="middle" font-size="13" fill="#1d2330">coroutine A (key = 1)</text>
+<rect x="440" y="130" width="210" height="42" rx="9" fill="#cfe9dc" stroke="#2e7d5b" stroke-width="2"/>
+<text x="545.0" y="156.0" text-anchor="middle" font-size="13" fill="#1d2330">coroutine B (key = 2)</text>
+<text x="355" y="135" text-anchor="middle" font-size="12" fill="currentColor">không có gì xảy ra</text>
+<text x="440" y="205" text-anchor="middle" font-size="12" fill="currentColor">A bị cancel, rồi B chạy</text>
+<text x="650" y="205" text-anchor="middle" font-size="12" fill="currentColor">B bị cancel</text>
+</g></svg><figcaption><b>Hình 2.</b> Key là “căn cước” của effect: giống thì giữ nguyên coroutine đang chạy, khác thì bỏ cái cũ và làm cái mới.</figcaption></figure>
+<p>Quy tắc chọn key theo tài liệu chính thức: mọi biến mà khối effect dùng nên nằm trong danh sách key; biến nào đổi mà bạn <i>không</i> muốn khởi động lại thì bọc bằng <code>rememberUpdatedState</code> (bên dưới). Sai về một phía là thiếu key (effect làm việc với dữ liệu cũ), sai về phía kia là thừa key hoặc key không ổn định (effect bị hủy liên tục, không bao giờ xong).</p>
+<p><code>Unit</code> hay <code>true</code> làm key nghĩa là “chạy một lần cho mỗi lần xuất hiện”. Hợp lệ, nhưng tài liệu ví nó đáng ngờ như <code>while(true)</code>: hãy dừng lại hỏi xem có đúng là bạn muốn vậy. Và “một lần” không phải một lần cho cả đời app: xoay máy tạo composition mới nên effect chạy lại. Đó là lý do tải dữ liệu nên nằm trong ViewModel.</p>
+<p>Đưa app về nền không làm composition biến mất, nên coroutine trong <code>LaunchedEffect</code> <i>không</i> bị cancel. Việc chỉ nên chạy khi người dùng nhìn thấy màn hình thì dùng <code>collectAsStateWithLifecycle</code> (bài 2.1) hoặc <code>repeatOnLifecycle</code> (bài 2.2).</p>
+
+<h3>rememberCoroutineScope: coroutine theo lệnh người dùng</h3>
+<p><code>LaunchedEffect</code> là composable nên không gọi được trong <code>onClick</code>. Khi một cú bấm cần chạy hàm suspend thuộc về giao diện (cuộn danh sách tới đầu, mở drawer, hiện Snackbar), lấy <code>val scope = rememberCoroutineScope()</code> trong composition rồi <code>scope.launch</code> trong <code>onClick</code>. Scope này bị cancel khi chỗ gọi nó rời composition.</p>
+<p>Ranh giới quan trọng: scope đó chết khi xoay máy. Lưu đơn hàng bằng scope này nghĩa là người dùng xoay máy giữa chừng thì việc lưu bị hủy. Việc phải hoàn thành thì gọi hàm ViewModel, để <code>viewModelScope</code> lo.</p>
+
+<h3>DisposableEffect: đăng ký thì phải gỡ</h3>
+<p>Nhiều API không phải coroutine mà là cặp đăng ký/gỡ: listener, observer, BroadcastReceiver, callback của SDK. <code>DisposableEffect(key)</code> cho bạn đăng ký trong khối và buộc kết thúc bằng <code>onDispose { … }</code> để gỡ. <code>onDispose</code> chạy khi rời composition, và cả khi key đổi, ngay trước lần đăng ký mới: <code>vào A → rời A → vào B → rời B</code>.</p>
+<p><b>Rò rỉ</b> (leak) xảy ra khi quên gỡ: nguồn sự kiện sống lâu hơn màn hình vẫn giữ tham chiếu tới lambda, lambda giữ state của màn hình, không gì được thu hồi, và callback vẫn chạy cho một giao diện không còn ai nhìn.</p>
+<p>Với lifecycle, thư viện <code>lifecycle-runtime-compose</code> có sẵn <code>LifecycleStartEffect</code> (gỡ trong <code>onStopOrDispose</code>) và <code>LifecycleResumeEffect</code>, đỡ phải tự viết observer như ở bài 1.3.</p>
+
+<h3>SideEffect: đẩy state ra ngoài Compose</h3>
+<p><code>SideEffect { … }</code> không có key và không có dọn dẹp. Nó chạy sau <i>mỗi</i> lần composition chứa nó được apply thành công. Dùng khi một object không thuộc Compose cần luôn khớp với state hiện tại, ví dụ gán gói thuê bao cho SDK analytics. Vì chạy mỗi lần nên việc bên trong phải rẻ và làm lại không gây hại (gán giá trị thì được, gửi một sự kiện thì không). Đừng ghi vào state mà chính composable đó đang đọc: ghi, vẽ lại, lại chạy, lại ghi.</p>
+
+<h3>rememberUpdatedState: giá trị mới, effect cũ</h3>
+<p>Đôi khi hai yêu cầu chống nhau: effect <i>không được</i> khởi động lại (đồng hồ đếm ngược, listener đắt) nhưng phải dùng giá trị <i>mới nhất</i> (thường là lambda callback). Nếu đọc thẳng tham số, coroutine giữ giá trị của lần composition đã tạo ra nó.</p>
+<p><code>val latest by rememberUpdatedState(value)</code> tạo một <code>State</code> được nhớ qua các lần vẽ, và mỗi lần composition ghi giá trị mới vào. Effect chụp cái hộp chứ không chụp nội dung.</p>
+<figure class="diagram"><svg viewBox="0 0 720 215" width="720" role="img" aria-label="Đọc thẳng tham số thì effect giữ giá trị của lần compose đầu; rememberUpdatedState cho effect giữ một State được cập nhật mỗi lần compose"><defs><marker id="f3-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8a93a6"/></marker></defs><g font-family="sans-serif">
+<text x="180" y="22" text-anchor="middle" font-size="13" fill="currentColor" font-weight="700">Đọc thẳng tham số</text>
+<text x="540" y="22" text-anchor="middle" font-size="13" fill="currentColor" font-weight="700">rememberUpdatedState</text>
+<rect x="30" y="45" width="130" height="48" rx="9" fill="#eef0f4" stroke="#8a93a6" stroke-width="2"/>
+<text x="95.0" y="64.0" text-anchor="middle" font-size="13" fill="#1d2330" font-weight="700">composition 1</text>
+<text x="95.0" y="84.0" text-anchor="middle" font-size="13" fill="#1d2330">message = sáng</text>
+<rect x="30" y="125" width="130" height="48" rx="9" fill="#eef0f4" stroke="#8a93a6" stroke-width="2"/>
+<text x="95.0" y="144.0" text-anchor="middle" font-size="13" fill="#1d2330" font-weight="700">composition 2</text>
+<text x="95.0" y="164.0" text-anchor="middle" font-size="13" fill="#1d2330">message = tối</text>
+<rect x="220" y="80" width="120" height="56" rx="9" fill="#f6d5d0" stroke="#c0392b" stroke-width="2"/>
+<text x="280.0" y="103.0" text-anchor="middle" font-size="13" fill="#1d2330" font-weight="700">effect</text>
+<text x="280.0" y="123.0" text-anchor="middle" font-size="13" fill="#1d2330">giữ “sáng”</text>
+<line x1="160" y1="69" x2="217" y2="96" stroke="#8a93a6" stroke-width="2" marker-end="url(#f3-a)"/>
+<text x="105" y="200" text-anchor="middle" font-size="12" fill="currentColor">effect không khởi động lại</text>
+<rect x="390" y="45" width="130" height="48" rx="9" fill="#eef0f4" stroke="#8a93a6" stroke-width="2"/>
+<text x="455.0" y="64.0" text-anchor="middle" font-size="13" fill="#1d2330" font-weight="700">composition 1</text>
+<text x="455.0" y="84.0" text-anchor="middle" font-size="13" fill="#1d2330">ghi “sáng”</text>
+<rect x="390" y="125" width="130" height="48" rx="9" fill="#eef0f4" stroke="#8a93a6" stroke-width="2"/>
+<text x="455.0" y="144.0" text-anchor="middle" font-size="13" fill="#1d2330" font-weight="700">composition 2</text>
+<text x="455.0" y="164.0" text-anchor="middle" font-size="13" fill="#1d2330">ghi “tối”</text>
+<rect x="560" y="80" width="70" height="56" rx="9" fill="#d6e4fb" stroke="#2f6fd6" stroke-width="2"/>
+<text x="595.0" y="103.0" text-anchor="middle" font-size="13" fill="#1d2330" font-weight="700">State</text>
+<text x="595.0" y="123.0" text-anchor="middle" font-size="13" fill="#1d2330">hộp</text>
+<rect x="660" y="80" width="55" height="56" rx="9" fill="#cfe9dc" stroke="#2e7d5b" stroke-width="2"/>
+<text x="687.5" y="103.0" text-anchor="middle" font-size="13" fill="#1d2330" font-weight="700">effect</text>
+<text x="687.5" y="123.0" text-anchor="middle" font-size="13" fill="#1d2330">đọc</text>
+<line x1="520" y1="69" x2="557" y2="95" stroke="#8a93a6" stroke-width="2" marker-end="url(#f3-a)"/>
+<line x1="520" y1="149" x2="557" y2="123" stroke="#8a93a6" stroke-width="2" marker-end="url(#f3-a)"/>
+<line x1="660" y1="108" x2="628" y2="108" stroke="#8a93a6" stroke-width="2" marker-end="url(#f3-a)"/>
+<text x="540" y="200" text-anchor="middle" font-size="12" fill="currentColor">effect giữ cái hộp, đọc lúc cần</text>
+<line x1="365" y1="10" x2="365" y2="210" stroke="#8a93a6" stroke-width="1" stroke-dasharray="4 4"/>
+</g></svg><figcaption><b>Hình 3.</b> Lambda của effect chụp lại biến tại lúc được tạo. Muốn thấy giá trị mới mà không khởi động lại, hãy để nó chụp một cái hộp có nội dung thay được.</figcaption></figure>
+<p>Một chi tiết hay làm người ta tưởng lỗi này không tồn tại: biến khai báo bằng <code>var x by remember { mutableStateOf(…) }</code> đã là một cái hộp. Đọc <code>x</code> trong effect là đọc State, nên luôn mới. Lỗi giá trị cũ xuất hiện với <i>tham số</i> của composable và với <code>val</code> thường tính trong composition.</p>
+
+<h3>produceState: từ thế giới ngoài vào State</h3>
+<p>Chiều ngược lại của <code>SideEffect</code>. <code>produceState(initialValue, key) { value = … }</code> trả về một <code>State</code>; khối bên trong là coroutine, gán <code>value</code> khi có dữ liệu. Về bản chất nó là <code>remember { mutableStateOf }</code> cộng <code>LaunchedEffect</code> gói lại, đúng như tài liệu mô tả. Nguồn kiểu callback thì đăng ký rồi gọi <code>awaitDispose { gỡ }</code>.</p>
+<p>Một điểm dễ vấp: khi key đổi, coroutine khởi động lại nhưng State vẫn là cái cũ và còn giữ giá trị trước; <code>initialValue</code> không được gán lại. Muốn hiện “đang tải” thì tự gán ở đầu khối. Dữ liệu nghiệp vụ vẫn nên đi qua ViewModel; <code>produceState</code> hợp với thứ thuộc riêng giao diện, hoặc khi viết thư viện UI.</p>
+
+<h3>derivedStateOf và remember(key)</h3>
+<p>Cả hai đều “tính một giá trị từ giá trị khác”, nhưng giải hai bài toán khác nhau.</p>
+<p><code>remember(a, b) { f(a, b) }</code> là cache: chỉ tính lại khi đầu vào đổi. Composable vẫn phải đọc đầu vào, nên đầu vào đổi là nó vẽ lại.</p>
+<p><code>derivedStateOf { f(state) }</code> tạo một State mới đứng giữa: nó theo dõi các State đọc bên trong, tính lại khi chúng đổi, nhưng <i>chỉ báo cho người đọc khi kết quả đổi</i>. Đáng dùng khi đầu vào đổi nhiều hơn kết quả: vị trí cuộn đổi liên tục, còn “có hiện nút lên đầu không” hiếm khi đổi. Test trên máy: cho index chạy từ 0 tới 5, composable đọc thẳng <code>index &gt; 0</code> chạy 6 lần, composable đọc qua <code>derivedStateOf</code> chạy 2 lần.</p>
+<p>Ghép họ và tên thành họ tên thì kết quả đổi đúng bằng số lần đầu vào đổi; <code>derivedStateOf</code> chỉ thêm chi phí. Tài liệu gọi thẳng nó là đắt, chỉ dùng để tránh recomposition thừa. Hai lưu ý: phải bọc trong <code>remember</code>; và nó chỉ theo dõi được <i>State</i>, nên tham số thường dùng bên trong phải đưa vào key của <code>remember</code>.</p>
+
+<h3>snapshotFlow: từ State sang Flow</h3>
+<p><code>snapshotFlow { listState.firstVisibleItemIndex }</code> biến việc đọc State thành một cold Flow: khi được collect, nó chạy khối, phát kết quả, rồi phát tiếp mỗi khi State đã đọc đổi và kết quả <i>khác giá trị vừa phát</i> (giống <code>distinctUntilChanged</code>). Nhờ đó bạn dùng được toán tử của bài 2.3 như <code>debounce</code>, <code>filter</code>. Đặt nó trong <code>LaunchedEffect</code>. Dùng khi cần <i>làm một việc</i> khi State đổi mà không cần vẽ lại.</p>
+<figure class="diagram"><svg viewBox="0 0 720 320" width="720" role="img" aria-label="Bảng chọn API effect theo nhu cầu"><defs><marker id="f4-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8a93a6"/></marker></defs><g font-family="sans-serif">
+<rect x="20" y="10" width="370" height="36" rx="9" fill="#eef0f4" stroke="#8a93a6" stroke-width="2"/>
+<text x="205.0" y="33.0" text-anchor="middle" font-size="13" fill="#1d2330">Cần chạy suspend khi màn hiện / khi key đổi</text>
+<line x1="390" y1="28" x2="457" y2="28" stroke="#8a93a6" stroke-width="2" marker-end="url(#f4-a)"/>
+<rect x="460" y="10" width="240" height="36" rx="9" fill="#d6e4fb" stroke="#2f6fd6" stroke-width="2"/>
+<text x="580.0" y="33.0" text-anchor="middle" font-size="13" fill="#1d2330">LaunchedEffect</text>
+<rect x="20" y="54" width="370" height="36" rx="9" fill="#eef0f4" stroke="#8a93a6" stroke-width="2"/>
+<text x="205.0" y="77.0" text-anchor="middle" font-size="13" fill="#1d2330">Cần launch từ onClick</text>
+<line x1="390" y1="72" x2="457" y2="72" stroke="#8a93a6" stroke-width="2" marker-end="url(#f4-a)"/>
+<rect x="460" y="54" width="240" height="36" rx="9" fill="#d6e4fb" stroke="#2f6fd6" stroke-width="2"/>
+<text x="580.0" y="77.0" text-anchor="middle" font-size="13" fill="#1d2330">rememberCoroutineScope</text>
+<rect x="20" y="98" width="370" height="36" rx="9" fill="#eef0f4" stroke="#8a93a6" stroke-width="2"/>
+<text x="205.0" y="121.0" text-anchor="middle" font-size="13" fill="#1d2330">Đăng ký gì đó và phải gỡ</text>
+<line x1="390" y1="116" x2="457" y2="116" stroke="#8a93a6" stroke-width="2" marker-end="url(#f4-a)"/>
+<rect x="460" y="98" width="240" height="36" rx="9" fill="#d6e4fb" stroke="#2f6fd6" stroke-width="2"/>
+<text x="580.0" y="121.0" text-anchor="middle" font-size="13" fill="#1d2330">DisposableEffect</text>
+<rect x="20" y="142" width="370" height="36" rx="9" fill="#eef0f4" stroke="#8a93a6" stroke-width="2"/>
+<text x="205.0" y="165.0" text-anchor="middle" font-size="13" fill="#1d2330">Đẩy state ra object ngoài Compose</text>
+<line x1="390" y1="160" x2="457" y2="160" stroke="#8a93a6" stroke-width="2" marker-end="url(#f4-a)"/>
+<rect x="460" y="142" width="240" height="36" rx="9" fill="#d6e4fb" stroke="#2f6fd6" stroke-width="2"/>
+<text x="580.0" y="165.0" text-anchor="middle" font-size="13" fill="#1d2330">SideEffect</text>
+<rect x="20" y="186" width="370" height="36" rx="9" fill="#eef0f4" stroke="#8a93a6" stroke-width="2"/>
+<text x="205.0" y="209.0" text-anchor="middle" font-size="13" fill="#1d2330">Biến nguồn ngoài thành State</text>
+<line x1="390" y1="204" x2="457" y2="204" stroke="#8a93a6" stroke-width="2" marker-end="url(#f4-a)"/>
+<rect x="460" y="186" width="240" height="36" rx="9" fill="#d6e4fb" stroke="#2f6fd6" stroke-width="2"/>
+<text x="580.0" y="209.0" text-anchor="middle" font-size="13" fill="#1d2330">produceState</text>
+<rect x="20" y="230" width="370" height="36" rx="9" fill="#eef0f4" stroke="#8a93a6" stroke-width="2"/>
+<text x="205.0" y="253.0" text-anchor="middle" font-size="13" fill="#1d2330">Biến State thành Flow</text>
+<line x1="390" y1="248" x2="457" y2="248" stroke="#8a93a6" stroke-width="2" marker-end="url(#f4-a)"/>
+<rect x="460" y="230" width="240" height="36" rx="9" fill="#d6e4fb" stroke="#2f6fd6" stroke-width="2"/>
+<text x="580.0" y="253.0" text-anchor="middle" font-size="13" fill="#1d2330">snapshotFlow</text>
+<rect x="20" y="274" width="370" height="36" rx="9" fill="#eef0f4" stroke="#8a93a6" stroke-width="2"/>
+<text x="205.0" y="297.0" text-anchor="middle" font-size="13" fill="#1d2330">State đổi nhiều hơn kết quả cần vẽ</text>
+<line x1="390" y1="292" x2="457" y2="292" stroke="#8a93a6" stroke-width="2" marker-end="url(#f4-a)"/>
+<rect x="460" y="274" width="240" height="36" rx="9" fill="#d6e4fb" stroke="#2f6fd6" stroke-width="2"/>
+<text x="580.0" y="297.0" text-anchor="middle" font-size="13" fill="#1d2330">derivedStateOf</text>
+</g></svg><figcaption><b>Hình 4.</b> Bắt đầu từ câu hỏi bên trái. Nếu việc đó do người dùng bấm và thuộc về nghiệp vụ, câu trả lời thường là một hàm của ViewModel, không phải effect.</figcaption></figure>
+
+<h3>Sự kiện một lần từ ViewModel</h3>
+<p>“Lưu xong thì hiện thông báo”, “đăng nhập xong thì sang màn chính”. Phản xạ quen thuộc là cho ViewModel bắn sự kiện qua <code>Channel</code> hoặc <code>SharedFlow</code> và collect trong <code>LaunchedEffect</code>. Hướng dẫn hiện hành khuyên ngược lại. Trang <a href="https://developer.android.com/topic/architecture/recommendations">Recommendations for Android architecture</a> xếp mục “không gửi sự kiện từ ViewModel sang UI” ở mức <i>khuyến nghị mạnh</i>; trang <a href="https://developer.android.com/topic/architecture/ui-layer/events">UI events</a> viết rằng sự kiện từ ViewModel phải luôn dẫn tới một lần cập nhật UI state (đối chiếu ngày 30/12/2026).</p>
+<p>Lý do: ViewModel sống lâu hơn giao diện. Lúc nó gửi, giao diện có thể đang không nghe, đang bị dựng lại, hoặc vừa lấy sự kiện ra thì bị hủy. <code>SharedFlow</code> không replay sẽ bỏ sự kiện khi chưa có ai nghe. <code>Channel</code> có đệm thì giữ được lúc chưa ai nghe, nhưng đã <i>giao đi</i> là xong: nếu giao diện đang xử lý dở (Snackbar mới hiện được một giây) mà bị hủy, không còn gì để làm lại.</p>
+<figure class="diagram"><svg viewBox="0 0 720 275" width="720" role="img" aria-label="Khi giao diện bị dựng lại, sự kiện đã lấy khỏi Channel bị mất, còn thông báo trong UiState được hiện lại"><defs><marker id="f5-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8a93a6"/></marker></defs><g font-family="sans-serif">
+<text x="20" y="22" text-anchor="start" font-size="12" fill="#8a93a6">thời gian →</text>
+<line x1="390" y1="30" x2="390" y2="245" stroke="#c0392b" stroke-width="2" stroke-dasharray="6 4"/>
+<text x="390" y="262" text-anchor="middle" font-size="12" fill="currentColor">UI bị hủy và dựng lại</text>
+<text x="20" y="62" text-anchor="start" font-size="13" fill="currentColor" font-weight="700">Channel</text>
+<rect x="120" y="75" width="130" height="40" rx="9" fill="#d6e4fb" stroke="#2f6fd6" stroke-width="2"/>
+<text x="185.0" y="100.0" text-anchor="middle" font-size="13" fill="#1d2330">ViewModel gửi</text>
+<line x1="250" y1="95" x2="277" y2="95" stroke="#8a93a6" stroke-width="2" marker-end="url(#f5-a)"/>
+<rect x="280" y="75" width="100" height="40" rx="9" fill="#cfe9dc" stroke="#2e7d5b" stroke-width="2"/>
+<text x="330.0" y="100.0" text-anchor="middle" font-size="13" fill="#1d2330">UI đang hiện</text>
+<rect x="420" y="75" width="220" height="40" rx="9" fill="#f6d5d0" stroke="#c0392b" stroke-width="2"/>
+<text x="530.0" y="100.0" text-anchor="middle" font-size="13" fill="#1d2330">Channel rỗng: mất</text>
+<text x="20" y="160" text-anchor="start" font-size="13" fill="currentColor" font-weight="700">UiState</text>
+<rect x="120" y="175" width="130" height="40" rx="9" fill="#d6e4fb" stroke="#2f6fd6" stroke-width="2"/>
+<text x="185.0" y="200.0" text-anchor="middle" font-size="13" fill="#1d2330">message = “…”</text>
+<line x1="250" y1="195" x2="277" y2="195" stroke="#8a93a6" stroke-width="2" marker-end="url(#f5-a)"/>
+<rect x="280" y="175" width="100" height="40" rx="9" fill="#cfe9dc" stroke="#2e7d5b" stroke-width="2"/>
+<text x="330.0" y="200.0" text-anchor="middle" font-size="13" fill="#1d2330">UI đang hiện</text>
+<rect x="420" y="175" width="110" height="40" rx="9" fill="#cfe9dc" stroke="#2e7d5b" stroke-width="2"/>
+<text x="475.0" y="200.0" text-anchor="middle" font-size="13" fill="#1d2330">hiện lại</text>
+<line x1="530" y1="195" x2="557" y2="195" stroke="#8a93a6" stroke-width="2" marker-end="url(#f5-a)"/>
+<rect x="560" y="175" width="140" height="40" rx="9" fill="#eef0f4" stroke="#8a93a6" stroke-width="2"/>
+<text x="630.0" y="200.0" text-anchor="middle" font-size="13" fill="#1d2330">onMessageShown</text>
+</g></svg><figcaption><b>Hình 5.</b> Channel trao món hàng một lần: lấy ra rồi thì ViewModel không còn nhớ. State thì còn đó cho tới khi giao diện xác nhận đã hiện xong.</figcaption></figure>
+<p>Với state, ViewModel đặt <code>userMessage = "Đã lưu"</code>; giao diện thấy khác <code>null</code> thì hiện, hiện xong gọi <code>onMessageShown()</code> (bài 2.1 đã dùng). Giao diện bị dựng lại thì đọc state và hiện lại. Cái giá: phải viết hàm xác nhận, và nhiều thông báo dồn dập cần một danh sách có id thay vì một chuỗi. Với điều hướng cũng vậy: state <code>isLoggedIn = true</code>, giao diện thấy thì gọi <code>onLoggedIn()</code> trong <code>LaunchedEffect</code>.</p>
+<p>Bạn vẫn sẽ gặp <code>Channel</code> trong nhiều codebase. Có đội chấp nhận nó cho thông báo mất cũng không sao và collect trong <code>repeatOnLifecycle</code> trên <code>Dispatchers.Main.immediate</code> để thu hẹp khe hở. Đó là đánh đổi có chủ đích; đừng dùng nó cho thứ không được phép mất như “thanh toán thành công”.</p>
+
+<h2>2. Thực hành từng bước</h2>
+<p>Code nằm trong <code>course/p3/effects/</code>. Demo nào cũng cho bạn <i>đếm</i> được: hoặc qua nhật ký hiện trên màn hình và trong Logcat (tag <code>Lesson0302</code>), hoặc qua bộ đếm và kết quả in ngay trên màn hình.</p>
+<ol class="steps">
+<li><b>Cuốn sổ đếm.</b> Log được ghi từ effect, còn panel đọc danh sách ở một composable riêng. Nếu composable chứa effect cũng đọc danh sách, mỗi dòng log sẽ làm nó vẽ lại; với <code>SideEffect</code> thì lại ghi thêm log, lại vẽ lại, không dừng.
+<div class="code" data-src="course/p3/effects/EffectCommon.kt#log"><div class="file">EffectCommon.kt</div><pre><code>
+/** Ghi ra Logcat (tag Lesson0302) và giữ lại vài dòng cuối để hiện ngay trên màn hình. */
+class EffectLog(private val sink: (String) -&gt; Unit = { Log.d("Lesson0302", it) }) {
+    private val items = mutableStateListOf&lt;String&gt;()
+    val lines: List&lt;String&gt; get() = items
+    private var count = 0
+
+    fun add(message: String) {
+        count++
+        val line = "$count. $message"
+        sink(line)
+        items.add(line)
+        if (items.size &gt; MAX_LINES) items.removeAt(0)
+    }
+
+    private companion object {
+        const val MAX_LINES = 9
+    }
+}
+</code></pre></div></li>
+
+<li><b>LaunchedEffect với key đúng.</b>
+<div class="code" data-src="course/p3/effects/LaunchedEffectDemo.kt#loader"><div class="file">LaunchedEffectDemo.kt</div><pre><code>
+@Composable
+fun ProfileCard(userId: Int, redraws: Int, log: EffectLog) {
+    var name by remember { mutableStateOf("đang tải…") }
+
+    LaunchedEffect(userId) { // chạy lại chỉ khi userId đổi
+        log.add("bắt đầu tải user $userId")
+        name = "đang tải…"
+        try {
+            delay(1_500) // giả một request
+            name = NAMES[(userId - 1) % NAMES.size]
+            log.add("tải xong user $userId")
+        } catch (e: CancellationException) {
+            log.add("HỦY việc tải user $userId")
+            throw e // luôn ném lại: coroutine phải được hủy thật
+        }
+    }
+
+    Text("User $userId: $name", style = MaterialTheme.typography.headlineSmall)
+    Text("Đã vẽ lại thủ công $redraws lần")
+}
+</code></pre></div>
+<p>Để ý <code>catch (CancellationException)</code>: chỉ dùng để ghi log, rồi ném lại (bài 2.2). <code>redraws</code> được truyền vào chỉ để ép composable vẽ lại mà key không đổi.</p></li>
+
+<li><b>Ba cách chọn key, đặt cạnh nhau.</b> Cùng một effect, chỉ khác key.
+<div class="code" data-src="course/p3/effects/WrongKeyDemo.kt#query"><div class="file">WrongKeyDemo.kt</div><pre><code>
+/** Quên chữ data: mỗi lần tạo là một object "khác" mọi object trước, dù userId y hệt. */
+class BrokenQuery(val userId: Int)
+
+/** data class so bằng nội dung: cùng userId thì equals trả về true. */
+data class GoodQuery(val userId: Int)
+</code></pre></div>
+<div class="code" data-src="course/p3/effects/WrongKeyDemo.kt#probe"><div class="file">WrongKeyDemo.kt</div><pre><code>
+@Composable
+private fun KeyProbe(label: String, key: Any, userId: Int, redraws: Int) {
+    val starts = remember { mutableIntStateOf(0) }
+    val loadedUser = remember { mutableIntStateOf(0) }
+
+    LaunchedEffect(key) {
+        starts.intValue++
+        loadedUser.intValue = userId
+    }
+
+    Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(12.dp)) {
+            Text(label, style = MaterialTheme.typography.titleSmall)
+            Text("Màn hình muốn user $userId (vẽ lại $redraws lần)")
+            Text("Effect đã chạy ${starts.intValue} lần, đang giữ user ${loadedUser.intValue}")
+        }
+    }
+}
+</code></pre></div>
+<div class="code" data-src="course/p3/effects/WrongKeyDemo.kt#probes"><div class="file">WrongKeyDemo.kt</div><pre><code>
+KeyProbe("key = Unit (thiếu key)", Unit, userId, redraws)
+KeyProbe("key = BrokenQuery(userId) (key thừa đổi)", BrokenQuery(userId), userId, redraws)
+KeyProbe("key = GoodQuery(userId) (đúng)", GoodQuery(userId), userId, redraws)
+</code></pre></div>
+<p>Một chi tiết giữ cho demo không tự quay vòng: <code>BrokenQuery(userId)</code> được tạo ở <code>WrongKeyDemo</code>, còn bộ đếm được đọc ở <code>KeyProbe</code>. Effect tăng đếm chỉ làm <code>KeyProbe</code> vẽ lại với đúng tham số cũ. Nếu cùng một composable vừa tạo key mới vừa đọc bộ đếm, bạn sẽ có vòng lặp: effect tăng đếm → vẽ lại → key mới → effect chạy → tăng đếm…</p></li>
+
+<li><b>Coroutine từ nút bấm.</b>
+<div class="code" data-src="course/p3/effects/ScopeDemo.kt#panel"><div class="file">ScopeDemo.kt</div><pre><code>
+@Composable
+private fun DownloadPanel(log: EffectLog) {
+    val scope = rememberCoroutineScope() // sống đúng bằng DownloadPanel trên màn hình
+    val jobNumber = remember { intArrayOf(0) }
+
+    Card {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("Bảng tải")
+            Button(onClick = {
+                val n = ++jobNumber[0]
+                scope.launch { // gọi trong onClick, không phải trong thân composable
+                    log.add("việc $n: bắt đầu")
+                    try {
+                        delay(3_000)
+                        log.add("việc $n: xong")
+                    } catch (e: CancellationException) {
+                        log.add("việc $n: bị hủy")
+                        throw e
+                    }
+                }
+            }) { Text("Tải (3 giây)") }
+        }
+    }
+}
+</code></pre></div>
+<p>Scope được lấy <i>bên trong</i> <code>DownloadPanel</code>, nên ẩn bảng là việc đang tải bị cancel. Nếu chuyển dòng <code>rememberCoroutineScope()</code> lên <code>ScopeDemo</code> rồi truyền xuống, việc sẽ sống tiếp. Vị trí lấy scope quyết định vòng đời.</p></li>
+
+<li><b>Listener: bản đúng và bản rò rỉ.</b> <code>PriceTicker</code> đóng vai cảm biến hay SDK.
+<div class="code" data-src="course/p3/effects/DisposableDemo.kt#ticker"><div class="file">DisposableDemo.kt</div><pre><code>
+/** Một nguồn kiểu callback, như cảm biến hay SDK bên ngoài: đăng ký thì phải gỡ. */
+class PriceTicker {
+    fun interface Listener {
+        fun onPrice(price: Int)
+    }
+
+    private val listeners = mutableListOf&lt;Listener&gt;()
+    var price = 100
+        private set
+    val listenerCount: Int get() = listeners.size
+
+    fun addListener(listener: Listener) {
+        listeners += listener
+        listener.onPrice(price)
+    }
+
+    fun removeListener(listener: Listener) {
+        listeners -= listener
+    }
+
+    fun tick() {
+        price++
+        listeners.toList().forEach { it.onPrice(price) }
+    }
+}
+</code></pre></div>
+<div class="code" data-src="course/p3/effects/DisposableDemo.kt#good"><div class="file">DisposableDemo.kt</div><pre><code>
+@Composable
+private fun PriceWidget(ticker: PriceTicker, log: EffectLog) {
+    var price by remember { mutableIntStateOf(0) }
+
+    DisposableEffect(ticker) {
+        val listener = PriceTicker.Listener { price = it }
+        ticker.addListener(listener)
+        log.add("đăng ký, đang có ${ticker.listenerCount}")
+
+        onDispose { // chạy khi widget rời màn hình, hoặc khi ticker đổi
+            ticker.removeListener(listener)
+            log.add("gỡ, còn ${ticker.listenerCount}")
+        }
+    }
+
+    Text("Giá: $price", style = MaterialTheme.typography.headlineMedium)
+}
+</code></pre></div>
+<div class="code" data-src="course/p3/effects/DisposableDemo.kt#leaky"><div class="file">DisposableDemo.kt</div><pre><code>
+@Composable
+private fun LeakyPriceWidget(ticker: PriceTicker, log: EffectLog) {
+    var price by remember { mutableIntStateOf(0) }
+
+    LaunchedEffect(ticker) { // SAI: không ai gỡ listener
+        ticker.addListener { price = it }
+        log.add("đăng ký, đang có ${ticker.listenerCount}")
+    }
+
+    Text("Giá: $price", style = MaterialTheme.typography.headlineMedium)
+}
+</code></pre></div>
+<p><code>listener</code> được giữ trong biến để gỡ đúng object đã đăng ký. Truyền hai lambda giống nhau về chữ cho <code>add</code> và <code>remove</code> là hai object khác nhau, gỡ không trúng.</p></li>
+
+<li><b>Giá trị cũ.</b> Ba đồng hồ nhận cùng tham số <code>message</code>, và tham số đổi sau 1 giây.
+<div class="code" data-src="course/p3/effects/UpdatedStateDemo.kt#stale"><div class="file">UpdatedStateDemo.kt</div><pre><code>
+@Composable
+private fun StaleTimer(message: String, startedAt: Long) {
+    var result by remember { mutableStateOf("đang chờ…") }
+    LaunchedEffect(Unit) {
+        delay(WAIT_MS)
+        result = report(message, startedAt) // message của lần composition ĐẦU TIÊN
+    }
+    TimerCard("LaunchedEffect(Unit): giá trị cũ", result)
+}
+</code></pre></div>
+<div class="code" data-src="course/p3/effects/UpdatedStateDemo.kt#restart"><div class="file">UpdatedStateDemo.kt</div><pre><code>
+@Composable
+private fun RestartingTimer(message: String, startedAt: Long) {
+    var result by remember { mutableStateOf("đang chờ…") }
+    LaunchedEffect(message) {
+        delay(WAIT_MS) // message đổi thì đếm lại từ đầu
+        result = report(message, startedAt)
+    }
+    TimerCard("LaunchedEffect(message): đúng chữ, sai giờ", result)
+}
+</code></pre></div>
+<div class="code" data-src="course/p3/effects/UpdatedStateDemo.kt#updated"><div class="file">UpdatedStateDemo.kt</div><pre><code>
+@Composable
+private fun UpdatedTimer(message: String, startedAt: Long) {
+    var result by remember { mutableStateOf("đang chờ…") }
+    val currentMessage by rememberUpdatedState(message)
+    LaunchedEffect(Unit) {
+        delay(WAIT_MS) // không khởi động lại
+        result = report(currentMessage, startedAt) // đọc bản mới nhất lúc cần dùng
+    }
+    TimerCard("rememberUpdatedState: đúng chữ, đúng giờ", result)
+}
+</code></pre></div></li>
+
+<li><b>SideEffect.</b> <code>FakeAnalytics</code> là object thường; Compose không theo dõi nó, nên màn hình chỉ biết giá trị khi ta chủ động đọc.
+<div class="code" data-src="course/p3/effects/SideEffectDemo.kt#sdk"><div class="file">SideEffectDemo.kt</div><pre><code>
+/** Đóng vai SDK analytics: object thường, Compose không biết gì về nó. */
+class FakeAnalytics {
+    var userPlan: String = "chưa đặt"
+        private set
+    var writes: Int = 0
+        private set
+
+    fun setUserPlan(plan: String) {
+        userPlan = plan
+        writes++
+    }
+
+    fun describe() = "SDK đang giữ gói: $userPlan (đã ghi $writes lần)"
+}
+</code></pre></div>
+<div class="code" data-src="course/p3/effects/SideEffectDemo.kt#publish"><div class="file">SideEffectDemo.kt</div><pre><code>
+@Composable
+private fun PlanBanner(plan: String, redraws: Int, analytics: FakeAnalytics) {
+    SideEffect { // chạy sau MỖI lần PlanBanner được (re)compose thành công
+        analytics.setUserPlan(plan)
+    }
+    Text("Gói: $plan · vẽ lại $redraws lần", style = MaterialTheme.typography.titleMedium)
+}
+</code></pre></div></li>
+
+<li><b>produceState với hai loại nguồn.</b>
+<div class="code" data-src="course/p3/effects/ProduceStateDemo.kt#suspend"><div class="file">ProduceStateDemo.kt</div><pre><code>
+@Composable
+private fun rememberQuote(id: Int, log: EffectLog): State&lt;String&gt; =
+    produceState(initialValue = "đang tải…", id) { // id đổi: hủy producer cũ, chạy producer mới
+        value = "đang tải…" // State cũ được giữ lại, nên tự đặt lại trạng thái chờ
+        log.add("tải câu $id")
+        delay(800)
+        value = QUOTES[id % QUOTES.size]
+    }
+</code></pre></div>
+<div class="code" data-src="course/p3/effects/ProduceStateDemo.kt#callback"><div class="file">ProduceStateDemo.kt</div><pre><code>
+@Composable
+private fun rememberPrice(ticker: PriceTicker, log: EffectLog): State&lt;Int&gt; =
+    produceState(initialValue = 0, ticker) {
+        val listener = PriceTicker.Listener { value = it }
+        ticker.addListener(listener)
+        awaitDispose { // đóng vai onDispose của DisposableEffect
+            ticker.removeListener(listener)
+            log.add("produceState đã gỡ listener")
+        }
+    }
+</code></pre></div></li>
+
+<li><b>derivedStateOf đối chiếu remember(key).</b> Mỗi composable tự hiện nó đang ở composition thứ mấy.
+<div class="code" data-src="course/p3/effects/DerivedStateDemo.kt#direct"><div class="file">DerivedStateDemo.kt</div><pre><code>
+@Composable
+private fun DirectHint(listState: LazyListState) {
+    val runs = remember { intArrayOf(0) }
+    val showHint = listState.firstVisibleItemIndex &gt; 0 // đọc thẳng: mỗi lần index đổi là chạy lại
+    SideEffect { runs[0]++ }
+    Text("Đọc thẳng: hiện nút = $showHint, composition thứ ${runs[0] + 1}")
+}
+</code></pre></div>
+<div class="code" data-src="course/p3/effects/DerivedStateDemo.kt#derived"><div class="file">DerivedStateDemo.kt</div><pre><code>
+@Composable
+private fun DerivedHint(listState: LazyListState) {
+    val runs = remember { intArrayOf(0) }
+    val showHint by remember(listState) {
+        derivedStateOf { listState.firstVisibleItemIndex &gt; 0 } // chỉ báo khi true/false đổi
+    }
+    SideEffect { runs[0]++ }
+    Text("derivedStateOf: hiện nút = $showHint, composition thứ ${runs[0] + 1}")
+}
+</code></pre></div>
+<div class="code" data-src="course/p3/effects/DerivedStateDemo.kt#remember-key"><div class="file">DerivedStateDemo.kt</div><pre><code>
+@Composable
+private fun FilterSummary(numbers: List&lt;Int&gt;) {
+    var onlyEven by remember { mutableStateOf(false) }
+    var redraws by remember { mutableIntStateOf(0) }
+    val computations = remember { intArrayOf(0) }
+
+    // Đầu vào đổi thì kết quả cũng đổi: chỉ cần cache bằng remember(key)
+    val filtered = remember(numbers, onlyEven) {
+        computations[0]++
+        if (onlyEven) numbers.filter { it % 2 == 0 } else numbers
+    }
+
+    Text("remember(key): ${filtered.size} dòng, đã lọc ${computations[0]} lần, vẽ lại $redraws lần")
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        OutlinedButton(onClick = { onlyEven = !onlyEven }) { Text("Lọc số chẵn") }
+        OutlinedButton(onClick = { redraws++ }) { Text("Vẽ lại") }
+    }
+}
+</code></pre></div></li>
+
+<li><b>snapshotFlow.</b>
+<div class="code" data-src="course/p3/effects/SnapshotFlowDemo.kt#snapshotflow"><div class="file">SnapshotFlowDemo.kt</div><pre><code>
+LaunchedEffect(listState) {
+    snapshotFlow { listState.firstVisibleItemIndex } // State của Compose -&gt; Flow
+        .onEach { log.add("đang xem từ dòng ${it + 1}") }
+        .debounce(500) // người dùng ngừng cuộn nửa giây
+        .collect { log.add("  đã dừng: lưu vị trí ${it + 1}") }
+}
+</code></pre></div>
+<p><code>onEach</code> thấy mọi thay đổi, <code>collect</code> sau <code>debounce</code> chỉ thấy vị trí khi người dùng đã dừng. Một app thật sẽ lưu vị trí ở bước sau cùng này.</p></li>
+
+<li><b>Sự kiện một lần: hai cách trong cùng ViewModel.</b>
+<div class="code" data-src="course/p3/effects/EventsViewModel.kt#viewmodel"><div class="file">EventsViewModel.kt</div><pre><code>
+data class SaveUiState(val userMessage: String? = null)
+
+class EventsViewModel : ViewModel() {
+    // Cách 1: thông báo là một phần của state, tồn tại cho tới khi UI báo "đã hiện xong"
+    private val _uiState = MutableStateFlow(SaveUiState())
+    val uiState: StateFlow&lt;SaveUiState&gt; = _uiState.asStateFlow()
+
+    // Cách 2: thông báo là một món hàng trong Channel, ai lấy ra rồi là hết
+    private val channel = Channel&lt;String&gt;(Channel.BUFFERED)
+    val events: Flow&lt;String&gt; = channel.receiveAsFlow()
+
+    fun onSaveWithState() {
+        _uiState.update { it.copy(userMessage = "Đã lưu (state)") }
+    }
+
+    fun onMessageShown() {
+        _uiState.update { it.copy(userMessage = null) }
+    }
+
+    fun onSaveWithChannel() {
+        channel.trySend("Đã lưu (Channel)")
+    }
+}
+</code></pre></div>
+<div class="code" data-src="course/p3/effects/EventsDemo.kt#state-banner"><div class="file">EventsDemo.kt</div><pre><code>
+@Composable
+private fun StateBanner(message: String?, onShown: () -&gt; Unit) {
+    if (message != null) {
+        LaunchedEffect(message) {
+            delay(BANNER_MS)
+            onShown() // chỉ khi hiện trọn vẹn mới xóa
+        }
+    }
+    Banner("Từ UiState", message)
+}
+</code></pre></div>
+<div class="code" data-src="course/p3/effects/EventsDemo.kt#channel-banner"><div class="file">EventsDemo.kt</div><pre><code>
+@Composable
+private fun ChannelBanner(events: Flow&lt;String&gt;) {
+    var message by remember { mutableStateOf&lt;String?&gt;(null) }
+    LaunchedEffect(events) {
+        events.collect {
+            message = it
+            delay(BANNER_MS)
+            message = null
+        }
+    }
+    Banner("Từ Channel", message)
+}
+</code></pre></div>
+<p>Banner tự viết thay cho Snackbar để hai cách hiện cạnh nhau. Nút “Dựng lại giao diện” đổi <code>key(generation)</code>, hủy mọi effect bên trong và tạo mới, giống điều xảy ra với giao diện khi xoay máy, còn ViewModel vẫn nguyên.</p></li>
+
+<li><b>Kiểm chứng bằng test, không cần emulator.</b> Compose runtime tách khỏi Compose UI, nên có thể chạy composable trong test JVM với một <code>Applier</code> không vẽ gì. Đây là công cụ để học, không phải cách test giao diện thường ngày (bài 3.5).
+<div class="code" data-src="/app/src/test/java/com/example/myapplication/course/p3/CompositionHarness.kt#harness"><div class="file">CompositionHarness.kt</div><pre><code>
+/**
+ * Chạy composable không có giao diện ngay trên máy tính: Compose runtime tách rời Compose UI,
+ * nên chỉ cần một Applier "không dựng gì cả". Đủ để quan sát effect chạy, hủy, dọn dẹp.
+ */
+private object NothingApplier : AbstractApplier&lt;Unit&gt;(Unit) {
+    override fun insertTopDown(index: Int, instance: Unit) = Unit
+    override fun insertBottomUp(index: Int, instance: Unit) = Unit
+    override fun remove(index: Int, count: Int) = Unit
+    override fun move(from: Int, to: Int, count: Int) = Unit
+    override fun onClear() = Unit
+}
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class TestComposition(private val scope: TestScope) {
+    init {
+        // Compose bản Android gọi android.os.Trace, thứ không tồn tại trên máy tính: thay bằng hàm rỗng
+        mockkStatic(Trace::class)
+        every { Trace.beginSection(any()) } returns Unit
+        every { Trace.endSection() } returns Unit
+    }
+
+    private val clock = BroadcastFrameClock()
+    private val recomposer = Recomposer(scope.coroutineContext + clock)
+    private val composition = Composition(NothingApplier, recomposer)
+    private val job: Job = scope.launch(clock) { recomposer.runRecomposeAndApplyChanges() }
+
+    fun setContent(content: @Composable () -&gt; Unit) {
+        // Báo trước các state vừa tạo trong test, kẻo lần settle đầu vẽ lại thừa một lần
+        Snapshot.sendApplyNotifications()
+        scope.runCurrent()
+        composition.setContent(content)
+        settle()
+    }
+
+    /** Cho Compose xử lý các thay đổi state: báo thay đổi, chạy một frame, chạy effect. */
+    fun settle() {
+        Snapshot.sendApplyNotifications()
+        scope.runCurrent()
+        clock.sendFrame(scope.testScheduler.currentTime * 1_000_000)
+        scope.runCurrent()
+    }
+
+    fun advance(millis: Long) {
+        scope.advanceTimeBy(millis)
+        settle()
+    }
+
+    fun dispose() {
+        composition.dispose()
+        recomposer.cancel()
+        job.cancel()
+        scope.runCurrent()
+        unmockkStatic(Trace::class)
+    }
+}
+</code></pre></div>
+<div class="code" data-src="/app/src/test/java/com/example/myapplication/course/p3/SideEffectRulesTest.kt#order-test"><div class="file">SideEffectRulesTest.kt</div><pre><code>
+@Test
+fun `SideEffect chay sau moi lan compose, truoc LaunchedEffect`() = runTest {
+    val log = mutableListOf&lt;String&gt;()
+    var redraws by mutableIntStateOf(0)
+    val ui = TestComposition(this)
+
+    ui.setContent {
+        val n = redraws
+        LaunchedEffect(Unit) { log += "launched" }
+        SideEffect { log += "side $n" }
+        log += "thân hàm $n"
+    }
+    redraws++
+    ui.settle()
+    ui.dispose()
+
+    assertEquals(listOf("thân hàm 0", "side 0", "launched", "thân hàm 1", "side 1"), log)
+}
+</code></pre></div>
+<div class="code" data-src="/app/src/test/java/com/example/myapplication/course/p3/SideEffectRulesTest.kt#key-test"><div class="file">SideEffectRulesTest.kt</div><pre><code>
+@Test
+fun `LaunchedEffect chi chay lai khi key doi`() = runTest {
+    val log = mutableListOf&lt;String&gt;()
+    var userId by mutableIntStateOf(1)
+    var redraws by mutableIntStateOf(0)
+    val ui = TestComposition(this)
+
+    ui.setContent {
+        redraws.toString() // đọc state để composable bị vẽ lại khi redraws đổi
+        val id = userId
+        LaunchedEffect(id) {
+            log += "bắt đầu $id"
+            try {
+                awaitCancellation()
+            } finally {
+                log += "hủy $id"
+            }
+        }
+    }
+    redraws++
+    ui.settle() // vẽ lại, key không đổi
+    userId = 2
+    ui.settle()
+    ui.dispose() // rời composition
+
+    assertEquals(listOf("bắt đầu 1", "hủy 1", "bắt đầu 2", "hủy 2"), log)
+}
+</code></pre></div>
+<div class="code" data-src="/app/src/test/java/com/example/myapplication/course/p3/SideEffectRulesTest.kt#stale-test"><div class="file">SideEffectRulesTest.kt</div><pre><code>
+@Test
+fun `gia tri bi giu cu va rememberUpdatedState`() = runTest {
+    var message by mutableStateOf("sáng")
+    val results = mutableListOf&lt;String&gt;()
+    val ui = TestComposition(this)
+
+    ui.setContent {
+        val snapshot: String = message // giá trị thường, giống một tham số của composable
+        val latest by rememberUpdatedState(snapshot)
+        LaunchedEffect(Unit) {
+            delay(2_000)
+            results += "cũ=$snapshot"
+            results += "mới=$latest"
+        }
+    }
+    ui.advance(1_000)
+    message = "tối"
+    ui.settle()
+    ui.advance(1_000)
+    ui.advance(1)
+    ui.dispose()
+
+    assertEquals(listOf("cũ=sáng", "mới=tối"), results)
+}
+</code></pre></div>
+<div class="code" data-src="/app/src/test/java/com/example/myapplication/course/p3/SideEffectRulesTest.kt#dispose-test"><div class="file">SideEffectRulesTest.kt</div><pre><code>
+@Test
+fun `DisposableEffect go cai cu truoc khi gan cai moi`() = runTest {
+    val log = mutableListOf&lt;String&gt;()
+    var room by mutableStateOf("A")
+    val ui = TestComposition(this)
+
+    ui.setContent {
+        val current = room
+        DisposableEffect(current) {
+            log += "vào $current"
+            onDispose { log += "rời $current" }
+        }
+    }
+    room = "B"
+    ui.settle()
+    ui.dispose()
+
+    assertEquals(listOf("vào A", "rời A", "vào B", "rời B"), log)
+}
+</code></pre></div>
+<div class="code" data-src="/app/src/test/java/com/example/myapplication/course/p3/SideEffectRulesTest.kt#derived-test"><div class="file">SideEffectRulesTest.kt</div><pre><code>
+@Test
+fun `derivedStateOf chi ve lai khi ket qua doi`() = runTest {
+    var index by mutableIntStateOf(0)
+    var directRuns = 0
+    var derivedRuns = 0
+    val ui = TestComposition(this)
+
+    ui.setContent {
+        // mỗi khối là một composable riêng để đếm độc lập
+        Probe { index &gt; 0; directRuns++ }
+        val show by remember { derivedStateOf { index &gt; 0 } }
+        Probe { show.toString(); derivedRuns++ }
+    }
+    for (i in 1..5) {
+        index = i
+        ui.settle()
+    }
+    ui.dispose()
+
+    assertEquals(6, directRuns) // lần đầu + 5 lần index đổi
+    assertEquals(2, derivedRuns) // lần đầu + một lần false -&gt; true
+}
+</code></pre></div>
+<p>Trong test <code>derivedStateOf</code>, <code>Probe</code> là một composable một dòng chỉ gọi lambda được đưa vào, để mỗi khối có phạm vi vẽ lại riêng.</p>
+<div class="code" data-src="/app/src/test/java/com/example/myapplication/course/p3/EventsViewModelTest.kt#channel-test"><div class="file">EventsViewModelTest.kt</div><pre><code>
+@Test
+fun `Channel - da lay ra ma giao dien bi huy giua chung thi mat`() = runTest {
+    val vm = EventsViewModel()
+    val shown = mutableListOf&lt;String&gt;()
+    val firstUi = launch {
+        vm.events.collect {
+            shown += it
+            awaitCancellation() // đang hiện banner thì...
+        }
+    }
+    vm.onSaveWithChannel()
+    runCurrent()
+    firstUi.cancel() // ...giao diện bị hủy (xoay máy)
+
+    val secondUi = withTimeoutOrNull(1_000) { vm.events.first() }
+
+    assertEquals(listOf("Đã lưu (Channel)"), shown)
+    assertNull(secondUi) // không còn gì để hiện lại
+}
+</code></pre></div>
+<div class="code terminal"><div class="file">Terminal</div><pre><code>
+./gradlew :app:testDebugUnitTest --tests "com.example.myapplication.course.p3.*"
+</code></pre></div></li>
+</ol>
+
+<h2>3. Chạy thử</h2>
+<p>Cài app, mở từng demo, và đoán số trước khi bấm. Mở thẳng một demo bằng <code>adb shell am start -n com.example.myapplication/.MainActivity --es demo 0302-wrong-key</code>; xem log bằng <code>adb logcat -s Lesson0302</code>.</p>
+
+<h3>Key</h3>
+<div class="phones">
+<figure class="phone-wrap"><div class="phone"><img src="../assets/img/0302-launched-effect.png" alt="Demo LaunchedEffect: user 1 đã tải, nhật ký có dòng bắt đầu và tải xong"></div><figcaption><b>Hình 6.</b> Một lần bắt đầu, một lần xong.</figcaption></figure>
+<figure class="phone-wrap"><div class="phone"><img src="../assets/img/0302-wrong-key.png" alt="Ba thẻ so sánh key Unit, BrokenQuery và GoodQuery"></div><figcaption><b>Hình 7.</b> Lúc mới mở cả ba giống nhau.</figcaption></figure>
+</div>
+<p>Ở demo đầu, bấm “Vẽ lại” nhiều lần: nhật ký không thêm gì. Bấm “User kế tiếp” hai lần thật nhanh: bạn thấy “HỦY việc tải user 2” rồi mới “bắt đầu tải user 3”. Ở demo key sai, bấm “Vẽ lại” ba lần rồi “Đổi user” một lần. Thẻ <code>Unit</code> vẫn chạy 1 lần và giữ user 1 (giá trị cũ). Thẻ <code>BrokenQuery</code> chạy 5 lần (lần đầu, ba lần vẽ lại, một lần đổi user). Thẻ <code>GoodQuery</code> chạy 2 lần và giữ user 2.</p>
+<video src="../assets/video/0302-wrong-key.mp4" controls muted loop playsinline></video>
+
+<h3>Scope và dọn dẹp</h3>
+<div class="phones">
+<figure class="phone-wrap"><div class="phone"><img src="../assets/img/0302-scope.png" alt="Demo rememberCoroutineScope với nút Tải và nhật ký trống"></div><figcaption><b>Hình 8.</b> Scope gắn với bảng tải.</figcaption></figure>
+<figure class="phone-wrap"><div class="phone"><img src="../assets/img/0302-disposable.png" alt="Demo DisposableEffect: ticker đang giữ 1 listener"></div><figcaption><b>Hình 9.</b> Bản đúng: luôn 1 listener.</figcaption></figure>
+</div>
+<p>Demo scope: bấm “Tải (3 giây)” rồi “Ẩn bảng” ngay: nhật ký ghi “việc 1: bị hủy”. Demo listener: bấm “Ẩn widget / Hiện widget” vài lần, số listener dao động 0 và 1. Bật công tắc sang bản rò rỉ rồi ẩn hiện ba lần: số listener tăng lên 4. Các listener rò rỉ không bao giờ được gỡ, kể cả khi gạt công tắc về.</p>
+<video src="../assets/video/0302-disposable.mp4" controls muted loop playsinline></video>
+
+<h3>Giá trị cũ và SideEffect</h3>
+<div class="phones">
+<figure class="phone-wrap"><div class="phone"><img src="../assets/img/0302-updated-state.png" alt="Ba đồng hồ: bản LaunchedEffect Unit đọc lời chào cũ"></div><figcaption><b>Hình 10.</b> Chỉ bản thứ ba vừa đúng chữ vừa đúng giờ.</figcaption></figure>
+<figure class="phone-wrap"><div class="phone"><img src="../assets/img/0302-side-effect.png" alt="Demo SideEffect: SDK giữ gói miễn phí, đã ghi 1 lần"></div><figcaption><b>Hình 11.</b> SDK được ghi sau composition đầu.</figcaption></figure>
+</div>
+<p>Đợi 3 giây ở demo đầu: bản <code>Unit</code> báo sau 2 giây “Chào buổi sáng” (cũ), bản key <code>message</code> báo “tối” nhưng sau khoảng 3 giây vì đếm lại, bản <code>rememberUpdatedState</code> báo “tối” sau khoảng 2 giây. Ở demo SideEffect, bấm “Vẽ lại” hai lần rồi “Đọc SDK”: đã ghi 3 lần, dù gói không đổi. Còn bấm “Đọc SDK” liên tiếp không làm số tăng, vì <code>PlanBanner</code> có tham số như cũ nên Compose bỏ qua nó.</p>
+<video src="../assets/video/0302-updated-state.mp4" controls muted loop playsinline></video>
+
+<h3>Đổi nguồn thành State và ngược lại</h3>
+<div class="phones">
+<figure class="phone-wrap"><div class="phone"><img src="../assets/img/0302-produce-state.png" alt="Demo produceState: câu trích dẫn số 0 và giá đang đổi"></div><figcaption><b>Hình 12.</b> Hai nguồn, cùng ra State.</figcaption></figure>
+<figure class="phone-wrap"><div class="phone"><img src="../assets/img/0302-derived.png" alt="Danh sách bắt đầu từ dòng 4 với hai bộ đếm composition"></div><figcaption><b>Hình 13.</b> Lúc mở: cả hai ở composition 1.</figcaption></figure>
+<figure class="phone-wrap"><div class="phone"><img src="../assets/img/0302-snapshot-flow.png" alt="Nhật ký snapshotFlow trên danh sách"></div><figcaption><b>Hình 14.</b> Giá trị đầu được phát ngay.</figcaption></figure>
+</div>
+<p>Demo derived: kéo danh sách vài dòng nhưng đừng về đầu. Dòng “Đọc thẳng” tăng số composition liên tục, dòng <code>derivedStateOf</code> đứng ở 1; kéo về dòng 1 thì nó tăng đúng một lần. Bấm “Vẽ lại” ở phần dưới: số lần lọc không đổi nhờ <code>remember(key)</code>. Demo snapshotFlow: vuốt nhanh một cái, sẽ thấy nhiều dòng “đang xem” nhưng chỉ một dòng “đã dừng” ở cuối.</p>
+<video src="../assets/video/0302-snapshot-flow.mp4" controls muted loop playsinline></video>
+
+<h3>Sự kiện một lần</h3>
+<div class="phones">
+<figure class="phone-wrap"><div class="phone"><img src="../assets/img/0302-events.png" alt="Hai banner cùng hiện: từ UiState và từ Channel"></div><figcaption><b>Hình 15.</b> Mở demo: cả hai đang hiện.</figcaption></figure>
+</div>
+<p>Trong 8 giây đầu, bấm “Dựng lại giao diện”. Banner từ UiState hiện lại (đếm 8 giây từ đầu), banner Channel thành “(trống)” vĩnh viễn. Thử lại bằng cách xoay emulator thay vì bấm nút: kết quả tương tự.</p>
+<video src="../assets/video/0302-events.mp4" controls muted loop playsinline></video>
+
+<h2>4. Lỗi thường gặp</h2>
+<details class="error"><summary>Effect vẫn dùng dữ liệu cũ (<code>LaunchedEffect(Unit)</code> đọc tham số <code>userId</code>)</summary><p>Màn hình đổi sang user khác nhưng dữ liệu vẫn của user đầu. Key không đổi nên coroutine không khởi động lại, và nó đã chụp <code>userId</code> cũ. Sửa: <code>LaunchedEffect(userId)</code>. Nếu đó là callback và không muốn khởi động lại thì dùng <code>rememberUpdatedState</code>.</p></details>
+<details class="error"><summary>Request bị hủy liên tục, “đang tải” không bao giờ xong</summary><p>Key là object mới ở mỗi composition: class thường không override <code>equals</code>, <code>System.currentTimeMillis()</code>, hay một giá trị mà chính effect làm thay đổi. Sửa: dùng giá trị ổn định mô tả đúng “việc nào” (<code>userId</code>), hoặc <code>data class</code>.</p></details>
+<details class="error"><summary>Callback chạy nhiều lần cho một sự kiện, bộ nhớ tăng dần</summary><p>Đăng ký listener mà không gỡ (trong <code>LaunchedEffect</code> hoặc thẳng trong thân composable). Mỗi lần màn hình xuất hiện thêm một listener. Sửa: <code>DisposableEffect</code> với <code>onDispose</code> gỡ đúng object đã đăng ký.</p></details>
+<details class="error"><summary><code>'fun LaunchedEffect(block: suspend CoroutineScope.() -&gt; Unit): Unit' is deprecated. LaunchedEffect must provide one or more 'key' parameters…</code></summary><p>Bạn viết <code>LaunchedEffect { }</code> không có key. Đây là lỗi biên dịch, buộc bạn chọn: <code>LaunchedEffect(Unit)</code> nếu thật sự muốn một lần mỗi lần xuất hiện.</p></details>
+<details class="error"><summary><code>Return type mismatch: expected 'DisposableEffectResult', actual 'Unit'.</code></summary><p>Khối <code>DisposableEffect</code> không kết thúc bằng <code>onDispose</code>. Đặt <code>onDispose { … }</code> là câu lệnh cuối. Nếu không có gì để dọn, bạn đang cần <code>LaunchedEffect</code> hoặc <code>SideEffect</code>.</p></details>
+<details class="error"><summary><code>Suspend function 'suspend fun delay(timeMillis: Long): Unit' can only be called from a coroutine or another suspend function.</code></summary><p>Gọi hàm suspend thẳng trong thân composable hay trong <code>onClick</code>. Dùng <code>LaunchedEffect</code> cho trường hợp đầu, <code>rememberCoroutineScope</code> cho trường hợp sau.</p></details>
+<details class="error"><summary>Lint: <code>Calls to launch should happen inside a LaunchedEffect and not composition</code></summary><p>Bạn gọi <code>scope.launch</code> thẳng trong thân composable, nên mỗi recomposition mở thêm một coroutine. Chuyển vào <code>onClick</code> hoặc <code>LaunchedEffect</code>.</p></details>
+
+<h2>5. Bài tập</h2>
+<div class="exercise"><div class="lv">Dễ</div><p>Trong demo LaunchedEffect, đổi key thành <code>Unit</code>. Đoán trước: bấm “User kế tiếp” thì tên và nhật ký thế nào? Chạy để kiểm tra, rồi đổi lại.</p>
+<details><summary>Lời giải</summary><p>Tiêu đề đổi thành “User 2” nhưng tên vẫn là “An”, nhật ký không thêm dòng nào: effect không khởi động lại. Đây là lỗi nguy hiểm vì không có thông báo gì, chỉ có dữ liệu sai.</p></details></div>
+<div class="exercise"><div class="lv">Trung bình</div><p>Viết composable <code>SearchBox(onSearch: (String) -&gt; Unit)</code>: gọi <code>onSearch</code> khi người dùng ngừng gõ 500 ms, không gọi với chuỗi rỗng. Dùng <code>snapshotFlow</code> và <code>debounce</code> (bài 2.3).</p>
+<details><summary>Gợi ý</summary><p><code>onSearch</code> là tham số lambda, có thể đổi giữa các lần compose.</p></details>
+<details><summary>Lời giải</summary><div class="code"><pre><code>
+@OptIn(FlowPreview::class)
+@Composable
+fun SearchBox(onSearch: (String) -&gt; Unit) {
+    var text by remember { mutableStateOf("") }
+    val currentOnSearch by rememberUpdatedState(onSearch)
+
+    LaunchedEffect(Unit) {
+        snapshotFlow { text }          // text là State, đọc ở đây là được theo dõi
+            .debounce(500)
+            .filter { it.isNotBlank() }
+            .collect { currentOnSearch(it) }
+    }
+    TextField(value = text, onValueChange = { text = it })
+}
+</code></pre></div><p>Kiểm tra: truyền <code>onSearch = { Log.d("Search", it) }</code>, gõ nhanh “kotlin” thì chỉ có một dòng log. Trong app thật, debounce thường đặt ở ViewModel như bài 2.3, để test được.</p></details></div>
+<div class="exercise"><div class="lv">Khó</div><p>Sửa <code>EventsViewModel</code> để giữ được nhiều thông báo liên tiếp: bấm “Lưu” ba lần thì lần lượt hiện ba cái, không mất cái nào khi giao diện dựng lại. Viết test.</p>
+<details><summary>Gợi ý</summary><p>Một danh sách trong state, mỗi phần tử có id; giao diện hiện phần tử đầu và xác nhận theo id. Vì sao cần id khi hai thông báo giống hệt chữ?</p></details>
+<details><summary>Lời giải</summary><div class="code"><pre><code>
+data class UserMessage(val id: Long, val text: String)
+data class SaveUiState(val messages: List&lt;UserMessage&gt; = emptyList())
+
+private var nextId = 0L
+
+fun onSaveWithState() {
+    val message = UserMessage(nextId++, "Đã lưu")
+    _uiState.update { it.copy(messages = it.messages + message) }
+}
+
+fun onMessageShown(id: Long) {
+    _uiState.update { s -&gt; s.copy(messages = s.messages.filterNot { it.id == id }) }
+}
+
+// UI
+state.messages.firstOrNull()?.let { message -&gt;
+    LaunchedEffect(message.id) {      // chữ giống nhau nhưng id khác: đếm lại
+        delay(BANNER_MS)
+        onShown(message.id)
+    }
+}
+
+// Test
+@Test
+fun `ba lan luu cho ba thong bao, xac nhan theo id`() {
+    val vm = EventsViewModel()
+    repeat(3) { vm.onSaveWithState() }
+    val ids = vm.uiState.value.messages.map { it.id }
+    assertEquals(3, ids.distinct().size)
+    vm.onMessageShown(ids.first())
+    assertEquals(ids.drop(1), vm.uiState.value.messages.map { it.id })
+}
+</code></pre></div><p>Không có id thì <code>LaunchedEffect(text)</code> thấy key cũ bằng key mới và không chạy lại: banner thứ hai nằm đó mãi.</p></details></div>
+
+<h2>6. Tự kiểm tra</h2>
+<ul class="checklist">
+<li><label><input type="checkbox"> Tôi giải thích được vì sao không gọi mạng hay đăng ký listener thẳng trong thân composable.</label></li>
+<li><label><input type="checkbox"> Tôi nói được chuyện gì xảy ra với coroutine khi recompose, khi key đổi, khi rời composition.</label></li>
+<li><label><input type="checkbox"> Tôi phân biệt được <code>LaunchedEffect</code> với <code>rememberCoroutineScope</code>.</label></li>
+<li><label><input type="checkbox"> Tôi viết được <code>DisposableEffect</code> gỡ đúng listener.</label></li>
+<li><label><input type="checkbox"> Tôi nhận ra lỗi giá trị cũ và biết khi nào dùng <code>rememberUpdatedState</code>.</label></li>
+<li><label><input type="checkbox"> Tôi chọn đúng giữa <code>derivedStateOf</code> và <code>remember(key)</code>.</label></li>
+<li><label><input type="checkbox"> Tôi biết <code>SideEffect</code>, <code>produceState</code>, <code>snapshotFlow</code> đi theo chiều nào.</label></li>
+<li><label><input type="checkbox"> Tôi giải thích được vì sao thông báo từ ViewModel nên là state.</label></li>
+</ul>
+
+<div class="pager" id="pager"></div>
+</main>
+<script src="../assets/course.js"></script>
+</body>
+</html>

@@ -1,0 +1,906 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bài 2.8 · WorkManager, Notification, Permission — Khóa học Android</title>
+<link rel="stylesheet" href="../assets/style.css">
+<style>
+figure.diagram svg text { font-family: var(--font); }
+.code .file { padding-right: 90px; }
+</style>
+</head>
+<body data-root="../" data-lesson="0208">
+<nav class="sidebar" id="sidebar"></nav>
+<main>
+  <div class="breadcrumb">Phần 2 · Trung cấp › Bài 8</div>
+  <h1>WorkManager, Notification, Permission</h1>
+  <p class="lead">Làm một việc chắc chắn phải xong dù người dùng đã rời app, báo cho họ khi nó xong, và xin phép đúng cách trước khi làm phiền.</p>
+  <div class="meta"><span class="tag">Trung cấp</span><span class="tag">⏱ 180 phút</span></div>
+
+  <div class="goals">
+    <h3>🎯 Sau bài này bạn sẽ</h3>
+    <ul>
+      <li>Chọn đúng giữa coroutine, WorkManager và foreground service cho một việc cụ thể.</li>
+      <li>Viết được <code>CoroutineWorker</code> có tiến độ, kết quả, thử lại, và nhận dependency qua Hilt.</li>
+      <li>Xếp công việc một lần, định kỳ, có điều kiện, có tên duy nhất và nối thành chuỗi.</li>
+      <li>Tạo notification channel, gửi thông báo và mở đúng màn hình khi người dùng bấm.</li>
+      <li>Xin quyền <code>POST_NOTIFICATIONS</code> và xử lý được cả khi bị từ chối.</li>
+    </ul>
+  </div>
+
+  <h2>1. Khái niệm</h2>
+
+  <h3>Vấn đề: coroutine chết cùng process</h3>
+  <p>Ở bài 2.2 bạn chạy việc dài bằng coroutine trong <code>viewModelScope</code>. Cách đó đúng cho việc phục vụ màn hình đang mở: người dùng rời màn hình thì việc bị hủy, không lãng phí. Nhưng hãy nghĩ tới "gửi bản ghi chú lên server". Người dùng bấm Lưu rồi chuyển sang app khác. Android cần RAM và giết process của bạn (bài 1.3). Coroutine nào trong process cũng biến mất, không có ngoại lệ, không có callback. Dùng một scope sống cùng <code>Application</code> cũng không cứu được: nó vẫn nằm trong process đó.</p>
+  <p>Muốn việc sống lâu hơn process, phải có ai đó <b>bên ngoài</b> app ghi nhớ rằng còn việc dang dở và đánh thức app dậy. Đó là việc của hệ điều hành, và <b>WorkManager</b> là thư viện Jetpack để nhờ hệ điều hành đúng cách. Khi bạn xếp một công việc, WorkManager ghi nó vào một database riêng trên đĩa, rồi đăng ký với <b>JobScheduler</b> (bộ lập lịch của Android). Tới lúc điều kiện thỏa, hệ thống khởi động process nếu cần và WorkManager chạy code của bạn. Sau khi khởi động lại máy, WorkManager đọc database và đăng ký lại.</p>
+<figure class="diagram">
+<svg viewBox="0 0 720 270" width="720" role="img" aria-label="Công việc được ghi xuống đĩa và đăng ký với JobScheduler nên sống qua việc process bị giết và khởi động lại máy">
+<defs><marker id="f1-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8a93a6"/></marker></defs>
+<g font-family="sans-serif">
+<text x="10" y="22" text-anchor="start" font-size="13" fill="currentColor" font-weight="700">Process của app (có thể chết bất cứ lúc nào)</text>
+<rect x="10" y="35" width="150" height="55" rx="9" fill="#cfe9dc" stroke="#2e7d5b" stroke-width="2"/>
+<text x="85" y="57.5" text-anchor="middle" font-size="13" fill="#1d2330" font-weight="700">enqueue()</text>
+<text x="85" y="77.5" text-anchor="middle" font-size="12" fill="#1d2330">code của bạn</text>
+<rect x="230" y="35" width="190" height="55" rx="9" fill="#d6e4fb" stroke="#2f6fd6" stroke-width="2"/>
+<text x="325" y="57.5" text-anchor="middle" font-size="13" fill="#1d2330" font-weight="700">Database WorkManager</text>
+<text x="325" y="77.5" text-anchor="middle" font-size="12" fill="#1d2330">trên đĩa</text>
+<rect x="530" y="35" width="180" height="55" rx="9" fill="#cfe9dc" stroke="#2e7d5b" stroke-width="2"/>
+<text x="620" y="57.5" text-anchor="middle" font-size="13" fill="#1d2330" font-weight="700">doWork()</text>
+<text x="620" y="77.5" text-anchor="middle" font-size="12" fill="#1d2330">process được dựng lại</text>
+<path d="M160,62 L226,62" fill="none" stroke="#8a93a6" stroke-width="2" marker-end="url(#f1-a)"/>
+<rect x="230" y="170" width="190" height="55" rx="9" fill="#f8e6c4" stroke="#b7791f" stroke-width="2"/>
+<text x="325" y="192.5" text-anchor="middle" font-size="13" fill="#1d2330" font-weight="700">JobScheduler</text>
+<text x="325" y="212.5" text-anchor="middle" font-size="12" fill="#1d2330">hệ điều hành</text>
+<path d="M325,90 L325,166" fill="none" stroke="#8a93a6" stroke-width="2" marker-end="url(#f1-a)"/>
+<text x="335" y="132" text-anchor="start" font-size="12" fill="#8a93a6">đăng ký lịch</text>
+<path d="M420,197 L620,197 L620,94" fill="none" stroke="#8a93a6" stroke-width="2" marker-end="url(#f1-a)"/>
+<text x="520" y="188" text-anchor="middle" font-size="12" fill="#8a93a6">đủ điều kiện: đánh thức</text>
+<path d="M230,197 L120,197 L120,240" fill="none" stroke="#8a93a6" stroke-width="2" stroke-dasharray="6 4"/>
+<path d="M120,240 L270,240 L270,229" fill="none" stroke="#8a93a6" stroke-width="2" stroke-dasharray="6 4" marker-end="url(#f1-a)"/>
+<text x="125" y="260" text-anchor="start" font-size="12" fill="#8a93a6">sau khi khởi động lại: đăng ký lại từ database</text>
+</g>
+</svg>
+<figcaption><b>Hình 1.</b> Thứ giữ lời hứa là bản ghi trên đĩa và bộ lập lịch của hệ thống, không phải process của bạn.</figcaption>
+</figure>
+  <p>"Đảm bảo chạy" không có nghĩa là "chạy ngay" hay "chạy đúng giờ". Hệ thống gom việc của nhiều app để đỡ tốn pin, hoãn khi máy đang ngủ sâu (Doze) hay đang tiết kiệm pin. Lời hứa chỉ là: việc sẽ được chạy vào một lúc nào đó khi điều kiện cho phép, kể cả sau khi app đã đóng. Một ngoại lệ đáng nhớ: người dùng bấm <b>Force stop</b> trong Cài đặt thì hệ thống hủy hết lịch của app; WorkManager chỉ đăng ký lại khi app được mở lần sau.</p>
+
+  <h3>Chọn công cụ nào</h3>
+  <table>
+    <tr><th>Câu hỏi</th><th>Công cụ</th><th>Ví dụ</th></tr>
+    <tr><td>Chỉ cần khi màn hình còn đó?</td><td>Coroutine (bài 2.2)</td><td>Tải danh sách để hiển thị</td></tr>
+    <tr><td>Phải xong dù rời app, hoãn được vài phút?</td><td>WorkManager</td><td>Đồng bộ, tải ảnh lên, dọn cache</td></tr>
+    <tr><td>Người dùng đang nhận thấy nó chạy, không được ngắt?</td><td>Foreground service</td><td>Phát nhạc, dẫn đường, ghi hành trình</td></tr>
+    <tr><td>Phải đúng một thời điểm người dùng hẹn?</td><td><code>AlarmManager</code></td><td>Chuông báo thức</td></tr>
+  </table>
+<figure class="diagram">
+<svg viewBox="0 0 720 270" width="720" role="img" aria-label="Cây quyết định chọn coroutine, WorkManager, foreground service hoặc AlarmManager">
+<defs><marker id="f2-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8a93a6"/></marker></defs>
+<g font-family="sans-serif">
+<rect x="10" y="20" width="230" height="50" rx="9" fill="#eef0f4" stroke="#8a93a6" stroke-width="2"/>
+<text x="125" y="50" text-anchor="middle" font-size="13" fill="#1d2330" font-weight="700">Phải xong dù rời app?</text>
+<rect x="330" y="20" width="200" height="50" rx="9" fill="#cfe9dc" stroke="#2e7d5b" stroke-width="2"/>
+<text x="430" y="40" text-anchor="middle" font-size="13" fill="#1d2330" font-weight="700">Coroutine</text>
+<text x="430" y="60" text-anchor="middle" font-size="12" fill="#1d2330">viewModelScope</text>
+<path d="M240,45 L326,45" fill="none" stroke="#8a93a6" stroke-width="2" marker-end="url(#f2-a)"/>
+<text x="283" y="36" text-anchor="middle" font-size="12" fill="#8a93a6">không</text>
+<rect x="10" y="120" width="230" height="50" rx="9" fill="#eef0f4" stroke="#8a93a6" stroke-width="2"/>
+<text x="125" y="150" text-anchor="middle" font-size="13" fill="#1d2330" font-weight="700">Phải đúng giờ đã hẹn?</text>
+<rect x="330" y="120" width="200" height="50" rx="9" fill="#f8e6c4" stroke="#b7791f" stroke-width="2"/>
+<text x="430" y="150" text-anchor="middle" font-size="13" fill="#1d2330" font-weight="700">AlarmManager</text>
+<path d="M125,70 L125,116" fill="none" stroke="#8a93a6" stroke-width="2" marker-end="url(#f2-a)"/>
+<text x="135" y="98" text-anchor="start" font-size="12" fill="#8a93a6">có</text>
+<path d="M240,145 L326,145" fill="none" stroke="#8a93a6" stroke-width="2" marker-end="url(#f2-a)"/>
+<text x="283" y="136" text-anchor="middle" font-size="12" fill="#8a93a6">có</text>
+<rect x="10" y="215" width="230" height="50" rx="9" fill="#eef0f4" stroke="#8a93a6" stroke-width="2"/>
+<text x="125" y="235" text-anchor="middle" font-size="13" fill="#1d2330" font-weight="700">Người dùng đang theo dõi,</text>
+<text x="125" y="255" text-anchor="middle" font-size="12" fill="#1d2330">không được hoãn?</text>
+<rect x="330" y="215" width="200" height="50" rx="9" fill="#f6d5d0" stroke="#c0392b" stroke-width="2"/>
+<text x="430" y="245" text-anchor="middle" font-size="13" fill="#1d2330" font-weight="700">Foreground service</text>
+<rect x="560" y="120" width="150" height="50" rx="9" fill="#d6e4fb" stroke="#2f6fd6" stroke-width="2"/>
+<text x="635" y="150" text-anchor="middle" font-size="13" fill="#1d2330" font-weight="700">WorkManager</text>
+<path d="M125,170 L125,211" fill="none" stroke="#8a93a6" stroke-width="2" marker-end="url(#f2-a)"/>
+<text x="135" y="196" text-anchor="start" font-size="12" fill="#8a93a6">không</text>
+<path d="M240,230 L326,230" fill="none" stroke="#8a93a6" stroke-width="2" marker-end="url(#f2-a)"/>
+<text x="283" y="221" text-anchor="middle" font-size="12" fill="#8a93a6">có</text>
+<path d="M180,215 L180,192 L635,192 L635,174" fill="none" stroke="#8a93a6" stroke-width="2" marker-end="url(#f2-a)"/>
+<text x="440" y="186" text-anchor="middle" font-size="12" fill="#8a93a6">không</text>
+</g>
+</svg>
+<figcaption><b>Hình 2.</b> Đa số việc nền của một app thường rơi vào WorkManager; ba công cụ còn lại dành cho câu trả lời đặc biệt.</figcaption>
+</figure>
+  <p><b>Foreground service</b> là một thành phần chạy kèm một thông báo luôn hiện, để người dùng biết app đang làm việc. Từ Android 12 bạn hầu như không được tự khởi động nó khi app ở nền, và từ Android 14 phải khai <b>loại</b> service (media, location…) kèm quyền tương ứng. Nó mạnh nhưng nhiều ràng buộc, và không tự sống lại đúng nghĩa như một công việc đã ghi xuống đĩa. Bài này không đi vào cách viết nó.</p>
+
+  <h3>Worker và WorkRequest</h3>
+  <p>Hai khái niệm cần tách bạch. <b>Worker</b> là <i>việc làm gì</i>: một class có hàm <code>doWork()</code>. <b>WorkRequest</b> là <i>làm khi nào, với dữ liệu gì</i>: đầu vào, điều kiện, cách thử lại, một lần hay định kỳ. Bạn đưa request cho <code>WorkManager</code>, không bao giờ tự gọi <code>doWork()</code>.</p>
+  <p><code>CoroutineWorker</code> cho <code>doWork()</code> là hàm <code>suspend</code>, nên mọi thứ bạn học ở bài 2.2 dùng được: <code>delay</code>, <code>withContext(Dispatchers.IO)</code>, gọi DAO hay API suspend. Hàm chạy sẵn trên <code>Dispatchers.Default</code>. Nó trả về một trong ba kết quả:</p>
+  <ul>
+    <li><code>Result.success()</code>: xong. Công việc nối sau được chạy.</li>
+    <li><code>Result.failure()</code>: hỏng và thử lại cũng vô ích (đầu vào sai, server từ chối). Công việc nối sau cũng thất bại theo.</li>
+    <li><code>Result.retry()</code>: lỗi tạm thời (mất mạng, server quá tải), hãy chạy lại sau.</li>
+  </ul>
+  <p>Mỗi lần chạy có tối đa <b>10 phút</b>. Quá hạn, hoặc khi điều kiện không còn đúng, hệ thống dừng worker: coroutine bị hủy và WorkManager sẽ chạy lại sau <b>từ đầu</b>. Suy ra hai quy tắc. Một: việc lớn nên chia nhỏ và ghi lại phần đã làm. Hai: worker nên <b>idempotent</b> (chạy hai lần cho cùng kết quả như một lần), ví dụ gửi kèm mã định danh để server không lưu trùng.</p>
+<figure class="diagram">
+<svg viewBox="0 0 720 290" width="720" role="img" aria-label="Vòng đời công việc một lần: BLOCKED, ENQUEUED, RUNNING rồi SUCCEEDED, FAILED hoặc CANCELLED; retry quay về ENQUEUED">
+<defs><marker id="f3-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8a93a6"/></marker></defs>
+<g font-family="sans-serif">
+<rect x="10" y="100" width="120" height="48" rx="9" fill="#eef0f4" stroke="#8a93a6" stroke-width="2"/>
+<text x="70" y="119" text-anchor="middle" font-size="13" fill="#1d2330" font-weight="700">BLOCKED</text>
+<text x="70" y="139" text-anchor="middle" font-size="12" fill="#1d2330">chờ bước trước</text>
+<rect x="200" y="100" width="130" height="48" rx="9" fill="#f8e6c4" stroke="#b7791f" stroke-width="2"/>
+<text x="265" y="119" text-anchor="middle" font-size="13" fill="#1d2330" font-weight="700">ENQUEUED</text>
+<text x="265" y="139" text-anchor="middle" font-size="12" fill="#1d2330">chờ điều kiện</text>
+<rect x="410" y="100" width="120" height="48" rx="9" fill="#d6e4fb" stroke="#2f6fd6" stroke-width="2"/>
+<text x="470" y="119" text-anchor="middle" font-size="13" fill="#1d2330" font-weight="700">RUNNING</text>
+<text x="470" y="139" text-anchor="middle" font-size="12" fill="#1d2330">doWork()</text>
+<rect x="580" y="30" width="130" height="45" rx="9" fill="#cfe9dc" stroke="#2e7d5b" stroke-width="2"/>
+<text x="645" y="57.5" text-anchor="middle" font-size="13" fill="#1d2330" font-weight="700">SUCCEEDED</text>
+<rect x="580" y="102" width="130" height="45" rx="9" fill="#f6d5d0" stroke="#c0392b" stroke-width="2"/>
+<text x="645" y="129.5" text-anchor="middle" font-size="13" fill="#1d2330" font-weight="700">FAILED</text>
+<rect x="580" y="220" width="130" height="45" rx="9" fill="#eef0f4" stroke="#8a93a6" stroke-width="2"/>
+<text x="645" y="247.5" text-anchor="middle" font-size="13" fill="#1d2330" font-weight="700">CANCELLED</text>
+<path d="M130,124 L196,124" fill="none" stroke="#8a93a6" stroke-width="2" marker-end="url(#f3-a)"/>
+<path d="M330,124 L406,124" fill="none" stroke="#8a93a6" stroke-width="2" marker-end="url(#f3-a)"/>
+<path d="M470,100 L470,52 L576,52" fill="none" stroke="#8a93a6" stroke-width="2" marker-end="url(#f3-a)"/>
+<text x="520" y="44" text-anchor="middle" font-size="12" fill="#8a93a6">success()</text>
+<path d="M530,124 L576,124" fill="none" stroke="#8a93a6" stroke-width="2" marker-end="url(#f3-a)"/>
+<text x="555" y="166" text-anchor="middle" font-size="12" fill="#8a93a6">failure()</text>
+<path d="M440,148 L440,190 L265,190 L265,152" fill="none" stroke="#8a93a6" stroke-width="2" marker-end="url(#f3-a)"/>
+<text x="352" y="208" text-anchor="middle" font-size="12" fill="#8a93a6">retry() hoặc bị hệ thống dừng</text>
+<path d="M470,148 L470,242 L576,242" fill="none" stroke="#8a93a6" stroke-width="2" marker-end="url(#f3-a)"/>
+<text x="520" y="234" text-anchor="middle" font-size="12" fill="#8a93a6">cancel</text>
+<text x="20" y="270" text-anchor="start" font-size="12" fill="#8a93a6">Việc định kỳ: success() hay failure() đều quay về ENQUEUED chờ chu kỳ sau.</text>
+</g>
+</svg>
+<figcaption><b>Hình 3.</b> retry() không phải một trạng thái kết thúc: công việc quay lại hàng chờ với runAttemptCount tăng thêm một.</figcaption>
+</figure>
+
+  <h3>Backoff: thử lại nhưng không dồn dập</h3>
+  <p>Trả <code>retry()</code> thì WorkManager chờ một khoảng rồi mới chạy lại, gọi là <b>backoff</b>. Chính sách <code>LINEAR</code> tăng đều (10, 20, 30 giây…), <code>EXPONENTIAL</code> nhân đôi (10, 20, 40, 80…). Mặc định là exponential bắt đầu từ 30 giây; giá trị nhỏ nhất được chấp nhận là 10 giây và khoảng chờ không vượt quá 5 giờ. Server đang sập mà hàng triệu máy thử lại mỗi giây thì nó không bao giờ đứng dậy được, đó là lý do mặc định là nhân đôi.</p>
+<figure class="diagram">
+<svg viewBox="0 0 720 130" width="720" role="img" aria-label="Backoff exponential bắt đầu 10 giây: khoảng chờ 10, 20, 40 giây">
+<defs><marker id="f4-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8a93a6"/></marker></defs>
+<g font-family="sans-serif">
+<path d="M20,70 L705,70" fill="none" stroke="#8a93a6" stroke-width="2" marker-end="url(#f4-a)"/>
+<rect x="20" y="50" width="56" height="40" rx="9" fill="#f6d5d0" stroke="#c0392b" stroke-width="2"/>
+<text x="48" y="75" text-anchor="middle" font-size="13" fill="#1d2330" font-weight="700">lần 0</text>
+<rect x="110" y="50" width="56" height="40" rx="9" fill="#f6d5d0" stroke="#c0392b" stroke-width="2"/>
+<text x="138" y="75" text-anchor="middle" font-size="13" fill="#1d2330" font-weight="700">lần 1</text>
+<rect x="260" y="50" width="56" height="40" rx="9" fill="#f6d5d0" stroke="#c0392b" stroke-width="2"/>
+<text x="288" y="75" text-anchor="middle" font-size="13" fill="#1d2330" font-weight="700">lần 2</text>
+<rect x="540" y="50" width="56" height="40" rx="9" fill="#f6d5d0" stroke="#c0392b" stroke-width="2"/>
+<text x="568" y="75" text-anchor="middle" font-size="13" fill="#1d2330" font-weight="700">lần 3</text>
+<text x="93" y="40" text-anchor="middle" font-size="12" fill="currentColor">10s</text>
+<text x="213" y="40" text-anchor="middle" font-size="12" fill="currentColor">20s</text>
+<text x="428" y="40" text-anchor="middle" font-size="12" fill="currentColor">40s</text>
+<text x="360" y="118" text-anchor="middle" font-size="12" fill="#8a93a6">thời gian (khoảng chờ tối thiểu; hệ thống có thể chạy muộn hơn)</text>
+</g>
+</svg>
+<figcaption><b>Hình 4.</b> Mỗi lần thất bại, khoảng chờ gấp đôi, để server đang quá tải có thời gian hồi.</figcaption>
+</figure>
+  <p><code>retry()</code> không tự dừng. Muốn bỏ cuộc sau vài lần, đọc <code>runAttemptCount</code> (lần đầu là 0): <code>if (runAttemptCount &gt;= 4) return Result.failure()</code>.</p>
+
+  <h3>Constraints: chỉ chạy khi điều kiện đúng</h3>
+  <p><code>Constraints</code> là danh sách điều kiện gắn vào request: có mạng (<code>CONNECTED</code>, hoặc <code>UNMETERED</code> tức mạng không tính tiền theo dung lượng), đang sạc, pin không yếu, bộ nhớ không gần đầy, máy đang rảnh. Chưa đủ điều kiện thì công việc nằm ở <code>ENQUEUED</code>, không tốn gì. Đang chạy mà điều kiện mất (rớt mạng) thì worker bị dừng và xếp lại. Đừng tự viết vòng lặp chờ mạng trong <code>doWork()</code>; khai constraint rồi để hệ thống đánh thức.</p>
+
+  <h3>Dữ liệu vào, ra và tiến độ</h3>
+  <p>Request và worker nằm cách nhau về thời gian, có thể cả một lần khởi động lại máy, nên không truyền object được. Bạn truyền <code>Data</code>: một bảng khóa → giá trị với các kiểu cơ bản và mảng của chúng, tạo bằng <code>workDataOf("total" to 5)</code>, được ghi vào database. Tối đa 10 KB; hãy truyền id hay đường dẫn file, đừng truyền nội dung.</p>
+  <ul>
+    <li><code>inputData</code>: request gửi cho worker.</li>
+    <li><code>setProgress(data)</code>: worker báo giữa chừng. Chỉ có khi đang <code>RUNNING</code>.</li>
+    <li><code>Result.success(data)</code>: kết quả cuối, đọc qua <code>WorkInfo.outputData</code>.</li>
+  </ul>
+  <p>Giao diện không giữ tham chiếu tới worker. Nó <b>quan sát</b> <code>WorkInfo</code> (bản chụp trạng thái của một công việc) dưới dạng Flow (bài 2.3). Có hai cách tìm: theo id của request, <code>getWorkInfoByIdFlow(request.id)</code>, hoặc theo tên duy nhất, <code>getWorkInfosForUniqueWorkFlow(name)</code>.</p>
+<div class="code"><div class="file">Kotlin — quan sát theo id</div><pre><code>
+val request = OneTimeWorkRequestBuilder&lt;DownloadWorker&gt;().build()
+workManager.enqueue(request)
+
+val info: Flow&lt;WorkInfo?&gt; = workManager.getWorkInfoByIdFlow(request.id)
+</code></pre></div>
+  <p>Theo id thì chính xác, nhưng bạn phải tự giữ id qua các lần ViewModel bị tạo lại. Theo tên thì không cần giữ gì: mở lại app vẫn hỏi đúng tên đó. Demo dùng cách thứ hai.</p>
+
+  <h3>Unique work: đừng xếp trùng</h3>
+  <p><code>enqueue(request)</code> mỗi lần gọi tạo thêm một công việc. Bấm nút ba lần là đồng bộ ba lần, có thể chạy song song và giẫm lên nhau. <b>Unique work</b> gắn một tên, mỗi tên chỉ có một chuỗi đang dang dở, và <code>ExistingWorkPolicy</code> nói phải làm gì khi tên đã có việc chưa xong:</p>
+  <table>
+    <tr><th>Policy</th><th>Đang có việc chưa xong thì</th><th>Dùng khi</th></tr>
+    <tr><td><code>KEEP</code></td><td>Bỏ qua yêu cầu mới</td><td>Đồng bộ: một lượt là đủ</td></tr>
+    <tr><td><code>REPLACE</code></td><td>Hủy cái cũ, chạy cái mới</td><td>Dữ liệu đầu vào đã đổi, cái cũ vô nghĩa</td></tr>
+    <tr><td><code>APPEND</code></td><td>Nối vào sau</td><td>Phải gửi lần lượt từng tin; cái trước hỏng thì cái sau hỏng theo</td></tr>
+    <tr><td><code>APPEND_OR_REPLACE</code></td><td>Nối vào sau; nếu cái trước đã hỏng hay bị hủy thì bắt đầu chuỗi mới</td><td>Như trên nhưng không để một lỗi chặn mãi</td></tr>
+  </table>
+  <p>Việc cũ đã xong thì cả bốn đều cho chạy cái mới. Tên là chung cho cả app, nên đặt tiền tố theo tính năng (ở khóa học là <code>lesson0208-</code>).</p>
+
+  <h3>Chuỗi công việc</h3>
+  <p>Khi việc B cần kết quả việc A, nối chúng: <code>beginUniqueWork(…, listOf(a1, a2)).then(b).enqueue()</code>. Các request trong một danh sách chạy song song; <code>then</code> chờ tất cả thành công. <code>outputData</code> của bước trước tự trở thành <code>inputData</code> của bước sau. Nhiều đầu ra được trộn bằng <b>InputMerger</b>; mặc định là <code>OverwritingInputMerger</code>: <b>trùng khóa thì giá trị sau đè giá trị trước</b>, mà bạn không biết cái nào "sau" khi hai việc chạy song song. Đặt khóa khác nhau, hoặc dùng <code>ArrayCreatingInputMerger</code> để gom thành mảng.</p>
+<figure class="diagram">
+<svg viewBox="0 0 720 210" width="720" role="img" aria-label="Chuỗi: hai worker tải song song, đầu ra được trộn thành đầu vào của worker gộp">
+<defs><marker id="f5-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8a93a6"/></marker></defs>
+<g font-family="sans-serif">
+<rect x="20" y="20" width="190" height="52" rx="9" fill="#d6e4fb" stroke="#2f6fd6" stroke-width="2"/>
+<text x="115" y="41" text-anchor="middle" font-size="13" fill="#1d2330" font-weight="700">Tải bài viết</text>
+<text x="115" y="61" text-anchor="middle" font-size="12" fill="#1d2330">ra: articles=12</text>
+<rect x="20" y="135" width="190" height="52" rx="9" fill="#d6e4fb" stroke="#2f6fd6" stroke-width="2"/>
+<text x="115" y="156" text-anchor="middle" font-size="13" fill="#1d2330" font-weight="700">Tải chuyên mục</text>
+<text x="115" y="176" text-anchor="middle" font-size="12" fill="#1d2330">ra: categories=3</text>
+<rect x="290" y="78" width="170" height="52" rx="9" fill="#f8e6c4" stroke="#b7791f" stroke-width="2"/>
+<text x="375" y="99" text-anchor="middle" font-size="13" fill="#1d2330" font-weight="700">InputMerger</text>
+<text x="375" y="119" text-anchor="middle" font-size="12" fill="#1d2330">trộn theo khóa</text>
+<rect x="530" y="78" width="180" height="52" rx="9" fill="#cfe9dc" stroke="#2e7d5b" stroke-width="2"/>
+<text x="620" y="99" text-anchor="middle" font-size="13" fill="#1d2330" font-weight="700">Gộp</text>
+<text x="620" y="119" text-anchor="middle" font-size="12" fill="#1d2330">nhận cả hai khóa</text>
+<path d="M210,46 L300,76" fill="none" stroke="#8a93a6" stroke-width="2" marker-end="url(#f5-a)"/>
+<path d="M210,161 L300,132" fill="none" stroke="#8a93a6" stroke-width="2" marker-end="url(#f5-a)"/>
+<path d="M460,104 L526,104" fill="none" stroke="#8a93a6" stroke-width="2" marker-end="url(#f5-a)"/>
+<text x="375" y="175" text-anchor="middle" font-size="12" fill="#8a93a6">trùng khóa thì một giá trị bị mất</text>
+</g>
+</svg>
+<figcaption><b>Hình 5.</b> Đầu ra của các bước song song gộp thành một Data duy nhất, nên tên khóa phải khác nhau.</figcaption>
+</figure>
+
+  <h3>Công việc định kỳ</h3>
+  <p><code>PeriodicWorkRequestBuilder&lt;W&gt;(15, TimeUnit.MINUTES)</code> lặp lại mãi cho tới khi bị hủy. Chu kỳ ngắn nhất là <b>15 phút</b>; ghi nhỏ hơn thì WorkManager không báo lỗi mà tự nâng lên 15 và ghi một dòng cảnh báo vào Logcat. "Mỗi 15 phút" nghĩa là mỗi chu kỳ chạy một lần, vào một lúc nào đó trong chu kỳ, không phải đúng từng phút. Sau mỗi lần chạy, công việc quay về <code>ENQUEUED</code> chứ không dừng ở <code>SUCCEEDED</code>, vì vậy đừng chờ trạng thái xong và đừng đọc output của nó. Kết quả cần giữ thì ghi vào Room hay DataStore. Công việc định kỳ cũng không nối chuỗi được. Lên lịch bằng <code>enqueueUniquePeriodicWork</code> với <code>KEEP</code> (giữ lịch cũ) hoặc <code>UPDATE</code> (cập nhật cấu hình, giữ mốc thời gian đã có).</p>
+<figure class="diagram">
+<svg viewBox="0 0 720 140" width="720" role="img" aria-label="Công việc định kỳ: mỗi chu kỳ 15 phút chạy một lần, thời điểm trong chu kỳ không cố định">
+<defs><marker id="f6-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8a93a6"/></marker></defs>
+<g font-family="sans-serif">
+<path d="M20,80 L705,80" fill="none" stroke="#8a93a6" stroke-width="2" marker-end="url(#f6-a)"/>
+<path d="M20,55 L20,105" fill="none" stroke="#8a93a6" stroke-width="2"/>
+<text x="130" y="40" text-anchor="middle" font-size="12" fill="currentColor">chu kỳ 1 · 15 phút</text>
+<path d="M240,55 L240,105" fill="none" stroke="#8a93a6" stroke-width="2"/>
+<text x="350" y="40" text-anchor="middle" font-size="12" fill="currentColor">chu kỳ 2 · 15 phút</text>
+<path d="M460,55 L460,105" fill="none" stroke="#8a93a6" stroke-width="2"/>
+<text x="570" y="40" text-anchor="middle" font-size="12" fill="currentColor">chu kỳ 3 · 15 phút</text>
+<rect x="60" y="62" width="66" height="36" rx="9" fill="#cfe9dc" stroke="#2e7d5b" stroke-width="2"/>
+<text x="93" y="85" text-anchor="middle" font-size="13" fill="#1d2330" font-weight="700">chạy</text>
+<rect x="400" y="62" width="66" height="36" rx="9" fill="#cfe9dc" stroke="#2e7d5b" stroke-width="2"/>
+<text x="433" y="85" text-anchor="middle" font-size="13" fill="#1d2330" font-weight="700">chạy</text>
+<rect x="500" y="62" width="66" height="36" rx="9" fill="#cfe9dc" stroke="#2e7d5b" stroke-width="2"/>
+<text x="533" y="85" text-anchor="middle" font-size="13" fill="#1d2330" font-weight="700">chạy</text>
+<text x="360" y="130" text-anchor="middle" font-size="12" fill="#8a93a6">mỗi chu kỳ một lần, lúc nào là do hệ thống</text>
+</g>
+</svg>
+<figcaption><b>Hình 6.</b> Chu kỳ không phải đồng hồ báo thức: hai lần chạy liên tiếp có thể rất gần hoặc rất xa nhau.</figcaption>
+</figure>
+
+  <h3>Expedited: người dùng đang chờ</h3>
+  <p>Công việc thường có thể bị hệ thống hoãn khá lâu. Với việc người dùng vừa bấm và đang đợi (gửi tin nhắn, đồng bộ ngay), gọi <code>setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)</code>: xin chạy gần như ngay. Mỗi app có một hạn mức (quota); hết hạn mức thì tham số này bảo "cứ chạy như việc thường". Giới hạn: không hoãn được (<code>setInitialDelay</code>), không dùng cho định kỳ, chỉ kèm được constraint về mạng và bộ nhớ. Trên Android 11 trở xuống, expedited chạy bằng foreground service nên worker phải override <code>getForegroundInfo()</code>; <code>minSdk</code> của khóa học là 35 nên không cần.</p>
+
+  <h3>WorkManager và Hilt</h3>
+  <p>WorkManager tự tạo worker bằng tên class, với đúng hai tham số <code>(Context, WorkerParameters)</code>. Worker của bạn lại cần thêm repository, notifier… Đây là chỗ hai thư viện phải bắt tay. Bạn đánh dấu <code>@HiltWorker</code> và <code>@AssistedInject</code> (<b>assisted injection</b>: một phần tham số do người gọi đưa lúc chạy, đánh dấu <code>@Assisted</code>; phần còn lại Hilt lo). Hilt sinh một <code>HiltWorkerFactory</code>, và app phải bảo WorkManager dùng factory đó. <code>CourseApplication</code> đã làm:</p>
+<div class="code"><div class="file">CourseApplication.kt</div><pre><code>
+@HiltAndroidApp
+class CourseApplication : Application(), Configuration.Provider {
+    @Inject lateinit var workerFactory: HiltWorkerFactory
+
+    override val workManagerConfiguration: Configuration
+        get() = Configuration.Builder().setWorkerFactory(workerFactory).build()
+}
+</code></pre></div>
+  <p>Chưa đủ. Mặc định, thư viện WorkManager tự khởi tạo trước khi <code>Application.onCreate</code> chạy, thông qua một <code>ContentProvider</code> của App Startup. Lúc đó nó dùng cấu hình mặc định, chưa hề biết factory của bạn (Hilt còn chưa kịp tiêm <code>workerFactory</code>), và mỗi app chỉ khởi tạo được một lần. Vì vậy manifest phải <b>gỡ</b> bộ khởi tạo đó; khi ấy WorkManager được khởi tạo muộn, ở lần <code>getInstance(context)</code> đầu tiên, và hỏi <code>Configuration.Provider</code>:</p>
+<div class="code"><div class="file">AndroidManifest.xml</div><pre><code>
+&lt;provider
+    android:name="androidx.startup.InitializationProvider"
+    android:authorities="${applicationId}.androidx-startup"
+    android:exported="false"
+    tools:node="merge"&gt;
+    &lt;meta-data
+        android:name="androidx.work.WorkManagerInitializer"
+        android:value="androidx.startup"
+        tools:node="remove" /&gt;
+&lt;/provider&gt;
+</code></pre></div>
+  <p>Cần đủ hai dependency: <code>androidx.hilt:hilt-work</code> (thư viện) và <code>ksp(androidx.hilt:hilt-compiler)</code> (sinh code cho <code>@HiltWorker</code>), bên cạnh <code>hilt-compiler</code> của Dagger ở bài 2.7. Worker không cần dependency thì cứ viết thường: factory của Hilt không nhận ra class đó và WorkManager tạo nó theo cách mặc định.</p>
+
+  <h3>Notification và channel</h3>
+  <p>Khi việc chạy ở nền xong, người dùng không nhìn app. <b>Notification</b> (thông báo) là cách báo cho họ. Từ Android 8 (API 26), mọi thông báo phải thuộc một <b>notification channel</b> (kênh thông báo). Kênh là đơn vị để người dùng bật, tắt, đổi âm: họ có thể tắt "Khuyến mãi" mà vẫn nhận "Tin nhắn". Bạn đặt tên, mô tả và <b>importance</b> (mức độ quan trọng) lúc tạo. Sau đó người dùng làm chủ: code của bạn đổi được tên và mô tả, không nâng lại được importance. Chọn sai thì phải tạo kênh với id mới.</p>
+  <p>Muốn thông báo bấm được, bạn đưa cho nó một <b>PendingIntent</b>: một "giấy ủy quyền" để hệ thống thay mặt app mở một Intent sau này, kể cả khi process đã chết. Vì người khác (hệ thống, thanh thông báo) cầm giấy này, app nhắm Android 12 (targetSdk 31) trở lên bắt buộc ghi rõ <code>FLAG_IMMUTABLE</code> (bên cầm không sửa được Intent) hoặc <code>FLAG_MUTABLE</code>. Gần như luôn chọn immutable.</p>
+
+  <h3>Quyền POST_NOTIFICATIONS</h3>
+  <p><b>Runtime permission</b> là quyền phải hỏi người dùng lúc app đang chạy, khai trong manifest là chưa đủ. Từ Android 13 (API 33), gửi thông báo cần quyền <code>POST_NOTIFICATIONS</code> loại này; app mới cài mặc định là chưa có. Thiếu quyền, <code>notify()</code> không crash, thông báo chỉ lặng lẽ không hiện. Kênh cũng có thể bị tắt riêng dù quyền đã cấp.</p>
+<figure class="diagram">
+<svg viewBox="0 0 720 300" width="720" role="img" aria-label="Luồng xin quyền thông báo: chưa cấp, hỏi, cấp hoặc từ chối, giải thích rồi hỏi lại, cuối cùng phải vào Cài đặt">
+<defs><marker id="f7-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8a93a6"/></marker></defs>
+<g font-family="sans-serif">
+<rect x="20" y="20" width="170" height="50" rx="9" fill="#eef0f4" stroke="#8a93a6" stroke-width="2"/>
+<text x="105" y="50" text-anchor="middle" font-size="13" fill="#1d2330" font-weight="700">Chưa có quyền</text>
+<rect x="270" y="20" width="190" height="50" rx="9" fill="#d6e4fb" stroke="#2f6fd6" stroke-width="2"/>
+<text x="365" y="40" text-anchor="middle" font-size="13" fill="#1d2330" font-weight="700">Hộp thoại hệ thống</text>
+<text x="365" y="60" text-anchor="middle" font-size="12" fill="#1d2330">launcher.launch()</text>
+<rect x="540" y="20" width="170" height="50" rx="9" fill="#cfe9dc" stroke="#2e7d5b" stroke-width="2"/>
+<text x="625" y="50" text-anchor="middle" font-size="13" fill="#1d2330" font-weight="700">Đã cấp</text>
+<path d="M190,45 L266,45" fill="none" stroke="#8a93a6" stroke-width="2" marker-end="url(#f7-a)"/>
+<path d="M460,45 L536,45" fill="none" stroke="#8a93a6" stroke-width="2" marker-end="url(#f7-a)"/>
+<text x="498" y="36" text-anchor="middle" font-size="12" fill="#8a93a6">Allow</text>
+<rect x="270" y="120" width="190" height="50" rx="9" fill="#f8e6c4" stroke="#b7791f" stroke-width="2"/>
+<text x="365" y="140" text-anchor="middle" font-size="13" fill="#1d2330" font-weight="700">Từ chối lần 1</text>
+<text x="365" y="160" text-anchor="middle" font-size="12" fill="#1d2330">rationale = true</text>
+<rect x="20" y="120" width="170" height="50" rx="9" fill="#d6e4fb" stroke="#2f6fd6" stroke-width="2"/>
+<text x="105" y="140" text-anchor="middle" font-size="13" fill="#1d2330" font-weight="700">Giải thích lợi ích</text>
+<text x="105" y="160" text-anchor="middle" font-size="12" fill="#1d2330">rồi mời hỏi lại</text>
+<path d="M365,70 L365,116" fill="none" stroke="#8a93a6" stroke-width="2" marker-end="url(#f7-a)"/>
+<text x="375" y="98" text-anchor="start" font-size="12" fill="#8a93a6">Don't allow</text>
+<path d="M270,145 L194,145" fill="none" stroke="#8a93a6" stroke-width="2" marker-end="url(#f7-a)"/>
+<path d="M105,120 L105,95 L300,95 L300,74" fill="none" stroke="#8a93a6" stroke-width="2" marker-end="url(#f7-a)"/>
+<rect x="270" y="225" width="190" height="55" rx="9" fill="#f6d5d0" stroke="#c0392b" stroke-width="2"/>
+<text x="365" y="247.5" text-anchor="middle" font-size="13" fill="#1d2330" font-weight="700">Từ chối lần 2</text>
+<text x="365" y="267.5" text-anchor="middle" font-size="12" fill="#1d2330">không hỏi được nữa</text>
+<rect x="540" y="225" width="170" height="55" rx="9" fill="#eef0f4" stroke="#8a93a6" stroke-width="2"/>
+<text x="625" y="247.5" text-anchor="middle" font-size="13" fill="#1d2330" font-weight="700">Mở Cài đặt</text>
+<text x="625" y="267.5" text-anchor="middle" font-size="12" fill="#1d2330">bật bằng tay</text>
+<path d="M365,170 L365,221" fill="none" stroke="#8a93a6" stroke-width="2" marker-end="url(#f7-a)"/>
+<path d="M460,252 L536,252" fill="none" stroke="#8a93a6" stroke-width="2" marker-end="url(#f7-a)"/>
+<path d="M625,225 L625,74" fill="none" stroke="#8a93a6" stroke-width="2" stroke-dasharray="6 4" marker-end="url(#f7-a)"/>
+<text x="615" y="170" text-anchor="end" font-size="12" fill="#8a93a6">quay lại: kiểm tra</text>
+</g>
+</svg>
+<figcaption><b>Hình 7.</b> Chỉ có hai lần cơ hội hỏi; hãy dùng chúng khi người dùng đã hiểu vì sao.</figcaption>
+</figure>
+  <p>Trong Compose, bạn không gọi <code>requestPermissions</code> và hứng kết quả trong Activity, mà dùng <code>rememberLauncherForActivityResult</code> với contract <code>RequestPermission</code>: đăng ký callback khi composition, gọi <code>launch()</code> trong một sự kiện bấm nút. Cách cư xử tốt:</p>
+  <ul>
+    <li>Hỏi <b>đúng lúc</b>, khi người dùng hiểu quyền để làm gì (vừa bật đồng bộ), không hỏi ngay khi mở app.</li>
+    <li>Nếu <code>shouldShowRequestPermissionRationale</code> trả <code>true</code> (đã từ chối một lần), giải thích lợi ích trước khi hỏi lại.</li>
+    <li>Sau khi bị từ chối hai lần, hệ thống không hiện hộp thoại nữa: <code>launch()</code> trả về <code>false</code> ngay. Lúc này chỉ còn cách mời người dùng vào Cài đặt.</li>
+    <li>App phải vẫn dùng được khi không có quyền.</li>
+  </ul>
+
+  <h2>2. Thực hành từng bước</h2>
+  <p>Bạn sẽ làm nút "Đồng bộ ngay": tải giả 5 mục, mỗi mục 1 giây, thanh tiến độ chạy theo, xong thì gửi thông báo. Tạo thư mục <code>course/p2/work/</code> trong <code>app/src/main/java/com/example/myapplication/</code>. Hai quyền <code>INTERNET</code>, <code>POST_NOTIFICATIONS</code> và cấu hình Hilt cho WorkManager đã có sẵn.</p>
+  <ol class="steps">
+    <li><b>Tách logic thuần</b> ra <code>SyncLogic.kt</code>, để test được mà không cần thiết bị. Để ý <code>statusText</code> phân biệt "chờ lần đầu" với "chờ thử lại": cả hai đều là <code>ENQUEUED</code>, chỉ khác <code>runAttemptCount</code>.
+<div class="code" data-src="course/p2/work/SyncLogic.kt#logic"><div class="file">work/SyncLogic.kt</div><pre><code>
+const val SYNC_ITEM_COUNT = 5
+
+/** "Đồng bộ" giả: mỗi mục mất [stepMillis]. Không đụng Android nên test được trên JVM. */
+suspend fun fakeSync(
+    total: Int,
+    stepMillis: Long = 1_000,
+    onProgress: suspend (done: Int) -&gt; Unit,
+) {
+    for (done in 1..total) {
+        delay(stepMillis) // hủy công việc thì delay ném CancellationException, vòng lặp dừng ngay
+        onProgress(done)
+    }
+}
+
+/** Để tập backoff: lần chạy đầu tiên (runAttemptCount = 0) cố tình thất bại. */
+fun shouldFailThisAttempt(failFirst: Boolean, runAttemptCount: Int): Boolean =
+    failFirst &amp;&amp; runAttemptCount == 0
+
+fun statusText(state: WorkInfo.State?, runAttemptCount: Int): String = when (state) {
+    null -&gt; "Chưa xếp lịch"
+    WorkInfo.State.ENQUEUED -&gt;
+        if (runAttemptCount &gt; 0) "Chờ thử lại (đã thử $runAttemptCount lần)" else "Đang chờ tới lượt"
+    WorkInfo.State.RUNNING -&gt; "Đang chạy"
+    WorkInfo.State.SUCCEEDED -&gt; "Đã xong"
+    WorkInfo.State.FAILED -&gt; "Thất bại"
+    WorkInfo.State.BLOCKED -&gt; "Chờ công việc trước"
+    WorkInfo.State.CANCELLED -&gt; "Đã hủy"
+}
+</code></pre></div></li>
+    <li><b>Viết notifier.</b> Gom mọi thứ về thông báo vào một class, để Hilt đưa vào worker. Hàm kiểm tra quyền ngay trước khi gửi: giữa lúc xếp việc và lúc xong, người dùng có thể đã thu quyền. <code>FLAG_UPDATE_CURRENT</code> nghĩa là nếu đã có PendingIntent tương ứng thì cập nhật extra của nó.
+<div class="code" data-src="course/p2/work/SyncNotifier.kt#notifier"><div class="file">work/SyncNotifier.kt</div><pre><code>
+private const val CHANNEL_ID = "lesson0208_sync"
+private const val NOTIFICATION_ID = 208
+
+class SyncNotifier @Inject constructor(
+    @ApplicationContext private val context: Context,
+) {
+    /** Trả về false nếu chưa được cấp quyền: công việc vẫn thành công, chỉ là không báo được. */
+    fun showDone(itemCount: Int): Boolean {
+        val permission = ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS)
+        if (permission != PackageManager.PERMISSION_GRANTED) return false
+
+        createChannel()
+        val notification = NotificationCompat.Builder(context, CHANNEL_ID)
+            .setSmallIcon(android.R.drawable.stat_notify_sync)
+            .setContentTitle("Đồng bộ xong")
+            .setContentText("Đã tải $itemCount mục mới")
+            .setContentIntent(openSyncScreen())
+            .setAutoCancel(true) // bấm vào thì thông báo tự biến mất
+            .build()
+        NotificationManagerCompat.from(context).notify(NOTIFICATION_ID, notification)
+        return true
+    }
+
+    // Tạo lại channel đã tồn tại không làm gì cả, nên gọi trước mỗi lần gửi là an toàn.
+    private fun createChannel() {
+        val channel = NotificationChannel(CHANNEL_ID, "Đồng bộ dữ liệu", NotificationManager.IMPORTANCE_DEFAULT)
+        channel.description = "Báo khi việc đồng bộ ở nền đã xong"
+        context.getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
+    }
+
+    private fun openSyncScreen(): PendingIntent {
+        val intent = Intent(context, MainActivity::class.java)
+            .putExtra("demo", "0208-sync")
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+        return PendingIntent.getActivity(
+            context,
+            0,
+            intent,
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+    }
+}
+</code></pre></div>
+      <code>setSmallIcon</code> là bắt buộc. Demo mượn icon hệ thống; app thật nên có icon một màu (trắng trên nền trong suốt) của riêng mình. Intent mở <code>MainActivity</code> kèm extra <code>demo</code> mà launcher của khóa học đã hiểu; hai cờ <code>NEW_TASK | CLEAR_TASK</code> dựng lại task để chắc chắn đến đúng màn hình. App thật thường dùng deep link của Navigation để giữ back stack.</li>
+    <li><b>Viết worker.</b> <code>context</code> và <code>params</code> là <code>@Assisted</code>, <code>notifier</code> do Hilt đưa.
+<div class="code" data-src="course/p2/work/FakeSyncWorker.kt#worker"><div class="file">work/FakeSyncWorker.kt</div><pre><code>
+@HiltWorker
+class FakeSyncWorker @AssistedInject constructor(
+    @Assisted context: Context,               // WorkManager đưa vào lúc chạy
+    @Assisted params: WorkerParameters,       // WorkManager đưa vào lúc chạy
+    private val notifier: SyncNotifier,       // Hilt đưa vào
+) : CoroutineWorker(context, params) {
+
+    override suspend fun doWork(): Result {
+        val total = inputData.getInt(KEY_TOTAL, SYNC_ITEM_COUNT)
+        val failFirst = inputData.getBoolean(KEY_FAIL_FIRST, false)
+        Log.d(TAG, "doWork bắt đầu, runAttemptCount=$runAttemptCount")
+
+        if (shouldFailThisAttempt(failFirst, runAttemptCount)) {
+            Log.d(TAG, "giả lập lỗi mạng -&gt; Result.retry()")
+            return Result.retry()
+        }
+
+        fakeSync(total) { done -&gt;
+            setProgress(workDataOf(KEY_DONE to done, KEY_TOTAL to total))
+            Log.d(TAG, "tiến độ $done/$total")
+        }
+
+        val notified = notifier.showDone(total)
+        Log.d(TAG, "xong, đã gửi thông báo: $notified")
+        return Result.success(workDataOf(KEY_DONE to total, KEY_TOTAL to total, KEY_NOTIFIED to notified))
+    }
+
+    companion object {
+        const val TAG = "Lesson0208"
+        const val KEY_TOTAL = "total"
+        const val KEY_DONE = "done"
+        const val KEY_FAIL_FIRST = "fail_first"
+        const val KEY_NOTIFIED = "notified"
+    }
+}
+</code></pre></div>
+      Không có <code>try/catch (e: Exception)</code> bao quanh: khi bị hủy, <code>delay</code> ném <code>CancellationException</code> và nó phải được bay ra ngoài (bài 2.2). Code thật bắt riêng <code>IOException</code> rồi trả <code>retry()</code>.</li>
+    <li><b>Xếp công việc từ ViewModel.</b>
+<div class="code" data-src="course/p2/work/SyncViewModel.kt#enqueue"><div class="file">work/SyncViewModel.kt — xếp và hủy</div><pre><code>
+fun startSync(failFirst: Boolean) {
+    val request = OneTimeWorkRequestBuilder&lt;FakeSyncWorker&gt;()
+        .setInputData(
+            workDataOf(
+                FakeSyncWorker.KEY_TOTAL to SYNC_ITEM_COUNT,
+                FakeSyncWorker.KEY_FAIL_FIRST to failFirst,
+            ),
+        )
+        .setConstraints(Constraints.Builder().setRequiresStorageNotLow(true).build())
+        .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 10, TimeUnit.SECONDS)
+        // Người dùng vừa bấm nút và đang chờ: xin chạy càng sớm càng tốt.
+        .setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)
+        .build()
+
+    // KEEP: đang có một lượt chưa xong thì bỏ qua yêu cầu mới (bấm đúp không chạy hai lần).
+    workManager.enqueueUniqueWork(SYNC_WORK_NAME, ExistingWorkPolicy.KEEP, request)
+}
+
+fun cancel() {
+    workManager.cancelUniqueWork(SYNC_WORK_NAME)
+}
+</code></pre></div>
+<div class="code" data-src="course/p2/work/SyncViewModel.kt#observe"><div class="file">work/SyncViewModel.kt — quan sát</div><pre><code>
+/** Trạng thái lấy từ database của WorkManager, nên mở lại app vẫn thấy đúng. */
+val work: StateFlow&lt;WorkInfo?&gt; = workManager
+    .getWorkInfosForUniqueWorkFlow(SYNC_WORK_NAME)
+    .map { infos -&gt; infos.firstOrNull() }
+    .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+</code></pre></div>
+      ViewModel xin <code>@ApplicationContext</code> (bài 2.7) để gọi <code>WorkManager.getInstance(context)</code>; application context sống cùng process nên không gây leak như Activity mà bài 2.1 cảnh báo (bài 2.10 còn tách việc này ra một class riêng). Trạng thái không nằm trong ViewModel mà trong database của WorkManager, ViewModel chỉ chuyển tiếp.</li>
+    <li><b>Xin quyền.</b> <code>LifecycleResumeEffect</code> chạy khối lệnh mỗi khi màn hình resume (side-effect trong Compose sẽ học kỹ ở bài 3.2).
+<div class="code" data-src="course/p2/work/SyncScreen.kt#permission"><div class="file">work/SyncScreen.kt — thẻ xin quyền</div><pre><code>
+@Composable
+fun NotificationPermissionCard() {
+    val context = LocalContext.current
+    val activity = LocalActivity.current
+    var granted by remember { mutableStateOf(context.canPostNotifications()) }
+    var denied by rememberSaveable { mutableStateOf(false) }
+
+    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { result -&gt;
+        granted = result
+        denied = !result
+    }
+    // Người dùng có thể đổi quyền trong Cài đặt rồi quay lại: kiểm tra lại mỗi lần màn hình resume.
+    LifecycleResumeEffect(Unit) {
+        granted = context.canPostNotifications()
+        onPauseOrDispose { }
+    }
+    val needsRationale =
+        activity?.shouldShowRequestPermissionRationale(Manifest.permission.POST_NOTIFICATIONS) == true
+
+    Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("Quyền thông báo", style = MaterialTheme.typography.titleMedium)
+            if (granted) {
+                Text("Đã cấp: app sẽ báo khi đồng bộ xong.")
+            } else {
+                Text(
+                    if (needsRationale) "Không có quyền thì bạn phải tự mở app để biết đã đồng bộ xong chưa."
+                    else "Chưa cấp. Đồng bộ vẫn chạy, chỉ không có thông báo.",
+                )
+                Button(onClick = { launcher.launch(Manifest.permission.POST_NOTIFICATIONS) }) {
+                    Text("Cho phép thông báo")
+                }
+                // Bị từ chối mà hệ thống không cho hỏi nữa: chỉ còn đường qua Cài đặt.
+                if (denied &amp;&amp; !needsRationale) {
+                    TextButton(onClick = {
+                        context.startActivity(
+                            Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                                .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName),
+                        )
+                    }) { Text("Mở cài đặt thông báo") }
+                }
+            }
+        }
+    }
+}
+</code></pre></div></li>
+    <li><b>Dựng màn hình.</b> Điểm mấu chốt là đọc đúng nguồn: đang chạy đọc <code>progress</code>, xong rồi đọc <code>outputData</code>.
+<div class="code" data-src="course/p2/work/SyncScreen.kt#sync_demo"><div class="file">work/SyncScreen.kt — màn hình</div><pre><code>
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun SyncDemo(viewModel: SyncViewModel = hiltViewModel()) {
+    val work by viewModel.work.collectAsStateWithLifecycle()
+    var failFirst by rememberSaveable { mutableStateOf(false) }
+
+    // Đang chạy thì đọc progress; đã xong thì progress rỗng, đọc outputData.
+    val info = work
+    val data = if (info?.state == WorkInfo.State.SUCCEEDED) info.outputData else info?.progress
+    val done = data?.getInt(FakeSyncWorker.KEY_DONE, 0) ?: 0
+
+    Scaffold(topBar = { TopAppBar(title = { Text("Đồng bộ giả") }) }) { padding -&gt;
+        Column(
+            Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            NotificationPermissionCard()
+
+            Text(
+                statusText(info?.state, info?.runAttemptCount ?: 0),
+                style = MaterialTheme.typography.headlineSmall,
+            )
+            LinearProgressIndicator(
+                progress = { done.toFloat() / SYNC_ITEM_COUNT },
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Text("Đã tải $done/$SYNC_ITEM_COUNT mục, mỗi mục 1 giây.")
+            if (info?.state == WorkInfo.State.SUCCEEDED) {
+                val notified = info.outputData.getBoolean(FakeSyncWorker.KEY_NOTIFIED, false)
+                Text(if (notified) "Đã gửi thông báo." else "Không gửi được thông báo: chưa có quyền.")
+            }
+
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Switch(checked = failFirst, onCheckedChange = { failFirst = it })
+                Text("Giả lỗi ở lần chạy đầu (xem backoff)")
+            }
+            Button(onClick = { viewModel.startSync(failFirst) }, modifier = Modifier.fillMaxWidth()) {
+                Text("Đồng bộ ngay")
+            }
+            OutlinedButton(onClick = viewModel::cancel, modifier = Modifier.fillMaxWidth()) {
+                Text("Hủy")
+            }
+        }
+    }
+}
+</code></pre></div></li>
+    <li><b>Thử chuỗi công việc.</b> Hai worker không cần Hilt. Chú ý khóa đầu ra lấy theo tên nguồn để không đè nhau.
+<div class="code" data-src="course/p2/work/ChainWorkers.kt#workers"><div class="file">work/ChainWorkers.kt — worker</div><pre><code>
+/** Không cần dependency nên là worker thường: constructor (Context, WorkerParameters). */
+class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
+    override suspend fun doWork(): Result {
+        val source = inputData.getString(KEY_SOURCE) ?: return Result.failure()
+        val count = inputData.getInt(KEY_COUNT, 0)
+        delay(2_000)
+        // Mỗi nguồn dùng một key riêng để lúc gộp không đè lên nhau.
+        return Result.success(workDataOf(source to count))
+    }
+}
+
+class MergeWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
+    override suspend fun doWork(): Result {
+        delay(1_000)
+        return Result.success(workDataOf(KEY_SUMMARY to mergeSummary(inputData.keyValueMap)))
+    }
+}
+
+fun mergeSummary(input: Map&lt;String, Any?&gt;): String {
+    val articles = input["articles"] as? Int ?: 0
+    val categories = input["categories"] as? Int ?: 0
+    return "$articles bài viết trong $categories chuyên mục"
+}
+</code></pre></div>
+<div class="code" data-src="course/p2/work/ChainWorkers.kt#chain"><div class="file">work/ChainWorkers.kt — nối chuỗi</div><pre><code>
+fun enqueueChain(workManager: WorkManager) {
+    fun download(source: String, count: Int, tag: String): OneTimeWorkRequest =
+        OneTimeWorkRequestBuilder&lt;DownloadWorker&gt;()
+            .setInputData(workDataOf(KEY_SOURCE to source, KEY_COUNT to count))
+            .addTag(tag)
+            .build()
+
+    val merge = OneTimeWorkRequestBuilder&lt;MergeWorker&gt;().addTag(TAG_MERGE).build()
+
+    workManager
+        .beginUniqueWork(
+            CHAIN_WORK_NAME,
+            ExistingWorkPolicy.REPLACE,
+            // Hai công việc trong danh sách chạy song song.
+            listOf(download("articles", 12, TAG_ARTICLES), download("categories", 3, TAG_CATEGORIES)),
+        )
+        .then(merge) // chỉ chạy khi CẢ HAI thành công
+        .enqueue()
+}
+</code></pre></div>
+<div class="code" data-src="course/p2/work/ChainAndPeriodicScreens.kt#chain_demo"><div class="file">work/ChainAndPeriodicScreens.kt</div><pre><code>
+@Composable
+fun ChainDemo() {
+    val context = LocalContext.current
+    val workManager = remember { WorkManager.getInstance(context) }
+    val flow = remember { workManager.getWorkInfosForUniqueWorkFlow(CHAIN_WORK_NAME) }
+    val infos by flow.collectAsStateWithLifecycle(initialValue = emptyList&lt;WorkInfo&gt;())
+
+    // Danh sách trả về không theo thứ tự chain: tìm từng công việc bằng tag.
+    fun find(tag: String) = infos.firstOrNull { tag in it.tags }
+
+    WorkScaffold("Chuỗi công việc") {
+        Text("Hai việc tải chạy song song, việc gộp chờ cả hai.")
+        WorkRow("1a. Tải bài viết", find(TAG_ARTICLES))
+        WorkRow("1b. Tải chuyên mục", find(TAG_CATEGORIES))
+        WorkRow("2. Gộp kết quả", find(TAG_MERGE))
+        Text(
+            find(TAG_MERGE)?.outputData?.getString(KEY_SUMMARY) ?: "Chưa có kết quả",
+            style = MaterialTheme.typography.titleLarge,
+        )
+        Button(onClick = { enqueueChain(workManager) }, modifier = Modifier.fillMaxWidth()) {
+            Text("Chạy chuỗi")
+        }
+    }
+}
+</code></pre></div></li>
+    <li><b>Thử lịch định kỳ.</b>
+<div class="code" data-src="course/p2/work/Periodic.kt#periodic"><div class="file">work/Periodic.kt</div><pre><code>
+class HeartbeatWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
+    override suspend fun doWork(): Result {
+        Log.d(FakeSyncWorker.TAG, "heartbeat chạy")
+        return Result.success()
+    }
+}
+
+fun enqueuePeriodic(workManager: WorkManager) {
+    val request = PeriodicWorkRequestBuilder&lt;HeartbeatWorker&gt;(15, TimeUnit.MINUTES) // nhỏ nhất: 15 phút
+        .setConstraints(
+            Constraints.Builder()
+                .setRequiredNetworkType(NetworkType.CONNECTED)
+                .setRequiresBatteryNotLow(true)
+                .build(),
+        )
+        .build()
+
+    // Gọi bao nhiêu lần cũng chỉ có MỘT lịch mang tên này.
+    workManager.enqueueUniquePeriodicWork(PERIODIC_WORK_NAME, ExistingPeriodicWorkPolicy.KEEP, request)
+}
+</code></pre></div>
+      Màn hình của nó chỉ gồm trạng thái, thời điểm sớm nhất của lần chạy kế (<code>WorkInfo.nextScheduleTimeMillis</code>) và hai nút bật, tắt.</li>
+    <li><b>Viết test.</b> Project chưa có <code>work-testing</code> (thư viện cho phép chạy worker trong test), nên ta test phần thuần: vòng lặp tiến độ, quyết định thử lại, chữ trạng thái và cách trộn dữ liệu. <code>runTest</code> (bài 2.2) dùng thời gian ảo nên 5 giây chạy xong tức thì.
+<div class="code" data-src="/app/src/test/java/com/example/myapplication/course/p2/SyncLogicTest.kt#sync_tests"><div class="file">SyncLogicTest.kt — tiến độ, hủy, thử lại</div><pre><code>
+@Test
+fun fakeSync_reportsEveryItem_inFiveVirtualSeconds() = runTest {
+    val progress = mutableListOf&lt;Int&gt;()
+
+    fakeSync(total = 5) { progress += it }
+
+    assertEquals(listOf(1, 2, 3, 4, 5), progress)
+    assertEquals(5_000L, currentTime) // thời gian ảo: test chạy xong gần như ngay
+}
+
+@Test
+fun fakeSync_cancelled_stopsReporting() = runTest {
+    val progress = mutableListOf&lt;Int&gt;()
+    val job = launch { fakeSync(total = 5) { progress += it } }
+
+    advanceTimeBy(2_000)
+    runCurrent()
+    job.cancel()
+
+    assertEquals(listOf(1, 2), progress)
+}
+
+@Test
+fun failFirst_onlyFailsAttemptZero() {
+    assertTrue(shouldFailThisAttempt(failFirst = true, runAttemptCount = 0))
+    assertFalse(shouldFailThisAttempt(failFirst = true, runAttemptCount = 1))
+    assertFalse(shouldFailThisAttempt(failFirst = false, runAttemptCount = 0))
+}
+</code></pre></div>
+<div class="code" data-src="/app/src/test/java/com/example/myapplication/course/p2/SyncLogicTest.kt#merge_tests"><div class="file">SyncLogicTest.kt — trộn dữ liệu</div><pre><code>
+@Test
+fun merger_keepsBothKeys_whenNamesDiffer() {
+    val merged = OverwritingInputMerger().merge(
+        listOf(workDataOf("articles" to 12), workDataOf("categories" to 3)),
+    )
+
+    assertEquals("12 bài viết trong 3 chuyên mục", mergeSummary(merged.keyValueMap))
+}
+
+@Test
+fun merger_losesOneValue_whenNamesCollide() {
+    val merged = OverwritingInputMerger().merge(
+        listOf(workDataOf("count" to 12), workDataOf("count" to 3)),
+    )
+
+    assertEquals(1, merged.keyValueMap.size)
+    assertEquals(3, merged.getInt("count", 0))
+}
+</code></pre></div>
+<div class="code terminal"><div class="file">Terminal</div><pre><code>
+./gradlew :app:testDebugUnitTest --tests "com.example.myapplication.course.p2.SyncLogicTest"
+</code></pre></div>
+      Test này không chứng minh worker chạy đúng trên máy, chỉ chứng minh luật của nó đúng. Phần còn lại bạn kiểm tra bằng các lệnh ở mục 3.</li>
+  </ol>
+
+  <h2>3. Chạy thử</h2>
+<div class="code terminal"><div class="file">Terminal</div><pre><code>
+./gradlew installDebug
+adb shell am start -n com.example.myapplication/.MainActivity --es demo 0208-sync
+</code></pre></div>
+  <div class="phones">
+    <figure class="phone-wrap">
+      <div class="phone"><img src="../assets/img/0208-sync.png" alt="Màn hình đồng bộ giả: thẻ quyền thông báo chưa cấp, trạng thái Chưa xếp lịch, thanh tiến độ 0/5, công tắc giả lỗi và hai nút Đồng bộ ngay, Hủy"></div>
+      <figcaption><b>Hình 8.</b> <code>0208-sync</code> lúc mới mở: chưa cấp quyền, chưa xếp lịch.</figcaption>
+    </figure>
+    <figure class="phone-wrap">
+      <div class="phone"><img src="../assets/img/0208-chain.png" alt="Ba bước của chuỗi công việc, cả ba đang Chưa xếp lịch, và nút Chạy chuỗi"></div>
+      <figcaption><b>Hình 9.</b> <code>0208-chain</code> trước khi bấm Chạy chuỗi.</figcaption>
+    </figure>
+    <figure class="phone-wrap">
+      <div class="phone"><img src="../assets/img/0208-periodic.png" alt="Màn hình công việc định kỳ: Heartbeat Chưa xếp lịch, nút Bật lịch định kỳ và Tắt lịch"></div>
+      <figcaption><b>Hình 10.</b> <code>0208-periodic</code> khi chưa bật lịch.</figcaption>
+    </figure>
+  </div>
+  <video src="../assets/video/0208-sync.mp4" controls muted loop playsinline></video>
+  <p><b>Việc nên thử.</b> Bấm "Cho phép thông báo", chọn Allow, rồi "Đồng bộ ngay". Thanh tiến độ nhích mỗi giây, xong thì có thông báo "Đồng bộ xong". Bấm lần nữa và nhanh tay về Home: thông báo vẫn tới. Bấm vào nó, app mở thẳng màn hình đồng bộ. Bật công tắc giả lỗi rồi đồng bộ: trạng thái chuyển sang "Chờ thử lại (đã thử 1 lần)", khoảng 10 giây sau mới chạy (hệ thống có thể chậm hơn). Bấm "Đồng bộ ngay" liên tục trong lúc đó: không có gì xảy ra, đó là <code>KEEP</code>. Muốn chạy lại ngay, bấm "Hủy" trước.</p>
+  <p>Ở <code>0208-chain</code>, bấm "Chạy chuỗi": hai dòng tải chạy cùng lúc trong khi dòng gộp hiện "Chờ công việc trước" (<code>BLOCKED</code>), khoảng 3 giây sau có "12 bài viết trong 3 chuyên mục".</p>
+
+  <h3>Nhìn từ phía hệ thống bằng adb</h3>
+  <p>Theo dõi log của worker. Mỗi lượt bạn sẽ thấy dòng "doWork bắt đầu", năm dòng tiến độ rồi dòng "xong":</p>
+<div class="code terminal"><div class="file">Terminal</div><pre><code>
+adb logcat -s Lesson0208
+</code></pre></div>
+  <p>Xem các job WorkManager đã đăng ký (bật lịch định kỳ trước để chắc chắn có một job đang chờ). Từ Android 14, chúng nằm trong namespace <code>androidx.work.systemjobscheduler</code>:</p>
+<div class="code terminal"><div class="file">Terminal</div><pre><code>
+adb shell dumpsys jobscheduler | grep -B1 -A3 "com.example.myapplication/androidx.work"
+</code></pre></div>
+  <p>Dòng đầu của mỗi job bắt đầu bằng <code>JOB</code> và nhắc tới <code>SystemJobService</code> của app. Số đứng sau dấu <code>/</code> trong phần <code>u0aNNN/số</code> là JOB_ID. Ép hệ thống chạy job đó, bỏ qua constraint:</p>
+<div class="code terminal"><div class="file">Terminal</div><pre><code>
+adb shell cmd jobscheduler run -f -n androidx.work.systemjobscheduler com.example.myapplication JOB_ID
+</code></pre></div>
+  <p>Ép chạy không đánh lừa được WorkManager về thời gian: với việc định kỳ hay đang backoff mà chưa tới hạn, nó ghi log "Delaying execution for … because it is being executed before schedule" và xếp lại. Đây là hành vi trong mã nguồn WorkManager 2.11.2.</p>
+  <p>WorkManager còn có bản báo cáo riêng (bản debug), liệt kê việc vừa xong, đang chạy, đang chờ:</p>
+<div class="code terminal"><div class="file">Terminal</div><pre><code>
+adb shell am broadcast -a "androidx.work.diagnostics.REQUEST_DIAGNOSTICS" -p com.example.myapplication
+adb logcat -d -s WM-DiagnosticsWrkr
+</code></pre></div>
+  <p>Kiểm tra thông báo đã đăng và kênh của nó:</p>
+<div class="code terminal"><div class="file">Terminal</div><pre><code>
+adb shell cmd notification list                      # mỗi thông báo một khóa, tìm com.example.myapplication|208
+adb shell dumpsys notification --noredact | grep -A2 lesson0208_sync
+</code></pre></div>
+  <p>Đặt lại quyền để thử luồng xin quyền từ đầu (thu quyền sẽ làm process của app bị tắt):</p>
+<div class="code terminal"><div class="file">Terminal</div><pre><code>
+adb shell pm revoke com.example.myapplication android.permission.POST_NOTIFICATIONS
+adb shell pm clear-permission-flags com.example.myapplication android.permission.POST_NOTIFICATIONS user-set user-fixed
+adb shell pm grant com.example.myapplication android.permission.POST_NOTIFICATIONS   # cấp lại, không cần hỏi
+</code></pre></div>
+  <p><b>Thí nghiệm: việc sống lâu hơn process.</b> Bật công tắc giả lỗi, bấm "Đồng bộ ngay", về Home. Trong khoảng 10 giây chờ thử lại, chạy hai lệnh dưới đây. <code>am kill</code> giống hệ thống lấy lại RAM của app ở nền (khác hẳn <code>am force-stop</code>, lệnh hủy luôn lịch). Lệnh <code>pidof</code> không in gì nghĩa là process đã mất.</p>
+<div class="code terminal"><div class="file">Terminal</div><pre><code>
+adb shell am kill com.example.myapplication
+adb shell pidof com.example.myapplication
+adb logcat -s Lesson0208
+</code></pre></div>
+  <p>Lát sau Logcat có dòng "doWork bắt đầu, runAttemptCount=1": hệ thống đã dựng lại process chỉ để chạy việc của bạn, không Activity nào được mở. Đó là điều coroutine trong <code>viewModelScope</code> không làm được.</p>
+
+  <h2>4. Lỗi thường gặp</h2>
+  <details class="error"><summary>Công việc FAILED ngay, Logcat: Could not instantiate …FakeSyncWorker (NoSuchMethodException)</summary>
+    <p>WorkManager đang dùng factory mặc định nên đi tìm constructor <code>(Context, WorkerParameters)</code> mà worker của bạn không có. Kiểm tra cả bốn: <code>@HiltWorker</code> + <code>@AssistedInject</code>; dòng <code>ksp(androidx.hilt:hilt-compiler)</code>; <code>Application</code> cài <code>Configuration.Provider</code>; manifest đã gỡ <code>WorkManagerInitializer</code>. Thiếu bước cuối, Android lint cũng cảnh báo với mã <code>RemoveWorkManagerInitializer</code>.</p></details>
+  <details class="error"><summary>Công việc nằm mãi ở ENQUEUED</summary>
+    <p>Thường là constraint chưa thỏa (không có mạng, chưa cắm sạc), đang chờ backoff, hoặc là việc định kỳ đang chờ chu kỳ kế. Xem <code>runAttemptCount</code>, chạy lệnh diagnostics, và đọc phần constraint của job trong <code>dumpsys jobscheduler</code>.</p></details>
+  <details class="error"><summary>Không thấy thông báo, app không crash</summary>
+    <p>Chưa cấp <code>POST_NOTIFICATIONS</code>, người dùng tắt kênh, hoặc gửi vào channel id chưa tạo (lúc đó Logcat của hệ thống có dòng chứa <code>No Channel found</code>). Kiểm tra quyền trước, rồi đến <code>createNotificationChannel</code> có chạy trước <code>notify</code> và hai nơi dùng cùng một id.</p></details>
+  <details class="error"><summary>IllegalArgumentException: … requires that one of FLAG_IMMUTABLE or FLAG_MUTABLE be specified</summary>
+    <p>Tạo PendingIntent không ghi cờ mutability, bắt buộc khi targetSdk từ 31 (Android 12). Thêm <code>PendingIntent.FLAG_IMMUTABLE</code>.</p></details>
+  <details class="error"><summary>IllegalArgumentException: Expedited jobs only support network and storage constraints</summary>
+    <p>Ghép <code>setExpedited</code> với <code>setRequiresCharging</code> hay <code>setRequiresBatteryNotLow</code>. Lỗi ném ra ngay ở <code>build()</code>. Tương tự, kèm <code>setInitialDelay</code> sẽ báo <code>Expedited jobs cannot be delayed</code>. Bỏ constraint hoặc bỏ expedited.</p></details>
+  <details class="error"><summary>IllegalStateException: Data cannot occupy more than 10240 bytes when serialized</summary>
+    <p>Nhét danh sách hay nội dung file vào <code>Data</code>. Ghi ra file hoặc Room, chỉ truyền id hay đường dẫn.</p></details>
+  <details class="error"><summary>Bấm "Hủy" mà worker vẫn chạy tiếp</summary>
+    <p>Hủy là <b>hợp tác</b>: coroutine chỉ dừng ở điểm suspend. Vòng lặp tính toán không suspend phải tự kiểm tra <code>ensureActive()</code>; và đừng bắt <code>Exception</code> rộng rồi nuốt mất <code>CancellationException</code>.</p></details>
+  <details class="error"><summary>Thanh tiến độ tụt về 0 khi xong</summary>
+    <p><code>progress</code> rỗng khi công việc không còn chạy. Đọc kết quả cuối từ <code>outputData</code>, như màn hình demo.</p></details>
+
+  <h2>5. Bài tập</h2>
+  <div class="exercise"><div class="lv">Dễ</div><p>Đổi số mục thành 8 và thêm vào thông báo dòng tiêu đề "Đã đồng bộ 8 mục". <b>Kiểm tra:</b> thanh tiến độ đi 8 bước, thông báo hiện số 8.</p>
+    <details><summary>Gợi ý</summary><p>Mọi nơi đã dùng <code>SYNC_ITEM_COUNT</code> hoặc tham số <code>itemCount</code>.</p></details>
+    <details><summary>Lời giải</summary>
+<div class="code"><pre><code>
+const val SYNC_ITEM_COUNT = 8                       // SyncLogic.kt
+.setContentTitle("Đã đồng bộ $itemCount mục")       // SyncNotifier.kt
+</code></pre></div></details></div>
+
+  <div class="exercise"><div class="lv">Trung bình</div><p>Cho worker bỏ cuộc sau 3 lần thử. Viết hàm thuần <code>retryOrFail(runAttemptCount)</code> trả về <code>true</code> nếu còn được thử, và test nó (bài 1.11). Trong demo, khi công tắc giả lỗi bật thì lỗi ở <i>mọi</i> lần. <b>Kiểm tra:</b> sau khoảng 10 + 20 giây trạng thái thành "Thất bại".</p>
+    <details><summary>Gợi ý</summary><p>Lần đầu có <code>runAttemptCount = 0</code>, nên ba lần là 0, 1, 2.</p></details>
+    <details><summary>Lời giải</summary>
+<div class="code"><pre><code>
+const val MAX_ATTEMPTS = 3
+fun retryOrFail(runAttemptCount: Int): Boolean = runAttemptCount + 1 < MAX_ATTEMPTS
+
+// trong doWork(), thay khối giả lỗi
+if (failFirst) {
+    return if (retryOrFail(runAttemptCount)) Result.retry() else Result.failure()
+}
+
+@Test
+fun thirdAttempt_givesUp() {
+    assertTrue(retryOrFail(0))
+    assertTrue(retryOrFail(1))
+    assertFalse(retryOrFail(2))
+}
+</code></pre></div></details></div>
+
+  <div class="exercise"><div class="lv">Khó</div><p>Thêm nút "Hủy" ngay trên thông báo tiến độ: trong lúc chạy, worker hiện một thông báo có thanh tiến độ và một action hủy. <b>Kiểm tra:</b> kéo thanh thông báo khi đang đồng bộ, bấm "Hủy", màn hình hiện "Đã hủy" và thông báo biến mất.</p>
+    <details><summary>Gợi ý</summary><p><code>WorkManager.createCancelPendingIntent(id)</code> tạo sẵn PendingIntent hủy đúng công việc đó; <code>setProgress(max, done, false)</code> và <code>setOnlyAlertOnce(true)</code> nằm trên <code>NotificationCompat.Builder</code>.</p></details>
+    <details><summary>Lời giải</summary>
+<div class="code"><pre><code>
+// SyncNotifier
+fun showProgress(done: Int, total: Int, cancel: PendingIntent) {
+    if (ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS)
+        != PackageManager.PERMISSION_GRANTED) return
+    createChannel()
+    val notification = NotificationCompat.Builder(context, CHANNEL_ID)
+        .setSmallIcon(android.R.drawable.stat_notify_sync)
+        .setContentTitle("Đang đồng bộ")
+        .setProgress(total, done, false)
+        .setOnlyAlertOnce(true)
+        .setOngoing(true)
+        .addAction(android.R.drawable.ic_delete, "Hủy", cancel)
+        .build()
+    NotificationManagerCompat.from(context).notify(NOTIFICATION_ID, notification)
+}
+
+fun dismiss() = NotificationManagerCompat.from(context).cancel(NOTIFICATION_ID)
+
+// doWork()
+val cancel = WorkManager.getInstance(applicationContext).createCancelPendingIntent(id)
+try {
+    fakeSync(total) { done ->
+        setProgress(workDataOf(KEY_DONE to done, KEY_TOTAL to total))
+        notifier.showProgress(done, total, cancel)
+    }
+} catch (e: CancellationException) {
+    notifier.dismiss()
+    throw e          // vẫn để việc hủy đi tiếp
+}
+</code></pre></div>
+      <p>Đây là thông báo thường, chưa phải foreground service: nó chỉ báo tiến độ, không giữ cho process sống. Việc dài quá 10 phút mới cần <code>setForeground</code> cùng khai báo loại service.</p></details></div>
+
+  <h2>6. Tự kiểm tra</h2>
+  <ul class="checklist">
+    <li><label><input type="checkbox"> Với một việc cụ thể, tôi chọn được coroutine, WorkManager, foreground service hay alarm và nói lý do.</label></li>
+    <li><label><input type="checkbox"> Tôi biết khi nào trả <code>success</code>, <code>failure</code>, <code>retry</code>, và backoff tính thế nào.</label></li>
+    <li><label><input type="checkbox"> Tôi phân biệt được <code>KEEP</code>, <code>REPLACE</code>, <code>APPEND</code>.</label></li>
+    <li><label><input type="checkbox"> Tôi giải thích được vì sao manifest phải gỡ <code>WorkManagerInitializer</code>.</label></li>
+    <li><label><input type="checkbox"> Tôi tạo được channel và PendingIntent đúng cờ.</label></li>
+    <li><label><input type="checkbox"> Tôi xử lý được cả ba tình huống: chưa hỏi, đã từ chối, không hỏi được nữa.</label></li>
+    <li><label><input type="checkbox"> Tôi xem được job, log worker và thông báo bằng adb.</label></li>
+  </ul>
+
+  <div class="pager" id="pager"></div>
+</main>
+<script src="../assets/course.js"></script>
+</body>
+</html>

@@ -1,0 +1,580 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bài 1.11 · Viết test đầu tiên — Khóa học Android</title>
+<link rel="stylesheet" href="../assets/style.css">
+<style>
+figure.diagram svg text { font-family: var(--font); }
+.code .file { padding-right: 90px; }
+</style>
+</head>
+<body data-root="../" data-lesson="0111">
+<nav class="sidebar" id="sidebar"></nav>
+<main>
+  <div class="breadcrumb">Phần 1 · Cơ bản › Bài 11</div>
+  <h1>Viết test đầu tiên</h1>
+  <p class="lead">Để máy kiểm tra hộ bạn: viết unit test cho luật của app Notes, đọc một test đỏ, và sửa một lỗi tìm kiếm tiếng Việt bằng cách viết test trước.</p>
+  <div class="meta"><span class="tag">Cơ bản</span><span class="tag">⏱ 75 phút</span></div>
+
+  <div class="goals">
+    <h3>🎯 Sau bài này bạn sẽ</h3>
+    <ul>
+      <li>Giải thích được test tự động giải quyết vấn đề gì và ba tầng của kim tự tháp test.</li>
+      <li>Biết test nào đặt ở <code>app/src/test</code>, test nào ở <code>app/src/androidTest</code>.</li>
+      <li>Viết test JUnit4 theo cấu trúc Arrange – Act – Assert với tên nói rõ ý.</li>
+      <li>Chạy test bằng Gradle và Android Studio, đọc được một lần fail và report HTML.</li>
+      <li>Làm một vòng TDD nhỏ: test đỏ → code → xanh.</li>
+    </ul>
+  </div>
+
+  <h2>1. Khái niệm</h2>
+  <h3>Vấn đề: kiểm tra bằng tay không chịu nổi theo thời gian</h3>
+  <p>Ở <a href="10-du-an-notes-2.html">bài 1.10</a> bạn đã đi qua một danh sách thao tác để chắc app đúng: vuốt xóa rồi hoàn tác, tìm từ khóa, gõ tiêu đề quá dài. Lần đầu làm mất vài phút. Nhưng tuần sau bạn sửa hàm lọc để thêm một tính năng — bạn có đi lại toàn bộ danh sách không? Thường là không: bạn thử đúng cái vừa sửa và hy vọng phần còn lại vẫn đúng. Lỗi làm hỏng thứ đang chạy tốt gọi là <b>regression</b> (lỗi hồi quy), và người phát hiện nó thường là người dùng.</p>
+  <p>Ngay trong dự án Notes đã có một ví dụ. Nếu lấy id mới bằng <code>max + 1</code>, app chạy đúng khi bạn thử từng tính năng một, và chỉ crash khi làm đúng chuỗi "xóa → tạo mới → hoàn tác". Chẳng ai thử chuỗi đó mỗi lần sửa code. Một test thì có, lần nào cũng vậy.</p>
+  <p><b>Test tự động</b> là code gọi code của bạn với dữ liệu định sẵn và kiểm tra kết quả. Bạn trả công viết một lần, rồi mỗi lần sửa chỉ tốn một lệnh. Nó còn là tài liệu không thể lỗi thời: đọc test là biết hàm được kỳ vọng làm gì, và nếu mô tả sai với code thì nó đỏ.</p>
+  <figure class="diagram">
+<svg viewBox="0 0 720 240" width="720" role="img" aria-label="Kiểm tra bằng tay lặp lại mọi bước mỗi lần sửa; test tự động chạy lại toàn bộ trong vài giây">
+<defs><marker id="f1-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8a93a6"/></marker></defs>
+<g font-family="sans-serif">
+<text x="20" y="30" text-anchor="start" font-size="13" fill="currentColor" font-weight="700">Bằng tay (mỗi lần sửa code):</text>
+<rect x="20" y="45" width="140" height="45" rx="9" fill="#eef0f4" stroke="#8a93a6" stroke-width="2"/>
+<text x="90.0" y="72.5" text-anchor="middle" font-size="13" fill="#1d2330">build + cài</text>
+<rect x="200" y="45" width="140" height="45" rx="9" fill="#eef0f4" stroke="#8a93a6" stroke-width="2"/>
+<text x="270.0" y="72.5" text-anchor="middle" font-size="13" fill="#1d2330">mở app</text>
+<path d="M160,67 L197,67" fill="none" stroke="#8a93a6" stroke-width="2" marker-end="url(#f1-a)"/>
+<rect x="380" y="45" width="140" height="45" rx="9" fill="#eef0f4" stroke="#8a93a6" stroke-width="2"/>
+<text x="450.0" y="72.5" text-anchor="middle" font-size="13" fill="#1d2330">bấm, gõ</text>
+<path d="M340,67 L377,67" fill="none" stroke="#8a93a6" stroke-width="2" marker-end="url(#f1-a)"/>
+<rect x="560" y="45" width="140" height="45" rx="9" fill="#eef0f4" stroke="#8a93a6" stroke-width="2"/>
+<text x="630.0" y="72.5" text-anchor="middle" font-size="13" fill="#1d2330">nhìn bằng mắt</text>
+<path d="M520,67 L557,67" fill="none" stroke="#8a93a6" stroke-width="2" marker-end="url(#f1-a)"/>
+<path d="M630,90 C630,125 90,125 90,93" fill="none" stroke="#8a93a6" stroke-width="2" stroke-dasharray="6 4" marker-end="url(#f1-a)"/>
+<text x="360" y="132" text-anchor="middle" font-size="12" fill="currentColor">và lặp lại cho TỪNG trường hợp</text>
+<text x="20" y="170" text-anchor="start" font-size="13" fill="currentColor" font-weight="700">Test tự động:</text>
+<rect x="20" y="185" width="200" height="45" rx="9" fill="#d6e4fb" stroke="#2f6fd6" stroke-width="2"/>
+<text x="120.0" y="212.5" text-anchor="middle" font-size="13" fill="#1d2330">một lệnh Gradle</text>
+<rect x="260" y="185" width="200" height="45" rx="9" fill="#d6e4fb" stroke="#2f6fd6" stroke-width="2"/>
+<text x="360.0" y="212.5" text-anchor="middle" font-size="13" fill="#1d2330">mọi trường hợp</text>
+<rect x="500" y="185" width="200" height="45" rx="9" fill="#cfe9dc" stroke="#2e7d5b" stroke-width="2"/>
+<text x="600.0" y="212.5" text-anchor="middle" font-size="13" fill="#1d2330">đỏ / xanh</text>
+<path d="M220,207 L257,207" fill="none" stroke="#8a93a6" stroke-width="2" marker-end="url(#f1-a)"/>
+<path d="M460,207 L497,207" fill="none" stroke="#8a93a6" stroke-width="2" marker-end="url(#f1-a)"/>
+</g>
+</svg>
+<figcaption><b>Hình 1.</b> Chi phí kiểm tra tay lặp lại theo số lần sửa; chi phí test tự động gần như chỉ trả một lần.</figcaption>
+</figure>
+  <p>Test không chứng minh code không có lỗi. Nó chỉ chứng minh những trường hợp <i>bạn đã nghĩ tới</i> đang đúng. Vì vậy phần khó của test không phải cú pháp mà là chọn trường hợp.</p>
+
+  <h3>Kim tự tháp test</h3>
+  <p>Test được chia theo độ lớn của thứ bị kiểm tra:</p>
+  <table>
+    <tr><th>Tầng</th><th>Kiểm tra gì</th><th>Ví dụ trong Notes</th></tr>
+    <tr><td><b>Unit</b> (đơn vị)</td><td>Một hàm hoặc class, tách khỏi phần còn lại</td><td><code>validateNote</code>, <code>filterNotes</code>, <code>NotesState</code></td></tr>
+    <tr><td><b>Integration</b> (tích hợp)</td><td>Vài phần ghép lại có nói chuyện đúng không</td><td>ViewModel + database (Phần 2)</td></tr>
+    <tr><td><b>UI / E2E</b> (giao diện, đầu cuối)</td><td>Người dùng bấm thì thấy gì</td><td>Gõ ghi chú, ✓, thấy thẻ mới</td></tr>
+  </table>
+  <figure class="diagram">
+<svg viewBox="0 0 720 290" width="720" role="img" aria-label="Kim tự tháp test: nhiều unit test ở đáy, ít test tích hợp ở giữa, rất ít test giao diện đầu cuối ở đỉnh">
+<defs><marker id="f2-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8a93a6"/></marker></defs>
+<g font-family="sans-serif">
+<path d="M300,20 L420,20 L450,90 L270,90 Z" fill="#f6d5d0" stroke="#c0392b" stroke-width="2"/>
+<path d="M270,100 L450,100 L490,180 L230,180 Z" fill="#f8e6c4" stroke="#b7791f" stroke-width="2"/>
+<path d="M230,190 L490,190 L540,275 L180,275 Z" fill="#cfe9dc" stroke="#2e7d5b" stroke-width="2"/>
+<text x="360" y="62" text-anchor="middle" font-size="14" fill="#1d2330" font-weight="700">UI / E2E</text>
+<text x="360" y="145" text-anchor="middle" font-size="14" fill="#1d2330" font-weight="700">Integration</text>
+<text x="360" y="238" text-anchor="middle" font-size="16" fill="#1d2330" font-weight="700">Unit</text>
+<text x="560" y="60" text-anchor="start" font-size="12" fill="currentColor">ít · chậm · cần thiết bị</text>
+<text x="560" y="145" text-anchor="start" font-size="12" fill="currentColor">vài phần ghép lại</text>
+<text x="560" y="238" text-anchor="start" font-size="12" fill="currentColor">nhiều · mili-giây</text>
+<text x="20" y="60" text-anchor="start" font-size="12" fill="currentColor">giống thật nhất</text>
+<text x="20" y="238" text-anchor="start" font-size="12" fill="currentColor">chỉ ra lỗi chính xác nhất</text>
+</g>
+</svg>
+<figcaption><b>Hình 2.</b> Càng lên cao càng giống thật nhưng càng chậm và khó tìm nguyên nhân, nên viết càng ít.</figcaption>
+</figure>
+  <p>Hình kim tự tháp là một lời khuyên về tỷ lệ, không phải luật. Lý do đằng sau rất thực tế: unit test chạy trong vài mili-giây, đỏ là biết ngay hàm nào sai. Test giao diện mất hàng giây, cần thiết bị, có thể đỏ vì máy chậm hay hiệu ứng chưa chạy xong, và khi đỏ bạn còn phải điều tra lỗi nằm ở đâu. Hãy kiểm tra luật ở tầng thấp nhất có thể, và để dành tầng cao cho câu hỏi "các mảnh đã nối đúng chưa".</p>
+
+  <h3>Hai thư mục test của một project Android</h3>
+  <p>Project mẫu đã có sẵn hai thư mục, và chúng khác nhau ở <b>nơi code chạy</b>.</p>
+  <figure class="diagram">
+<svg viewBox="0 0 720 230" width="720" role="img" aria-label="Hai thư mục test: test chạy trên JVM của máy tính, androidTest chạy trên thiết bị">
+<defs><marker id="f3-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8a93a6"/></marker></defs>
+<g font-family="sans-serif">
+<rect x="260" y="10" width="200" height="40" rx="9" fill="#eef0f4" stroke="#8a93a6" stroke-width="2"/>
+<text x="360.0" y="35.0" text-anchor="middle" font-size="13" fill="#1d2330">app/src/</text>
+<rect x="20" y="85" width="210" height="55" rx="9" fill="#d6e4fb" stroke="#2f6fd6" stroke-width="2"/>
+<text x="125.0" y="107.5" text-anchor="middle" font-size="13" fill="#1d2330" font-weight="700">main/</text>
+<text x="125.0" y="127.5" text-anchor="middle" font-size="13" fill="#1d2330">code của app</text>
+<rect x="255" y="85" width="210" height="55" rx="9" fill="#cfe9dc" stroke="#2e7d5b" stroke-width="2"/>
+<text x="360.0" y="107.5" text-anchor="middle" font-size="13" fill="#1d2330" font-weight="700">test/</text>
+<text x="360.0" y="127.5" text-anchor="middle" font-size="13" fill="#1d2330">unit test (JVM)</text>
+<rect x="490" y="85" width="210" height="55" rx="9" fill="#f8e6c4" stroke="#b7791f" stroke-width="2"/>
+<text x="595.0" y="107.5" text-anchor="middle" font-size="13" fill="#1d2330" font-weight="700">androidTest/</text>
+<text x="595.0" y="127.5" text-anchor="middle" font-size="13" fill="#1d2330">instrumented test</text>
+<path d="M300,50 L140,82" fill="none" stroke="#8a93a6" stroke-width="2" marker-end="url(#f3-a)"/>
+<path d="M360,50 L360,82" fill="none" stroke="#8a93a6" stroke-width="2" marker-end="url(#f3-a)"/>
+<path d="M420,50 L580,82" fill="none" stroke="#8a93a6" stroke-width="2" marker-end="url(#f3-a)"/>
+<rect x="255" y="170" width="210" height="50" rx="9" fill="#cfe9dc" stroke="#2e7d5b" stroke-width="2"/>
+<text x="360.0" y="190.0" text-anchor="middle" font-size="13" fill="#1d2330" font-weight="700">JVM trên máy bạn</text>
+<text x="360.0" y="210.0" text-anchor="middle" font-size="13" fill="#1d2330">vài giây</text>
+<rect x="490" y="170" width="210" height="50" rx="9" fill="#f8e6c4" stroke="#b7791f" stroke-width="2"/>
+<text x="595.0" y="190.0" text-anchor="middle" font-size="13" fill="#1d2330" font-weight="700">Emulator / điện thoại</text>
+<text x="595.0" y="210.0" text-anchor="middle" font-size="13" fill="#1d2330">cài APK rồi chạy</text>
+<path d="M360,140 L360,167" fill="none" stroke="#8a93a6" stroke-width="2" marker-end="url(#f3-a)"/>
+<path d="M595,140 L595,167" fill="none" stroke="#8a93a6" stroke-width="2" marker-end="url(#f3-a)"/>
+</g>
+</svg>
+<figcaption><b>Hình 3.</b> Đặt nhầm thư mục là chọn nhầm máy chạy.</figcaption>
+</figure>
+  <p><code>app/src/test/</code> chứa <b>local unit test</b>: chạy trên JVM (máy ảo Java) của chính máy tính, không cần emulator. Nhanh, nhưng không có Android thật: các lớp như <code>android.util.Log</code> hay <code>Context</code> chỉ là vỏ rỗng, gọi vào là ném lỗi. <code>app/src/androidTest/</code> chứa <b>instrumented test</b>: được đóng gói, cài lên thiết bị và chạy ở đó, dùng được mọi API Android, đổi lại chậm hơn nhiều.</p>
+  <p>Đây là lý do bài 1.10 tách luật vào <code>NoteRules.kt</code> không import gì của Android. Code càng ít dính Android, càng nhiều phần test được ở tầng rẻ. Khả năng test tốt thường đến từ thiết kế, không phải từ công cụ test.</p>
+
+  <h3>JUnit và cấu trúc Arrange – Act – Assert</h3>
+  <p><b>JUnit 4</b> là thư viện chạy test quen thuộc trên Android; project mẫu đã khai báo sẵn. Một test là một hàm có annotation <code>@Test</code> trong một class bình thường. JUnit tìm các hàm đó, tạo một <b>object mới</b> của class cho từng test, rồi gọi hàm. Test qua nếu hàm chạy xong mà không ném ngoại lệ; các hàm <code>assertEquals</code>, <code>assertNull</code>, <code>assertTrue</code> ném <code>AssertionError</code> khi điều kiện sai. Không có phép màu nào hơn thế.</p>
+  <p>Vì mỗi test có object riêng, biến khai báo trong class được tạo lại mới tinh; test này không làm bẩn dữ liệu của test kia. Đừng viết test phụ thuộc vào việc test khác chạy trước.</p>
+  <p>Một test dễ đọc đi theo ba bước, gọi là <b>AAA</b>:</p>
+  <figure class="diagram">
+<svg viewBox="0 0 720 150" width="720" role="img" aria-label="Ba phần của một test: Arrange chuẩn bị, Act gọi hành động, Assert kiểm tra">
+<defs><marker id="f4-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8a93a6"/></marker></defs>
+<g font-family="sans-serif">
+<rect x="20" y="20" width="200" height="60" rx="9" fill="#d6e4fb" stroke="#2f6fd6" stroke-width="2"/>
+<text x="120.0" y="45.0" text-anchor="middle" font-size="13" fill="#1d2330" font-weight="700">Arrange</text>
+<text x="120.0" y="65.0" text-anchor="middle" font-size="13" fill="#1d2330">chuẩn bị dữ liệu</text>
+<text x="120" y="110" text-anchor="middle" font-size="14" fill="currentColor">title = "   "</text>
+<rect x="270" y="20" width="200" height="60" rx="9" fill="#f8e6c4" stroke="#b7791f" stroke-width="2"/>
+<text x="370.0" y="45.0" text-anchor="middle" font-size="13" fill="#1d2330" font-weight="700">Act</text>
+<text x="370.0" y="65.0" text-anchor="middle" font-size="13" fill="#1d2330">làm MỘT việc</text>
+<text x="370" y="110" text-anchor="middle" font-size="14" fill="currentColor">validateNote(…)</text>
+<path d="M220,50 L267,50" fill="none" stroke="#8a93a6" stroke-width="2" marker-end="url(#f4-a)"/>
+<rect x="520" y="20" width="200" height="60" rx="9" fill="#cfe9dc" stroke="#2e7d5b" stroke-width="2"/>
+<text x="620.0" y="45.0" text-anchor="middle" font-size="13" fill="#1d2330" font-weight="700">Assert</text>
+<text x="620.0" y="65.0" text-anchor="middle" font-size="13" fill="#1d2330">so kết quả</text>
+<text x="620" y="110" text-anchor="middle" font-size="14" fill="currentColor">== EMPTY ?</text>
+<path d="M470,50 L517,50" fill="none" stroke="#8a93a6" stroke-width="2" marker-end="url(#f4-a)"/>
+<text x="360" y="142" text-anchor="middle" font-size="12" fill="currentColor">JUnit: không ném ngoại lệ = xanh; assert sai ném AssertionError = đỏ.</text>
+</g>
+</svg>
+<figcaption><b>Hình 4.</b> Mỗi test một hành động; nếu cần hai lần Act, thường đó là hai test.</figcaption>
+</figure>
+  <p>Chú ý thứ tự tham số của JUnit 4: <code>assertEquals(expected, actual)</code> — <b>mong đợi trước, thực tế sau</b>. Viết ngược thì test vẫn đỏ/xanh đúng, nhưng thông báo lỗi nói ngược và bạn sẽ đi tìm lỗi nhầm chỗ.</p>
+
+  <h3>Đặt tên test</h3>
+  <p>Khi test đỏ, thứ đầu tiên bạn thấy là <b>tên</b> của nó. <code>test1</code> hay <code>testFilter</code> không nói được gì. Khóa học dùng mẫu <code>tìnhHuống_kếtQuảMongĐợi</code>, ví dụ <code>titleOverLimit_returnsTooLongError</code>. Trong local test, Kotlin còn cho đặt tên bằng câu trong dấu backtick (<code>fun `tiêu đề quá dài thì báo lỗi`()</code>). Chọn một kiểu và giữ nhất quán.</p>
+
+  <h3>Nên test cái gì?</h3>
+  <p>Với mỗi luật, nghĩ ba loại trường hợp: <b>bình thường</b> (nhập hợp lệ), <b>biên</b> (đúng 50 ký tự, 51 ký tự, chuỗi rỗng, toàn khoảng trắng, danh sách rỗng) và <b>chuỗi thao tác khó chịu</b> (xóa rồi tạo rồi hoàn tác). Lỗi tập trung ở biên: nhầm <code>&gt;</code> với <code>&gt;=</code> là chuyện ai cũng từng làm. Ngược lại, đừng test thứ không phải logic của bạn (Kotlin <code>filter</code> có lọc đúng không) hay chép lại công thức trong code vào phần mong đợi.</p>
+
+  <h2>2. Thực hành từng bước</h2>
+  <p>Làm trong project Notes của bạn. Code lấy từ thư mục <code>app/src/test/java/…/course/p1/</code> của khóa học; package của bạn khác thì import khác theo.</p>
+  <ol class="steps">
+    <li><b>Kiểm tra dependency.</b> Mẫu project của Android Studio đã có JUnit; nếu thiếu, thêm:
+<div class="code"><div class="file">gradle/libs.versions.toml</div><pre><code>
+[versions]
+junit = "4.13.2"
+
+[libraries]
+junit = { group = "junit", name = "junit", version.ref = "junit" }
+</code></pre></div>
+<div class="code"><div class="file">app/build.gradle.kts</div><pre><code>
+dependencies {
+    testImplementation(libs.junit)   // testImplementation: chỉ có trong src/test
+}
+</code></pre></div>
+    </li>
+    <li><b>Tạo file test.</b> Trong <code>app/src/test/java/&lt;package của bạn&gt;/notes/</code>, tạo <code>NoteRulesTest.kt</code>. Android Studio: đặt con trỏ vào tên hàm <code>validateNote</code>, mở menu Generate hoặc <i>Go to → Test</i> để tạo nhanh (tên menu có thể khác tùy phiên bản); tạo file bằng tay cũng được.
+      <div class="code" data-src="/app/src/test/java/com/example/myapplication/course/p1/NoteRulesTest.kt#imports"><div class="file">NoteRulesTest.kt — import</div><pre><code>
+import com.example.myapplication.course.p1.notes.MAX_TITLE_LENGTH
+import com.example.myapplication.course.p1.notes.NoteError
+import com.example.myapplication.course.p1.notes.validateNote
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Test
+</code></pre></div>
+    </li>
+    <li><b>Test đầu tiên</b>, viết rõ ba bước:
+<div class="code"><pre><code>
+class ValidateNoteTest {
+    // các @Test ở bước này và bước sau nằm trong class
+}
+</code></pre></div>
+      <div class="code" data-src="/app/src/test/java/com/example/myapplication/course/p1/NoteRulesTest.kt#first"><div class="file">NoteRulesTest.kt — AAA</div><pre><code>
+@Test
+fun blankTitleAndContent_returnsEmptyError() {
+    // Arrange: chuẩn bị dữ liệu
+    val title = "   "
+    val content = ""
+
+    // Act: gọi đúng một hành động cần kiểm tra
+    val error = validateNote(title, content)
+
+    // Assert: so kết quả thật với kết quả mong đợi
+    assertEquals(NoteError.EMPTY, error)
+}
+</code></pre></div>
+    </li>
+    <li><b>Các trường hợp biên.</b> Khi quen, ba bước gộp lại còn một hai dòng. Test giới hạn độ dài <b>cả hai phía</b>: đúng giới hạn phải qua, hơn một ký tự phải bị chặn.
+      <div class="code" data-src="/app/src/test/java/com/example/myapplication/course/p1/NoteRulesTest.kt#boundaries"><div class="file">NoteRulesTest.kt — biên</div><pre><code>
+@Test
+fun contentOnly_isValid() {
+    assertNull(validateNote(title = "", content = "Mua sữa"))
+}
+
+@Test
+fun titleAtLimit_isValid() {
+    val title = "a".repeat(MAX_TITLE_LENGTH)
+
+    assertNull(validateNote(title, content = ""))
+}
+
+@Test
+fun titleOverLimit_returnsTooLongError() {
+    val title = "a".repeat(MAX_TITLE_LENGTH + 1)
+
+    assertEquals(NoteError.TITLE_TOO_LONG, validateNote(title, content = ""))
+}
+</code></pre></div>
+      <p>Dùng <code>MAX_TITLE_LENGTH</code> thay vì gõ số 50: đổi giới hạn thì test vẫn kiểm tra đúng cái biên.</p>
+    </li>
+    <li><b>Chạy.</b> Trong terminal ở thư mục gốc project:
+<div class="code terminal"><div class="file">Terminal</div><pre><code>
+./gradlew :app:testDebugUnitTest --tests "*ValidateNoteTest"
+</code></pre></div>
+      <p>Khi mọi test qua, Gradle chỉ in <code>BUILD SUCCESSFUL</code>, không liệt kê từng test. <code>./gradlew test</code> chạy mọi local test (với AGP 9 của project này, đó là các test của biến thể debug). Trong Android Studio, bấm biểu tượng ▶ ở lề cạnh class hoặc cạnh từng <code>@Test</code>; cửa sổ Run hiện cây kết quả xanh/đỏ.</p>
+      <p>Chạy lại lần nữa mà không sửa gì, bạn thấy <code>Task :app:testDebugUnitTest UP-TO-DATE</code>: Gradle biết đầu vào không đổi nên không chạy lại. Muốn ép chạy, thêm <code>--rerun</code> vào sau tên task.</p>
+    </li>
+    <li><b>Cố ý làm đỏ để học đọc lỗi.</b> Một test chưa bao giờ đỏ thì bạn chưa biết nó có kiểm tra gì không. Trong <code>NoteRules.kt</code>, đổi <code>title.length &gt; MAX_TITLE_LENGTH</code> thành <code>&gt;=</code> (lỗi lệch một) rồi chạy lại. Output thật (đã lược các dòng <code>&gt; Task</code> và rút gọn đường dẫn):
+<div class="code terminal"><div class="file">Output</div><pre><code>
+ValidateNoteTest &gt; titleAtLimit_isValid FAILED
+    java.lang.AssertionError at NoteRulesTest.kt:39
+
+4 tests completed, 1 failed
+
+FAILURE: Build failed with an exception.
+
+* What went wrong:
+Execution failed for task ':app:testDebugUnitTest'.
+&gt; There were failing tests. See the report at: file:///…/app/build/reports/tests/testDebugUnitTest/index.html
+
+BUILD FAILED in 39s
+</code></pre></div>
+      <p>Đọc từ trên xuống: <b>class &gt; tên test</b> bị đỏ; loại ngoại lệ và <b>dòng trong file test</b> có assert thất bại; tổng kết 4 chạy, 1 đỏ; đường dẫn report. Ba test còn lại vẫn xanh, nên lỗi nằm đúng ở biên. Dòng tóm tắt trên terminal không nói giá trị nào sai; phần đó nằm trong report:</p>
+<div class="code terminal"><div class="file">Trong report</div><pre><code>
+java.lang.AssertionError: expected null, but was:&lt;TITLE_TOO_LONG&gt;
+    at org.junit.Assert.fail(Assert.java:89)
+    at org.junit.Assert.failNotNull(Assert.java:756)
+    at org.junit.Assert.assertNull(Assert.java:738)
+    at org.junit.Assert.assertNull(Assert.java:748)
+    at com.example.myapplication.course.p1.ValidateNoteTest.titleAtLimit_isValid(NoteRulesTest.kt:39)
+</code></pre></div>
+      <p>"Mong null (hợp lệ), nhưng nhận TITLE_TOO_LONG". Trong stack trace, bỏ qua các dòng <code>org.junit</code>, tìm dòng đầu tiên thuộc code của bạn. Sửa lại thành <code>&gt;</code>, chạy, xanh.</p>
+    </li>
+    <li><b>Mở report HTML.</b> Sau mỗi lần chạy, Gradle ghi <code>app/build/reports/tests/testDebugUnitTest/index.html</code> (trên macOS: <code>open</code> rồi đường dẫn đó). Trang đầu cho tổng số test, số fail, thời gian và tỷ lệ; bấm vào tên class để xem từng test và stack trace. Khi mọi thứ xanh, trang này ghi <i>0 failures, 100% successful</i>; tổng số test tùy project (project khóa học gộp cả test của các bài khác).</li>
+    <li><b>Test cho hàm lọc và cho NotesState.</b> Test tạo dữ liệu riêng, nhỏ và có chủ đích.
+      <div class="code" data-src="/app/src/test/java/com/example/myapplication/course/p1/FilterNotesTest.kt#filter-tests"><div class="file">FilterNotesTest.kt</div><pre><code>
+class FilterNotesTest {
+
+    // Dữ liệu riêng của test, nhỏ vừa đủ. Không dùng sampleNotes:
+    // đổi dữ liệu mẫu của app không được làm test đỏ.
+    private val market = Note(1, "Đi chợ", "Trứng, sữa", NoteColor.GREEN)
+    private val study = Note(2, "Học Android", "Ôn state", NoteColor.YELLOW)
+    private val call = Note(3, "Gọi mẹ", "Hỏi lịch về quê", NoteColor.GREEN, pinned = true)
+    private val notes = listOf(market, study, call)
+
+    @Test
+    fun emptyQuery_keepsAll_pinnedFirst() {
+        val result = notes.filterNotes(query = "", color = null)
+
+        assertEquals(listOf(call, market, study), result)
+    }
+
+    @Test
+    fun query_matchesContent_ignoringCase() {
+        val result = notes.filterNotes(query = "  SỮA ", color = null)
+
+        assertEquals(listOf(market), result)
+    }
+
+    @Test
+    fun queryAndColor_mustBothMatch() {
+        val result = notes.filterNotes(query = "học", color = NoteColor.GREEN)
+
+        assertTrue(result.isEmpty())
+    }
+}
+</code></pre></div>
+      <p><code>assertEquals</code> trên hai danh sách so từng phần tử theo <code>equals</code> (data class so từng trường), nên nó kiểm tra cả <b>thứ tự</b>.</p>
+      <div class="code" data-src="/app/src/test/java/com/example/myapplication/course/p1/NotesStateTest.kt#state-tests"><div class="file">NotesStateTest.kt</div><pre><code>
+class NotesStateTest {
+
+    private val first = Note(1, "Một", "")
+    private val second = Note(2, "Hai", "")
+
+    @Test
+    fun save_newNote_addsItOnTopWithNextId() {
+        val state = NotesState(listOf(first, second))
+
+        state.save(Note(NEW_NOTE_ID, "Ba", ""))
+
+        assertEquals(listOf(3, 1, 2), state.notes.map { it.id })
+    }
+
+    @Test
+    fun save_blankNewNote_isIgnored() {
+        val state = NotesState(listOf(first))
+
+        state.save(Note(NEW_NOTE_ID, "  ", ""))
+
+        assertEquals(listOf(first), state.notes)
+    }
+
+    @Test
+    fun restore_putsNoteBackAtOldPosition() {
+        val state = NotesState(listOf(first, second))
+        val deleted = state.delete(1)
+
+        state.restore(deleted!!)
+
+        assertEquals(listOf(first, second), state.notes)
+    }
+
+    @Test
+    fun deletedId_isNeverReused() {
+        val state = NotesState(listOf(first, second))
+        val deleted = state.delete(2)!!
+
+        state.save(Note(NEW_NOTE_ID, "Mới", ""))
+        state.restore(deleted)
+
+        // Hai ghi chú trùng id sẽ làm LazyColumn crash
+        assertEquals(state.notes.size, state.notes.map { it.id }.toSet().size)
+    }
+}
+</code></pre></div>
+      <p><code>NotesState</code> dùng <code>mutableStateListOf</code> nhưng vẫn test được trên JVM: state của Compose runtime đọc ghi được mà không cần giao diện. Test cuối chính là chuỗi "xóa → tạo → hoàn tác"; nó kiểm tra <b>điều phải luôn đúng</b> (id không trùng) thay vì một con số cụ thể.</p>
+    </li>
+  </ol>
+
+  <h3>TDD nhỏ: tìm kiếm không dấu</h3>
+  <p><b>TDD</b> (test-driven development) đảo thứ tự: viết test mô tả điều bạn muốn <i>trước khi</i> code tồn tại, thấy nó đỏ, rồi viết code cho xanh. Lợi ích: bạn buộc phải nói rõ "đúng nghĩa là gì", và biết chắc test có khả năng bắt lỗi vì đã thấy nó đỏ.</p>
+  <figure class="diagram">
+<svg viewBox="0 0 720 230" width="720" role="img" aria-label="Vòng TDD: viết test đỏ, viết code cho xanh, dọn dẹp code, rồi lặp lại">
+<defs><marker id="f5-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8a93a6"/></marker></defs>
+<g font-family="sans-serif">
+<rect x="40" y="30" width="180" height="65" rx="9" fill="#f6d5d0" stroke="#c0392b" stroke-width="2"/>
+<text x="130.0" y="57.5" text-anchor="middle" font-size="13" fill="#1d2330" font-weight="700">1. ĐỎ</text>
+<text x="130.0" y="77.5" text-anchor="middle" font-size="13" fill="#1d2330">viết test, chạy, thấy fail</text>
+<rect x="500" y="30" width="180" height="65" rx="9" fill="#cfe9dc" stroke="#2e7d5b" stroke-width="2"/>
+<text x="590.0" y="57.5" text-anchor="middle" font-size="13" fill="#1d2330" font-weight="700">2. XANH</text>
+<text x="590.0" y="77.5" text-anchor="middle" font-size="13" fill="#1d2330">code vừa đủ để qua</text>
+<rect x="270" y="150" width="180" height="65" rx="9" fill="#d6e4fb" stroke="#2f6fd6" stroke-width="2"/>
+<text x="360.0" y="177.5" text-anchor="middle" font-size="13" fill="#1d2330" font-weight="700">3. DỌN</text>
+<text x="360.0" y="197.5" text-anchor="middle" font-size="13" fill="#1d2330">sửa cho gọn, chạy lại</text>
+<path d="M220,62 L497,62" fill="none" stroke="#8a93a6" stroke-width="2" marker-end="url(#f5-a)"/>
+<path d="M590,95 L453,170" fill="none" stroke="#8a93a6" stroke-width="2" marker-end="url(#f5-a)"/>
+<path d="M270,170 L133,98" fill="none" stroke="#8a93a6" stroke-width="2" marker-end="url(#f5-a)"/>
+</g>
+</svg>
+<figcaption><b>Hình 5.</b> Mỗi vòng chỉ thêm một hành vi nhỏ; test cũ giữ cho vòng mới không phá vòng trước.</figcaption>
+</figure>
+  <p>Yêu cầu thật: người Việt hay gõ tìm không dấu. Gõ "hoc" phải ra "Học Android", gõ "di cho" phải ra "Đi chợ". <code>filterNotes</code> hiện tại không làm được.</p>
+  <ol class="steps">
+    <li><b>Tạo vỏ hàm</b> <code>searchNotes</code> chỉ gọi lại <code>filterNotes</code>, để test biên dịch được:
+<div class="code"><div class="file">NoteSearch.kt — bản đầu</div><pre><code>
+fun List&lt;Note&gt;.searchNotes(query: String, color: NoteColor? = null): List&lt;Note&gt; =
+    filterNotes(query, color)
+</code></pre></div>
+    </li>
+    <li><b>Viết test trước.</b> Test thứ ba giữ hành vi cũ: gõ có dấu vẫn phải tìm được.
+      <div class="code" data-src="/app/src/test/java/com/example/myapplication/course/p1/NoteSearchTest.kt#search-tests"><div class="file">NoteSearchTest.kt</div><pre><code>
+class NoteSearchTest {
+
+    private val market = Note(1, "Đi chợ cuối tuần", "Trứng, sữa")
+    private val study = Note(2, "Học Android", "Ôn state")
+    private val notes = listOf(market, study)
+
+    @Test
+    fun queryWithoutAccents_findsAccentedText() {
+        assertEquals(listOf(study), notes.searchNotes("hoc"))
+    }
+
+    @Test
+    fun plainD_findsVietnameseD() {
+        assertEquals(listOf(market), notes.searchNotes("di cho"))
+    }
+
+    @Test
+    fun accentedQuery_stillWorks() {
+        assertEquals(listOf(study), notes.searchNotes("Học"))
+    }
+}
+</code></pre></div>
+    </li>
+    <li><b>Chạy: đỏ.</b> Đúng như mong đợi:
+<div class="code terminal"><div class="file">Output</div><pre><code>
+NoteSearchTest &gt; plainD_findsVietnameseD FAILED
+    java.lang.AssertionError at NoteSearchTest.kt:22
+
+NoteSearchTest &gt; queryWithoutAccents_findsAccentedText FAILED
+    java.lang.AssertionError at NoteSearchTest.kt:17
+
+3 tests completed, 2 failed
+</code></pre></div>
+    </li>
+    <li><b>Cài đặt lần một: bỏ dấu.</b> Ý tưởng: dạng chuẩn hóa NFD của Unicode tách "ọ" thành chữ "o" cộng một ký tự dấu riêng; xóa mọi ký tự dấu (nhóm <code>Mn</code>) là còn chữ trơn. <code>java.text.Normalizer</code> có sẵn cả trên JVM lẫn Android, nên vẫn test được tại máy.
+<div class="code"><div class="file">NoteSearch.kt — thử lần một</div><pre><code>
+fun String.foldAccents(): String =
+    Normalizer.normalize(this, Normalizer.Form.NFD)
+        .replace(Regex("\\p{Mn}+"), "")
+        .lowercase()
+</code></pre></div>
+      <p>Sửa <code>searchNotes</code> để bỏ dấu <b>cả hai phía</b> (như ở bước cuối), rồi chạy:</p>
+<div class="code terminal"><div class="file">Output</div><pre><code>
+NoteSearchTest &gt; plainD_findsVietnameseD FAILED
+    java.lang.AssertionError at NoteSearchTest.kt:22
+
+3 tests completed, 1 failed
+</code></pre></div>
+      <p>Một test còn đỏ, và nó vừa cứu bạn khỏi một lỗi khó thấy: "đ" không phải "d cộng dấu" mà là một chữ cái riêng trong Unicode, NFD không tách được. Nếu chỉ thử tay với "hoc", bạn đã tin là xong.</p>
+    </li>
+    <li><b>Cài đặt lần hai: xanh.</b>
+      <div class="code" data-src="course/p1/testing/NoteSearch.kt#fold"><div class="file">NoteSearch.kt — bỏ dấu</div><pre><code>
+/** "Đi Chợ" -&gt; "di cho": tách dấu thành ký tự riêng rồi bỏ đi. */
+fun String.foldAccents(): String =
+    Normalizer.normalize(this, Normalizer.Form.NFD)
+        .replace(Regex("\\p{Mn}+"), "")
+        .lowercase()
+        .replace('đ', 'd') // đ là một chữ cái riêng, NFD không tách được
+</code></pre></div>
+      <div class="code" data-src="course/p1/testing/NoteSearch.kt#search"><div class="file">NoteSearch.kt — tìm kiếm</div><pre><code>
+fun List&lt;Note&gt;.searchNotes(query: String, color: NoteColor? = null): List&lt;Note&gt; {
+    val keyword = query.trim().foldAccents()
+    return filterNotes("", color).filter { note -&gt;
+        keyword in note.title.foldAccents() || keyword in note.content.foldAccents()
+    }
+}
+</code></pre></div>
+      <p>Chạy lại: <code>BUILD SUCCESSFUL</code>. <code>filterNotes("", color)</code> được tận dụng để giữ nguyên luật lọc màu và ghim lên đầu.</p>
+    </li>
+    <li><b>Nối vào app.</b> Trong <code>NoteListScreen</code>, đổi <code>notes.filterNotes(query, filter)</code> thành <code>notes.searchNotes(query, filter)</code>. Toàn bộ test cũ vẫn chạy để chắc bạn không làm hỏng gì. (Trong khóa học, <code>searchNotes</code> nằm riêng ở <code>course/p1/testing/</code> để bản bài 1.10 giữ nguyên.)</li>
+  </ol>
+
+  <h3>Test giao diện Compose (chỉ giới thiệu)</h3>
+  <p>Giao diện Compose cũng test được. Công cụ là <code>createComposeRule()</code>: dựng một composable, tìm phần tử theo chữ hoặc <code>contentDescription</code>, bấm và kiểm tra. Test loại này nằm ở <code>androidTest</code> và cần emulator:</p>
+<div class="code"><div class="file">app/src/androidTest/…/NoteListScreenTest.kt</div><pre><code>
+class NoteListScreenTest {
+    @get:Rule
+    val composeRule = createComposeRule()   // androidx.compose.ui.test.junit4.v2
+
+    @Test
+    fun emptyList_showsHint() {
+        composeRule.setContent {
+            NoteListScreen(notes = emptyList(), onNoteClick = {}, onAddClick = {})   // bản bài 1.9
+        }
+        composeRule.onNodeWithText("Chưa có ghi chú nào").assertIsDisplayed()
+    }
+}
+</code></pre></div>
+  <p>Để ý: test được vì màn hình chỉ nhận dữ liệu và callback — thiết kế của bài 1.9 trả lãi ở đây. Cài đặt đầy đủ và kỹ thuật test giao diện để dành cho <a href="../p3/05-testing.html">bài 3.5</a>.</p>
+
+  <h3>Ranh giới</h3>
+  <p>Test cũng là code phải bảo trì. Test bám vào chi tiết cài đặt (gọi hàm private, đếm số lần một hàm được gọi) sẽ đỏ mỗi lần bạn dọn code dù hành vi không đổi. Hãy kiểm tra <b>hành vi nhìn từ bên ngoài</b>: đầu vào gì, kết quả gì. Và không cần phủ 100%: bắt đầu từ luật có nhánh rẽ, chỗ đã từng có lỗi, và chỗ sai thì mất dữ liệu người dùng. Khi gặp một lỗi, viết test tái hiện nó trước rồi mới sửa; lỗi đó sẽ không quay lại âm thầm.</p>
+
+  <h2>3. Chạy thử</h2>
+<div class="code terminal"><div class="file">Terminal</div><pre><code>
+./gradlew :app:testDebugUnitTest
+</code></pre></div>
+  <p>Demo <code>0111-search-cases</code> của khóa học cho thấy bằng mắt đúng thứ test kiểm tra: cùng một từ khóa, <code>filterNotes</code> và <code>searchNotes</code> trả về gì trên dữ liệu mẫu.</p>
+  <figure class="phone-wrap">
+    <div class="phone"><img src="../assets/img/0111-search-cases.png" alt="Danh sách từ khóa kèm kết quả của hàm lọc cũ và hàm tìm không dấu"></div>
+    <figcaption><b>Hình 6.</b> <code>0111-search-cases</code></figcaption>
+  </figure>
+  <p><b>Thí nghiệm.</b> Xóa dòng <code>.replace('đ', 'd')</code> rồi chạy test: đúng một test đỏ. Đổi thứ tự hai tham số trong một <code>assertEquals</code> đang đỏ rồi đọc thông báo trong report: "expected" và "but was" đổi chỗ, và bạn thấy vì sao thứ tự quan trọng.</p>
+
+  <h2>4. Lỗi thường gặp</h2>
+  <details class="error"><summary>Method d in android.util.Log not mocked</summary><p>Local test gọi API Android (ở đây là <code>Log.d</code>). Trên terminal chỉ thấy <code>java.lang.RuntimeException at …</code>; report ghi đầy đủ thông báo. Cách tốt nhất: tách logic khỏi Android. Nếu thật sự cần Android, chuyển sang <code>androidTest</code>.</p></details>
+  <details class="error"><summary>No tests found for given includes: [...](--tests filter)</summary><p>Mẫu sau <code>--tests</code> không khớp class hay hàm nào: gõ sai tên, hoặc file nằm nhầm trong <code>androidTest</code>/<code>main</code>. Dùng ngoặc kép quanh mẫu có dấu <code>*</code> để shell không tự diễn giải.</p></details>
+  <details class="error"><summary>Unresolved reference 'Test' / 'assertEquals'</summary><p>File đặt trong <code>src/main</code> (không thấy thư viện <code>testImplementation</code>), thiếu dependency, hoặc import nhầm. Với JUnit 4: <code>org.junit.Test</code> và <code>org.junit.Assert.assertEquals</code>.</p></details>
+  <details class="error"><summary>Sửa code rồi mà chạy test thấy không đổi gì (UP-TO-DATE)</summary><p>Gradle bỏ qua task khi đầu vào không đổi. Kiểm tra bạn đã lưu file và sửa đúng module; muốn ép chạy lại dùng <code>--rerun</code>.</p></details>
+  <details class="error"><summary>Test xanh dù code sai</summary><p>Thiếu assert, hoặc phần mong đợi được tính bằng chính hàm đang test (<code>assertEquals(f(x), f(x))</code>). Ghi giá trị mong đợi bằng tay, và làm test đỏ ít nhất một lần.</p></details>
+  <details class="error"><summary>Thông báo "expected X but was Y" bị ngược</summary><p>Đảo thứ tự tham số. Đúng là <code>assertEquals(mongĐợi, thựcTế)</code>.</p></details>
+
+  <h2>5. Bài tập</h2>
+  <div class="exercise"><div class="lv">Dễ</div><p>Viết test: tiêu đề toàn khoảng trắng nhưng nội dung có chữ thì hợp lệ. <b>Kiểm tra:</b> xanh; đổi <code>&amp;&amp;</code> thành <code>||</code> trong <code>validateNote</code> thì nó phải đỏ.</p>
+    <details><summary>Gợi ý</summary><p>Hàm trả về <code>null</code> khi hợp lệ.</p></details>
+    <details><summary>Lời giải</summary>
+<div class="code"><pre><code>
+@Test
+fun blankTitleWithContent_isValid() {
+    assertNull(validateNote(title = "   ", content = "Mua sữa"))
+}
+</code></pre></div>
+    </details></div>
+  <div class="exercise"><div class="lv">Trung bình</div><p>Test hai góc khuất của <code>NotesState</code> (bài 1.10): xóa id không tồn tại; và khôi phục khi danh sách đã ngắn hơn vị trí cũ. <b>Kiểm tra:</b> bỏ <code>coerceAtMost</code> trong <code>restore</code> thì test thứ hai phải đỏ.</p>
+    <details><summary>Gợi ý</summary><p>Xóa ghi chú cuối, rồi xóa nốt ghi chú đầu, rồi khôi phục cái xóa trước.</p></details>
+    <details><summary>Lời giải</summary>
+<div class="code"><pre><code>
+@Test
+fun delete_unknownId_returnsNullAndKeepsList() {
+    val first = Note(1, "Một", "")
+    val state = NotesState(listOf(first))
+
+    assertNull(state.delete(99))
+    assertEquals(listOf(first), state.notes)
+}
+
+@Test
+fun restore_whenListShrank_appendsAtEnd() {
+    val state = NotesState(listOf(Note(1, "A", ""), Note(2, "B", "")))
+    val b = state.delete(2)!!   // vị trí cũ là 1
+    state.delete(1)             // danh sách rỗng
+
+    state.restore(b)
+
+    assertEquals(listOf(2), state.notes.map { it.id })
+}
+</code></pre></div>
+    </details></div>
+  <div class="exercise"><div class="lv">Khó</div><p>Làm TDD: tìm nhiều từ. Gõ "android hoc" phải ra "Học Android" dù thứ tự khác; gõ "hoc ios" không ra gì; gõ toàn khoảng trắng ra tất cả. Viết ba test, thấy đỏ, rồi cài đặt.</p>
+    <details><summary>Gợi ý</summary><p>Tách từ khóa theo khoảng trắng; ghi chú khớp khi <b>mọi</b> từ đều xuất hiện trong tiêu đề hoặc nội dung.</p></details>
+    <details><summary>Lời giải</summary>
+<div class="code"><pre><code>
+@Test
+fun allWordsMatch_inAnyOrder() {
+    val study = Note(2, "Học Android", "Ôn state")
+
+    assertEquals(listOf(study), listOf(study).searchWords("android  hoc"))
+    assertTrue(listOf(study).searchWords("hoc ios").isEmpty())
+    assertEquals(listOf(study), listOf(study).searchWords("   "))
+}
+
+fun List&lt;Note&gt;.searchWords(query: String): List&lt;Note&gt; {
+    val words = query.foldAccents().split(Regex("\\s+")).filter { it.isNotEmpty() }
+    return filter { note -&gt;
+        val text = "${note.title} ${note.content}".foldAccents()
+        words.all { it in text }
+    }
+}
+</code></pre></div>
+      <p>Danh sách từ rỗng thì <code>all</code> trả về <code>true</code>, nên trường hợp toàn khoảng trắng tự đúng — nhưng chỉ có test mới giữ cho nó đúng khi ai đó viết lại hàm. Để thành ba test riêng nếu muốn tên lỗi rõ hơn.</p>
+    </details></div>
+
+  <h2>6. Tự kiểm tra</h2>
+  <ul class="checklist">
+    <li><label><input type="checkbox"> Tôi giải thích được regression là gì và test giúp thế nào.</label></li>
+    <li><label><input type="checkbox"> Tôi biết vì sao unit test nhiều hơn UI test.</label></li>
+    <li><label><input type="checkbox"> Tôi phân biệt được <code>src/test</code> và <code>src/androidTest</code>.</label></li>
+    <li><label><input type="checkbox"> Tôi viết được test theo AAA, có cả trường hợp biên.</label></li>
+    <li><label><input type="checkbox"> Tôi chạy test bằng Gradle và đọc được dòng lỗi lẫn report HTML.</label></li>
+    <li><label><input type="checkbox"> Tôi làm được một vòng đỏ → xanh.</label></li>
+  </ul>
+
+  <h2>Tổng kết Phần 1</h2>
+  <p>Từ biến và hàm Kotlin, bạn đã đi tới một app có nhiều màn hình, state tổ chức rõ và luật được test bảo vệ. Phần 2 bắt đầu với ViewModel, đưa <code>NotesState</code> ra khỏi giao diện.</p>
+
+  <div class="pager" id="pager"></div>
+</main>
+<script src="../assets/course.js"></script>
+</body>
+</html>

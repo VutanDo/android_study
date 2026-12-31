@@ -1,0 +1,751 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bài 2.7 · Hilt: Dependency Injection — Khóa học Android</title>
+<link rel="stylesheet" href="../assets/style.css">
+<style>
+figure.diagram svg text { font-family: var(--font); }
+.code .file { padding-right: 90px; }
+</style>
+</head>
+<body data-root="../" data-lesson="0207">
+<nav class="sidebar" id="sidebar"></nav>
+<main>
+  <div class="breadcrumb">Phần 2 · Trung cấp › Bài 7</div>
+  <h1>Hilt: Dependency Injection</h1>
+  <p class="lead">Ai tạo ra các object trong app, và làm sao thay được chúng khi test? Bạn tự lắp ráp bằng tay trước, rồi để Hilt làm việc đó và đọc được lỗi khi Hilt từ chối.</p>
+  <div class="meta"><span class="tag">Trung cấp</span><span class="tag">⏱ 150 phút</span></div>
+
+  <div class="goals">
+    <h3>🎯 Sau bài này bạn sẽ</h3>
+    <ul>
+      <li>Giải thích được dependency injection giải quyết vấn đề gì, bằng một ví dụ test được và một ví dụ không.</li>
+      <li>Tự viết được một container lắp ráp object bằng tay.</li>
+      <li>Dùng đúng <code>@Inject</code>, <code>@Binds</code>, <code>@Provides</code>, qualifier và <code>@HiltViewModel</code>.</li>
+      <li>Chọn được component và scope, hiểu <code>@Singleton</code> khác không scope ở đâu.</li>
+      <li>Đọc được thông báo lỗi biên dịch của Hilt và sửa đúng chỗ.</li>
+    </ul>
+  </div>
+
+  <h2>1. Khái niệm</h2>
+
+  <h3>Vấn đề: class tự tạo lấy thứ nó cần</h3>
+  <p>Một <b>dependency</b> (phần phụ thuộc) là bất cứ object nào mà một class cần để làm việc. ViewModel ở bài 2.1 cần một <code>TodoSaver</code>; ViewModel ở bài 2.4 cần DAO; DAO cần database; repository mạng ở bài 2.6 cần một <code>PostsApi</code> do Retrofit tạo. Câu hỏi của bài này rất cụ thể: <b>ai gọi constructor của những object đó?</b></p>
+  <p>Cách viết đầu tiên ai cũng thử là để class tự tạo:</p>
+<div class="code"><div class="file">Kotlin — cách khó test</div><pre><code>
+class CafeViewModel : ViewModel() {
+    private val repository = InMemoryOrderRepository(Clock.systemDefaultZone())
+    val greeting = PoliteGreeter().greet(LocalTime.now().hour)
+}
+</code></pre></div>
+  <p>Code chạy đúng, nhưng có ba chỗ đau, và chúng chỉ lộ ra khi app lớn lên.</p>
+  <p><b>Không test được.</b> Lời chào phụ thuộc giờ thật trên máy. Test viết lúc 8 giờ sáng sẽ đỏ lúc 8 giờ tối. Muốn kiểm tra "đặt món thì repository được gọi", bạn cũng không có cách nào chèn một repository ghi nhớ lời gọi vào, vì dòng <code>InMemoryOrderRepository(...)</code> nằm cứng bên trong. Ở bài 1.11 bạn đã thấy: thứ test được là thứ nhận đầu vào từ bên ngoài.</p>
+  <p><b>Không chia sẻ được.</b> Hai ViewModel tự tạo hai repository riêng. Món đặt ở màn hình này không xuất hiện ở màn hình kia, vì đó là hai danh sách khác nhau. Với Room thì tệ hơn: mỗi nơi tự mở một database, vừa tốn tài nguyên vừa dễ làm Flow không báo thay đổi cho nhau.</p>
+  <p><b>Đổi một chỗ, sửa nhiều chỗ.</b> Khi <code>InMemoryOrderRepository</code> cần thêm một tham số, mọi nơi từng gọi constructor đều phải sửa, kể cả những nơi chẳng quan tâm tham số đó là gì.</p>
+
+  <h3>Dependency injection: đưa vào thay vì tự tạo</h3>
+  <p><b>Dependency injection</b> (DI, tiêm phụ thuộc) nghe to tát nhưng ý chỉ có một câu: class không tự tạo thứ nó cần, mà <b>nhận</b> từ bên ngoài, thường là qua constructor.</p>
+<div class="code"><div class="file">Kotlin — nhận dependency</div><pre><code>
+class CafeViewModel(
+    private val repository: OrderRepository,   // interface, không phải class cụ thể
+    greeter: Greeter,
+    clock: Clock,
+) : ViewModel() {
+    val greeting = greeter.greet(LocalTime.now(clock).hour)
+}
+</code></pre></div>
+  <p>Giờ ViewModel chỉ khai báo "tôi cần một thứ lưu đơn, một người chào và một đồng hồ". Nó không biết và không cần biết chúng được tạo thế nào. Người gọi quyết định: app thật đưa đồng hồ thật, test đưa đồng hồ đứng yên. Hãy để ý kiểu của <code>repository</code> là <b>interface</b>: nếu nó là class cụ thể, bạn vẫn không thay được bằng bản giả.</p>
+<figure class="diagram">
+<svg viewBox="0 0 720 262" width="720" role="img" aria-label="Class tự tạo dependency thì không thay được; class nhận dependency thì app đưa bản thật, test đưa bản giả">
+<defs><marker id="f1-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8a93a6"/></marker></defs>
+<g font-family="sans-serif">
+<text x="10" y="22" text-anchor="start" font-size="13" fill="currentColor" font-weight="700">Tự tạo: gắn cứng</text>
+<rect x="10" y="36" width="170" height="52" rx="9" fill="#f6d5d0" stroke="#c0392b" stroke-width="2"/>
+<text x="95" y="67" text-anchor="middle" font-size="13" fill="#1d2330" font-weight="700">CafeViewModel</text>
+<path d="M180,62 L236,62" fill="none" stroke="#8a93a6" stroke-width="2" marker-end="url(#f1-a)"/>
+<text x="208" y="52" text-anchor="middle" font-size="12" fill="#8a93a6">tự new</text>
+<rect x="240" y="36" width="220" height="52" rx="9" fill="#eef0f4" stroke="#8a93a6" stroke-width="2"/>
+<text x="350" y="67" text-anchor="middle" font-size="13" fill="#1d2330" font-weight="700">InMemoryOrderRepository</text>
+<rect x="490" y="36" width="220" height="52" rx="9" fill="#eef0f4" stroke="#8a93a6" stroke-width="2"/>
+<text x="600" y="67" text-anchor="middle" font-size="13" fill="#1d2330" font-weight="700">Giờ thật của máy</text>
+<path d="M460,62 L486,62" fill="none" stroke="#8a93a6" stroke-width="2" marker-end="url(#f1-a)"/>
+<text x="10" y="122" text-anchor="start" font-size="13" fill="currentColor" font-weight="700">Nhận từ ngoài: thay được</text>
+<rect x="10" y="170" width="170" height="52" rx="9" fill="#cfe9dc" stroke="#2e7d5b" stroke-width="2"/>
+<text x="95" y="191" text-anchor="middle" font-size="13" fill="#1d2330" font-weight="700">CafeViewModel</text>
+<text x="95" y="211" text-anchor="middle" font-size="12" fill="#1d2330">chỉ biết interface</text>
+<rect x="330" y="135" width="200" height="50" rx="9" fill="#d6e4fb" stroke="#2f6fd6" stroke-width="2"/>
+<text x="430" y="155" text-anchor="middle" font-size="13" fill="#1d2330" font-weight="700">App</text>
+<text x="430" y="175" text-anchor="middle" font-size="12" fill="#1d2330">bản thật, giờ thật</text>
+<rect x="330" y="200" width="200" height="50" rx="9" fill="#f8e6c4" stroke="#b7791f" stroke-width="2"/>
+<text x="430" y="220" text-anchor="middle" font-size="13" fill="#1d2330" font-weight="700">Test</text>
+<text x="430" y="240" text-anchor="middle" font-size="12" fill="#1d2330">fake, giờ đứng yên</text>
+<path d="M330,160 L184,188" fill="none" stroke="#8a93a6" stroke-width="2" marker-end="url(#f1-a)"/>
+<path d="M330,225 L184,205" fill="none" stroke="#8a93a6" stroke-width="2" marker-end="url(#f1-a)"/>
+<text x="255" y="160" text-anchor="middle" font-size="12" fill="#8a93a6">đưa vào</text>
+</g>
+</svg>
+<figcaption><b>Hình 1.</b> Cùng một ViewModel: khi nó nhận dependency từ ngoài, người gọi quyết định dùng bản nào.</figcaption>
+</figure>
+  <div class="callout info"><span class="title">💡 Ghi nhớ</span>DI là một cách viết code, không phải một thư viện. Truyền tham số vào constructor đã là DI. Hilt chỉ giúp bạn khỏi phải tự viết phần lắp ráp.</div>
+
+  <h3>DI thủ công: một chỗ biết cách lắp ráp</h3>
+  <p>Đẩy việc tạo object ra khỏi class thì vẫn phải có ai tạo. Nếu để mỗi màn hình tự làm, bạn chỉ chuyển vấn đề đi chỗ khác. Cách gọn là gom vào <b>một</b> class, thường gọi là <b>container</b>:</p>
+<div class="code" data-src="course/p2/cafe/ManualDi.kt#container"><div class="file">cafe/ManualDi.kt</div><pre><code>
+/**
+ * DI thủ công: một chỗ duy nhất biết cách lắp ráp các object.
+ * [clock] là tham số để test có thể đưa đồng hồ đứng yên vào.
+ */
+class ManualCafeContainer(private val clock: Clock = Clock.systemDefaultZone()) {
+
+    // by lazy: tạo khi cần lần đầu, sau đó dùng lại -&gt; cả app chung một repository.
+    val orderRepository: OrderRepository by lazy { InMemoryOrderRepository(clock) }
+
+    // Hàm: mỗi lần gọi trả về một object mới.
+    fun cafeViewModel() = CafeViewModel(orderRepository, PoliteGreeter(), clock)
+}
+</code></pre></div>
+  <p>Hai từ khóa trong đoạn này mang toàn bộ ý nghĩa về vòng đời. <code>by lazy</code> tạo object ở lần hỏi đầu tiên rồi giữ lại, nên mọi người dùng chung một repository. Hàm <code>cafeViewModel()</code> thì mỗi lần gọi trả về một object mới. Nhớ cặp này: khi sang Hilt, chúng trở thành "có scope" và "không scope".</p>
+  <p>Container phải sống lâu bằng những object nó giữ. Trong app thật nó là một thuộc tính của class <code>Application</code>, object sống suốt process (bài 2.4 và 2.6 đã đụng tới <code>Context</code> của ứng dụng). ViewModel không thể gọi constructor trực tiếp từ composable, vì làm thế mỗi lần recomposition lại có ViewModel mới; bạn đưa "công thức" cho hàm <code>viewModel</code>:</p>
+<div class="code" data-src="course/p2/cafe/CafeScreens.kt#manual_demo"><div class="file">cafe/CafeScreens.kt</div><pre><code>
+@Composable
+fun ManualCafeDemo() {
+    // Lambda này là "công thức" để tạo ViewModel; chỉ chạy khi ViewModel chưa tồn tại.
+    val viewModel: CafeViewModel = viewModel(key = "lesson0207-manual") {
+        manualContainer.cafeViewModel()
+    }
+    CafeRoute("DI thủ công", "Lắp bằng tay trong ManualCafeContainer", viewModel)
+}
+</code></pre></div>
+  <p>Cách này hoàn toàn dùng được cho app nhỏ, và bạn nên biết nó để hiểu Hilt đang làm hộ cái gì. Nó mệt dần khi đồ thị lớn: mỗi class mới phải thêm dòng lắp ráp, thứ tự khai báo phải đúng, muốn object sống theo một màn hình hay một phiên đăng nhập thì bạn tự viết thêm container con và nhớ hủy chúng đúng lúc.</p>
+
+  <h3>Hilt: máy viết container cho bạn</h3>
+  <p><b>Hilt</b> là thư viện DI của Google dành cho Android, xây trên <b>Dagger</b>. Bạn không viết container; bạn đánh dấu bằng annotation "class này tạo thế nào", "interface này dùng bản nào". Lúc biên dịch, Hilt đọc các dấu đó, dựng ra <b>đồ thị dependency</b> (dependency graph: object nào cần object nào) và <b>sinh ra code</b> container. Lúc chạy không có phép thuật hay reflection dò tìm: chỉ là các lời gọi constructor bình thường trong file được sinh ra.</p>
+<figure class="diagram">
+<svg viewBox="0 0 720 310" width="720" role="img" aria-label="Đồ thị dependency của quán cà phê: CafeViewModel cần OrderRepository, Greeter và Clock; repository cũng cần Clock">
+<defs><marker id="f2-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8a93a6"/></marker></defs>
+<g font-family="sans-serif">
+<rect x="270" y="10" width="180" height="52" rx="9" fill="#cfe9dc" stroke="#2e7d5b" stroke-width="2"/>
+<text x="360" y="31" text-anchor="middle" font-size="13" fill="#1d2330" font-weight="700">CafeViewModel</text>
+<text x="360" y="51" text-anchor="middle" font-size="12" fill="#1d2330">@Inject constructor</text>
+<rect x="20" y="110" width="190" height="52" rx="9" fill="#d6e4fb" stroke="#2f6fd6" stroke-width="2"/>
+<text x="115" y="131" text-anchor="middle" font-size="13" fill="#1d2330" font-weight="700">OrderRepository</text>
+<text x="115" y="151" text-anchor="middle" font-size="12" fill="#1d2330">interface</text>
+<rect x="265" y="110" width="190" height="52" rx="9" fill="#d6e4fb" stroke="#2f6fd6" stroke-width="2"/>
+<text x="360" y="131" text-anchor="middle" font-size="13" fill="#1d2330" font-weight="700">@PoliteStyle Greeter</text>
+<text x="360" y="151" text-anchor="middle" font-size="12" fill="#1d2330">interface</text>
+<rect x="510" y="110" width="190" height="52" rx="9" fill="#f8e6c4" stroke="#b7791f" stroke-width="2"/>
+<text x="605" y="131" text-anchor="middle" font-size="13" fill="#1d2330" font-weight="700">@Lesson0207Clock</text>
+<text x="605" y="151" text-anchor="middle" font-size="12" fill="#1d2330">java.time.Clock</text>
+<path d="M300,62 L120,106" fill="none" stroke="#8a93a6" stroke-width="2" marker-end="url(#f2-a)"/>
+<path d="M360,62 L360,106" fill="none" stroke="#8a93a6" stroke-width="2" marker-end="url(#f2-a)"/>
+<path d="M420,62 L600,106" fill="none" stroke="#8a93a6" stroke-width="2" marker-end="url(#f2-a)"/>
+<rect x="20" y="215" width="190" height="52" rx="9" fill="#eef0f4" stroke="#8a93a6" stroke-width="2"/>
+<text x="115" y="236" text-anchor="middle" font-size="13" fill="#1d2330" font-weight="700">InMemoryOrderRepository</text>
+<text x="115" y="256" text-anchor="middle" font-size="12" fill="#1d2330">@Inject constructor</text>
+<rect x="265" y="215" width="190" height="52" rx="9" fill="#eef0f4" stroke="#8a93a6" stroke-width="2"/>
+<text x="360" y="236" text-anchor="middle" font-size="13" fill="#1d2330" font-weight="700">PoliteGreeter</text>
+<text x="360" y="256" text-anchor="middle" font-size="12" fill="#1d2330">@Inject constructor</text>
+<rect x="510" y="215" width="190" height="52" rx="9" fill="#eef0f4" stroke="#8a93a6" stroke-width="2"/>
+<text x="605" y="236" text-anchor="middle" font-size="13" fill="#1d2330" font-weight="700">provideClock()</text>
+<text x="605" y="256" text-anchor="middle" font-size="12" fill="#1d2330">@Provides</text>
+<path d="M115,162 L115,211" fill="none" stroke="#8a93a6" stroke-width="2" marker-end="url(#f2-a)"/>
+<text x="125" y="192" text-anchor="start" font-size="12" fill="#8a93a6">@Binds</text>
+<path d="M360,162 L360,211" fill="none" stroke="#8a93a6" stroke-width="2" marker-end="url(#f2-a)"/>
+<text x="370" y="192" text-anchor="start" font-size="12" fill="#8a93a6">@Binds</text>
+<path d="M605,162 L605,211" fill="none" stroke="#8a93a6" stroke-width="2" marker-end="url(#f2-a)"/>
+<text x="615" y="192" text-anchor="start" font-size="12" fill="#8a93a6">tạo bởi</text>
+<path d="M115,267 L115,286 L482,286 L482,136 L506,136" fill="none" stroke="#8a93a6" stroke-width="2" stroke-dasharray="6 4" marker-end="url(#f2-a)"/>
+<text x="300" y="303" text-anchor="middle" font-size="12" fill="#8a93a6">repository cũng cần Clock</text>
+</g>
+</svg>
+<figcaption><b>Hình 2.</b> Hilt đi theo các mũi tên từ nơi cần tới lá; mỗi ô phải có đúng một công thức.</figcaption>
+</figure>
+  <p>Điểm khác lớn nhất so với tự làm: <b>đồ thị được kiểm tra lúc biên dịch</b>. Thiếu một mảnh, khai hai mảnh cho cùng một chỗ, hay hai class cần lẫn nhau, thì app không build được. Bạn đổi một số lỗi lúc chạy lấy lỗi lúc build, kèm thông báo dài. Phần "Lỗi thường gặp" sẽ tập đọc chúng.</p>
+<figure class="diagram">
+<svg viewBox="0 0 720 200" width="720" role="img" aria-label="Lúc build: KSP đọc annotation và sinh factory, Dagger ráp và kiểm tra đồ thị, thiếu mảnh thì build dừng">
+<defs><marker id="f3-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8a93a6"/></marker></defs>
+<g font-family="sans-serif">
+<rect x="10" y="30" width="150" height="60" rx="9" fill="#eef0f4" stroke="#8a93a6" stroke-width="2"/>
+<text x="85" y="55" text-anchor="middle" font-size="13" fill="#1d2330" font-weight="700">Code của bạn</text>
+<text x="85" y="75" text-anchor="middle" font-size="12" fill="#1d2330">+ annotation</text>
+<rect x="195" y="30" width="150" height="60" rx="9" fill="#d6e4fb" stroke="#2f6fd6" stroke-width="2"/>
+<text x="270" y="55" text-anchor="middle" font-size="13" fill="#1d2330" font-weight="700">KSP</text>
+<text x="270" y="75" text-anchor="middle" font-size="12" fill="#1d2330">sinh factory, module</text>
+<rect x="380" y="30" width="150" height="60" rx="9" fill="#f8e6c4" stroke="#b7791f" stroke-width="2"/>
+<text x="455" y="55" text-anchor="middle" font-size="13" fill="#1d2330" font-weight="700">Dagger (javac)</text>
+<text x="455" y="75" text-anchor="middle" font-size="12" fill="#1d2330">ráp + kiểm tra đồ thị</text>
+<rect x="565" y="30" width="145" height="60" rx="9" fill="#cfe9dc" stroke="#2e7d5b" stroke-width="2"/>
+<text x="637.5" y="55" text-anchor="middle" font-size="13" fill="#1d2330" font-weight="700">APK</text>
+<text x="637.5" y="75" text-anchor="middle" font-size="12" fill="#1d2330">chỉ là lời gọi thường</text>
+<path d="M160,60 L192,60" fill="none" stroke="#8a93a6" stroke-width="2" marker-end="url(#f3-a)"/>
+<path d="M345,60 L377,60" fill="none" stroke="#8a93a6" stroke-width="2" marker-end="url(#f3-a)"/>
+<path d="M530,60 L562,60" fill="none" stroke="#8a93a6" stroke-width="2" marker-end="url(#f3-a)"/>
+<path d="M455,90 L455,135" fill="none" stroke="#8a93a6" stroke-width="2" marker-end="url(#f3-a)"/>
+<rect x="330" y="138" width="250" height="48" rx="9" fill="#f6d5d0" stroke="#c0392b" stroke-width="2"/>
+<text x="455" y="157" text-anchor="middle" font-size="13" fill="#1d2330" font-weight="700">Lỗi biên dịch</text>
+<text x="455" y="177" text-anchor="middle" font-size="12" fill="#1d2330">thiếu, trùng, vòng, sai scope</text>
+</g>
+</svg>
+<figcaption><b>Hình 3.</b> Đồ thị được kiểm tra trước khi app tồn tại, nên lỗi lắp ráp không tới tay người dùng.</figcaption>
+</figure>
+
+  <h3>Cấu hình: plugin, KSP và một dòng dễ quên</h3>
+  <p>Project khóa học đã cấu hình sẵn. Để tự làm ở project khác, bạn cần ba thứ: plugin Gradle của Hilt, thư viện <code>hilt-android</code>, và trình biên dịch <code>hilt-compiler</code> chạy qua <b>KSP</b> (Kotlin Symbol Processing, công cụ sinh code từ annotation, bạn đã gặp với Room ở bài 2.4). Phiên bản nằm trong <code>gradle/libs.versions.toml</code>.</p>
+<div class="code"><div class="file">app/build.gradle.kts (trích)</div><pre><code>
+plugins {
+    alias(libs.plugins.ksp)
+    alias(libs.plugins.hilt)
+}
+
+dependencies {
+    implementation(libs.hilt.android)
+    ksp(libs.hilt.compiler)
+    // Hilt 2.61 mang kotlin-metadata-jvm chỉ đọc tới Kotlin 2.4; ép bản khớp Kotlin của project.
+    ksp(libs.kotlin.metadata.jvm)
+    implementation(libs.androidx.hilt.navigation.compose) // hiltViewModel(), kéo theo hilt-lifecycle-viewmodel-compose
+}
+</code></pre></div>
+  <p>Dòng <code>kotlin.metadata.jvm</code> không phải thứ mọi project cần. File class do Kotlin biên dịch có kèm <b>metadata</b> mô tả cấu trúc Kotlin, và Hilt dùng một thư viện để đọc nó. Project này dùng Kotlin 2.5.0, mới hơn mức thư viện đi kèm Hilt 2.61 hiểu được, nên phải ép bản mới hơn. Bỏ dòng đó đi rồi build lại, đây là lỗi thật:</p>
+<div class="code terminal"><div class="file">Output — bỏ ksp(libs.kotlin.metadata.jvm)</div><pre><code>
+error: [Hilt] Provided Metadata instance has version 2.5.0, while maximum supported version is 2.4.0. To support newer versions, update the kotlin-metadata-jvm library.
+</code></pre></div>
+  <p>Khi bạn nâng Kotlin, giữ dòng này khớp theo. Khi Hilt ra bản hiểu Kotlin mới hơn, nó thành thừa.</p>
+
+  <h3>Hai annotation để bật Hilt</h3>
+  <p><code>@HiltAndroidApp</code> đặt trên class <code>Application</code> làm Hilt sinh container gốc, sống cùng process. Class đó phải được khai trong manifest bằng <code>android:name</code>, nếu không Android vẫn dùng <code>Application</code> mặc định và Hilt không bao giờ được khởi động. <code>@AndroidEntryPoint</code> đặt trên Activity, Fragment, Service hay BroadcastReceiver để Hilt có thể đưa dependency vào đó. Đây là hai class có sẵn trong app khóa học:</p>
+<div class="code"><div class="file">CourseApplication.kt và MainActivity.kt (rút gọn)</div><pre><code>
+@HiltAndroidApp
+class CourseApplication : Application(), Configuration.Provider {   // phần WorkManager: bài 2.8
+    …
+}
+
+@AndroidEntryPoint
+class MainActivity : FragmentActivity() { … }
+</code></pre></div>
+  <p>Vì sao Activity cần annotation riêng mà không tạo bằng constructor như ViewModel? Vì <b>Android</b> tạo Activity, không phải bạn hay Hilt. Hilt không chèn được tham số vào constructor đó. Thay vào đó, trong <code>onCreate</code> nó gán các thuộc tính đánh dấu <code>@Inject lateinit var</code> (gọi là field injection). <code>CourseApplication</code> dùng đúng kiểu này để nhận <code>workerFactory</code>. Quy tắc: class của bạn thì dùng constructor injection; chỉ dùng field injection cho class do hệ thống tạo.</p>
+
+  <h3>@Inject constructor: công thức ngắn nhất</h3>
+  <p>Đặt <code>@Inject</code> trước constructor tức là nói với Hilt: "cần kiểu này thì gọi constructor này; các tham số thì tự tìm trong đồ thị". Hilt đi đệ quy: <code>CafeViewModel</code> cần <code>OrderRepository</code>, cái đó cần <code>Clock</code>, cứ thế tới lá.</p>
+<div class="code" data-src="course/p2/cafe/CafeDomain.kt#repository"><div class="file">cafe/CafeDomain.kt — repository</div><pre><code>
+data class CoffeeOrder(val id: Int, val drink: String, val time: LocalTime)
+
+/** Phần còn lại của app chỉ biết interface này, không biết dữ liệu nằm ở đâu. */
+interface OrderRepository {
+    val orders: StateFlow&lt;List&lt;CoffeeOrder&gt;&gt;
+    fun add(drink: String)
+}
+
+/** @Inject constructor: "muốn tạo class này, gọi constructor này và đưa cho nó một Clock". */
+class InMemoryOrderRepository @Inject constructor(
+    @Lesson0207Clock private val clock: Clock,
+) : OrderRepository {
+
+    private val _orders = MutableStateFlow(
+        listOf(
+            CoffeeOrder(1, "Cà phê sữa đá", LocalTime.of(8, 15)),
+            CoffeeOrder(2, "Bạc xỉu", LocalTime.of(8, 20)),
+        ),
+    )
+    override val orders: StateFlow&lt;List&lt;CoffeeOrder&gt;&gt; = _orders.asStateFlow()
+
+    override fun add(drink: String) {
+        val now = LocalTime.now(clock).truncatedTo(ChronoUnit.MINUTES)
+        _orders.update { it + CoffeeOrder(id = it.size + 1, drink = drink, time = now) }
+    }
+}
+</code></pre></div>
+  <p>Class vẫn là class Kotlin bình thường. Annotation không cản bạn tự gọi <code>InMemoryOrderRepository(clock)</code>, và container thủ công phía trên đang làm đúng như vậy.</p>
+
+  <h3>Module: khi không thể đặt @Inject</h3>
+  <p>Có hai trường hợp <code>@Inject</code> không đủ. Một: Hilt thấy kiểu <code>OrderRepository</code> là interface, không biết chọn class nào. Hai: class không phải của bạn (<code>Clock</code>, <code>Retrofit</code>, <code>OkHttpClient</code>, database Room) nên bạn không sửa được constructor, hoặc phải gọi builder mới tạo được. Lúc đó bạn viết <b>module</b>: class chứa các hướng dẫn tạo object.</p>
+<div class="code" data-src="course/p2/cafe/CafeModule.kt#module"><div class="file">cafe/CafeModule.kt</div><pre><code>
+@Module
+@InstallIn(SingletonComponent::class)
+abstract class CafeModule {
+
+    // @Binds: "ai xin OrderRepository thì đưa InMemoryOrderRepository".
+    @Binds
+    @Singleton
+    abstract fun bindOrderRepository(impl: InMemoryOrderRepository): OrderRepository
+
+    @Binds
+    @PoliteStyle
+    abstract fun bindPoliteGreeter(impl: PoliteGreeter): Greeter
+
+    @Binds
+    @CasualStyle
+    abstract fun bindCasualGreeter(impl: CasualGreeter): Greeter
+
+    companion object {
+        // @Provides: Clock là class của Java, ta không thể thêm @Inject vào constructor của nó.
+        @Provides
+        @Lesson0207Clock
+        fun provideClock(): Clock = Clock.systemDefaultZone()
+    }
+}
+</code></pre></div>
+  <p><code>@Binds</code> là hàm <code>abstract</code> không có thân: tham số là bản cài đặt, kiểu trả về là kiểu được xin. Nó chỉ khai một quy tắc đổi tên, nên Dagger không phải sinh thêm lời gọi hàm nào. <code>@Provides</code> là hàm có thân, chạy thật để tạo object; tham số của nó (nếu có) cũng được Hilt lấy từ đồ thị. Trong một module <code>abstract class</code>, các hàm <code>@Provides</code> đặt trong <code>companion object</code> để gọi được mà không cần tạo module.</p>
+  <table>
+    <tr><th>Bạn có</th><th>Dùng</th></tr>
+    <tr><td>Class của bạn, tạo bằng constructor</td><td><code>@Inject constructor</code>, không cần module</td></tr>
+    <tr><td>Interface và một class của bạn cài đặt nó</td><td><code>@Binds</code></td></tr>
+    <tr><td>Class của thư viện, hoặc cần builder</td><td><code>@Provides</code></td></tr>
+  </table>
+  <p><code>@InstallIn(SingletonComponent::class)</code> trả lời câu "hướng dẫn này nằm trong container nào", phần scope bên dưới giải thích. Thiếu nó, Hilt dừng ngay lúc build.</p>
+
+  <h3>Qualifier: hai thứ cùng một kiểu</h3>
+  <p>Đồ thị Hilt tìm object theo <b>kiểu</b>. Với hai cách chào cùng kiểu <code>Greeter</code>, kiểu không đủ để phân biệt. <b>Qualifier</b> là annotation do bạn định nghĩa, dán thêm vào kiểu thành một "địa chỉ" đầy đủ: <code>@PoliteStyle Greeter</code> và <code>@CasualStyle Greeter</code> là hai ô khác nhau.</p>
+<div class="code" data-src="course/p2/cafe/CafeDomain.kt#qualifiers"><div class="file">cafe/CafeDomain.kt — qualifier</div><pre><code>
+/** Đồng hồ riêng của bài này: java.time.Clock là kiểu chung nên phải có qualifier. */
+@Qualifier
+@Retention(AnnotationRetention.BINARY)
+annotation class Lesson0207Clock
+
+/** Hai cách chào cùng cài đặt interface Greeter; qualifier nói ta muốn cái nào. */
+@Qualifier
+@Retention(AnnotationRetention.BINARY)
+annotation class PoliteStyle
+
+@Qualifier
+@Retention(AnnotationRetention.BINARY)
+annotation class CasualStyle
+</code></pre></div>
+<div class="code" data-src="course/p2/cafe/CafeDomain.kt#greeter"><div class="file">cafe/CafeDomain.kt — hai bản cài đặt</div><pre><code>
+interface Greeter {
+    fun greet(hour: Int): String
+}
+
+fun partOfDay(hour: Int): String = when (hour) {
+    in 5..10 -&gt; "buổi sáng"
+    in 11..13 -&gt; "buổi trưa"
+    in 14..17 -&gt; "buổi chiều"
+    else -&gt; "buổi tối"
+}
+
+class PoliteGreeter @Inject constructor() : Greeter {
+    override fun greet(hour: Int) = "Chào ${partOfDay(hour)}, quý khách!"
+}
+
+class CasualGreeter @Inject constructor() : Greeter {
+    override fun greet(hour: Int) = "Ê, ${partOfDay(hour)} vui nha!"
+}
+</code></pre></div>
+  <p>Qualifier còn cần cho các kiểu quá chung. Một app có thể có vài <code>Clock</code>, <code>String</code>, <code>CoroutineDispatcher</code> hay <code>OkHttpClient</code> với ý nghĩa khác nhau. Khai một binding trần cho chúng là gài bẫy: người sau thêm binding thứ hai sẽ bị lỗi trùng, hoặc tệ hơn là dùng nhầm cấu hình của bạn mà không biết. Trong app khóa học, nơi nhiều bài dùng chung một đồ thị, đây là quy tắc bắt buộc. Hilt cũng có sẵn hai qualifier <code>@ApplicationContext</code> và <code>@ActivityContext</code>, để bạn xin <code>Context</code> mà phải nói rõ loại nào (bài 2.8 sẽ dùng).</p>
+
+  <h3>ViewModel: @HiltViewModel và hiltViewModel()</h3>
+<div class="code" data-src="course/p2/cafe/CafeViewModel.kt#viewmodel"><div class="file">cafe/CafeViewModel.kt</div><pre><code>
+@HiltViewModel
+class CafeViewModel @Inject constructor(
+    private val repository: OrderRepository,
+    @PoliteStyle greeter: Greeter,
+    @Lesson0207Clock clock: Clock,
+) : ViewModel() {
+
+    val greeting: String = greeter.greet(LocalTime.now(clock).hour)
+    val orders: StateFlow&lt;List&lt;CoffeeOrder&gt;&gt; = repository.orders
+
+    fun order(drink: String) = repository.add(drink)
+}
+</code></pre></div>
+<div class="code" data-src="course/p2/cafe/CafeScreens.kt#hilt_demo"><div class="file">cafe/CafeScreens.kt</div><pre><code>
+@Composable
+fun HiltCafeDemo(viewModel: CafeViewModel = hiltViewModel()) {
+    CafeRoute("Hilt", "Hilt tự tạo CafeViewModel và các dependency", viewModel)
+}
+</code></pre></div>
+  <p>So với bản thủ công, phần "công thức" biến mất. <code>hiltViewModel()</code> vẫn làm đúng việc <code>viewModel()</code> làm ở bài 2.1: tìm ViewModel đã có trong <b>ViewModelStoreOwner</b> hiện tại (Activity, hoặc một entry trong back stack của Navigation), chưa có mới tạo. Khác ở chỗ khi tạo, nó dùng factory do Hilt sinh, nên constructor có tham số vẫn được. Xoay màn hình vẫn trả về instance cũ.</p>
+  <div class="callout warn"><span class="title">⚠️ Import nào?</span>Từ androidx.hilt 1.3.0, hàm nằm ở <code>androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel</code>. Bản ở <code>androidx.hilt.navigation.compose</code> đã deprecated, dù nhiều bài viết trên mạng còn dùng.</div>
+  <p>Cần <code>SavedStateHandle</code> (bài 2.1) thì chỉ việc thêm nó vào constructor: Hilt có sẵn binding này cho mọi ViewModel. Một chi tiết hay bị hiểu lầm: <code>CafeViewModel</code> không cần và không nên được xin bằng <code>@Inject</code> ở nơi khác. ViewModel luôn phải lấy qua <code>hiltViewModel()</code> để đúng vòng đời.</p>
+
+  <h3>Component và scope: object sống bao lâu, ai dùng chung</h3>
+  <p>Container thủ công của bạn có <code>by lazy</code> (dùng chung) và hàm (tạo mới). Hilt cũng vậy, nhưng có nhiều tầng container, gọi là <b>component</b>, mỗi tầng gắn với vòng đời của một thứ trong Android.</p>
+<figure class="diagram">
+<svg viewBox="0 0 720 330" width="720" role="img" aria-label="Cây component: SingletonComponent ở gốc, ActivityRetainedComponent bên dưới, rồi ViewModelComponent và ActivityComponent">
+<defs><marker id="f4-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8a93a6"/></marker></defs>
+<g font-family="sans-serif">
+<rect x="230" y="10" width="260" height="52" rx="9" fill="#cfe9dc" stroke="#2e7d5b" stroke-width="2"/>
+<text x="360" y="31" text-anchor="middle" font-size="13" fill="#1d2330" font-weight="700">SingletonComponent</text>
+<text x="360" y="51" text-anchor="middle" font-size="12" fill="#1d2330">@Singleton · sống cùng process</text>
+<rect x="230" y="105" width="260" height="52" rx="9" fill="#d6e4fb" stroke="#2f6fd6" stroke-width="2"/>
+<text x="360" y="126" text-anchor="middle" font-size="13" fill="#1d2330" font-weight="700">ActivityRetainedComponent</text>
+<text x="360" y="146" text-anchor="middle" font-size="12" fill="#1d2330">qua được xoay màn hình</text>
+<rect x="60" y="200" width="260" height="52" rx="9" fill="#f8e6c4" stroke="#b7791f" stroke-width="2"/>
+<text x="190" y="221" text-anchor="middle" font-size="13" fill="#1d2330" font-weight="700">ViewModelComponent</text>
+<text x="190" y="241" text-anchor="middle" font-size="12" fill="#1d2330">mỗi ViewModel một cái</text>
+<rect x="400" y="200" width="260" height="52" rx="9" fill="#eef0f4" stroke="#8a93a6" stroke-width="2"/>
+<text x="530" y="221" text-anchor="middle" font-size="13" fill="#1d2330" font-weight="700">ActivityComponent</text>
+<text x="530" y="241" text-anchor="middle" font-size="12" fill="#1d2330">mỗi instance Activity một cái</text>
+<rect x="400" y="275" width="260" height="45" rx="9" fill="#eef0f4" stroke="#8a93a6" stroke-width="2"/>
+<text x="530" y="302.5" text-anchor="middle" font-size="13" fill="#1d2330" font-weight="700">Fragment / View…</text>
+<path d="M360,62 L360,101" fill="none" stroke="#8a93a6" stroke-width="2" marker-end="url(#f4-a)"/>
+<path d="M300,157 L195,196" fill="none" stroke="#8a93a6" stroke-width="2" marker-end="url(#f4-a)"/>
+<path d="M420,157 L525,196" fill="none" stroke="#8a93a6" stroke-width="2" marker-end="url(#f4-a)"/>
+<path d="M530,252 L530,271" fill="none" stroke="#8a93a6" stroke-width="2" marker-end="url(#f4-a)"/>
+<text x="20" y="40" text-anchor="start" font-size="12" fill="#8a93a6">con dùng được</text>
+<text x="20" y="58" text-anchor="start" font-size="12" fill="#8a93a6">đồ của cha,</text>
+<text x="20" y="76" text-anchor="start" font-size="12" fill="#8a93a6">cha không dùng</text>
+<text x="20" y="94" text-anchor="start" font-size="12" fill="#8a93a6">được của con</text>
+</g>
+</svg>
+<figcaption><b>Hình 4.</b> Mũi tên đi từ cha xuống con; quyền dùng object đi theo chiều ngược lại, từ con lên cha.</figcaption>
+</figure>
+  <table>
+    <tr><th>Component</th><th>Scope</th><th>Được tạo và hủy theo</th></tr>
+    <tr><td><code>SingletonComponent</code></td><td><code>@Singleton</code></td><td>Process của app</td></tr>
+    <tr><td><code>ActivityRetainedComponent</code></td><td><code>@ActivityRetainedScoped</code></td><td>Activity, nhưng sống qua xoay màn hình</td></tr>
+    <tr><td><code>ViewModelComponent</code></td><td><code>@ViewModelScoped</code></td><td>Từng ViewModel</td></tr>
+    <tr><td><code>ActivityComponent</code></td><td><code>@ActivityScoped</code></td><td>Từng instance Activity (xoay là mới)</td></tr>
+  </table>
+  <p>Còn có component cho Fragment, View và Service; bạn sẽ ít dùng trong app Compose một Activity. Hai luật cần nhớ:</p>
+  <p><b>Luật nhìn thấy.</b> Component con dùng được mọi thứ của cha, không có chiều ngược lại. ViewModel xin được repository singleton. Một object singleton không xin được thứ chỉ tồn tại theo ViewModel: nó sống lâu hơn, lấy thứ sống ngắn thì sau đó đang giữ một object đã hết đời (hay một object không biết của ViewModel nào).</p>
+  <p><b>Luật scope.</b> Không ghi scope thì <b>mỗi lần được xin là một object mới</b>. Ghi scope thì trong một instance component chỉ có một object. <code>@InstallIn</code> không tạo scope: module cài vào <code>SingletonComponent</code> mà hàm không có <code>@Singleton</code> vẫn tạo mới mỗi lần, như <code>bindPoliteGreeter</code> ở trên. Đây là hiểu lầm phổ biến nhất về Hilt.</p>
+  <p>Demo <code>0207-scopes</code> cho bạn thấy tận mắt. Mỗi tracker lấy một số thứ tự lúc được tạo, và một ViewModel xin mỗi loại hai lần:</p>
+<div class="code" data-src="course/p2/cafe/Scopes.kt#trackers"><div class="file">cafe/Scopes.kt</div><pre><code>
+private val nextNumber = AtomicInteger()
+
+/** Mỗi object nhận một số riêng lúc được tạo: cùng số nghĩa là cùng object. */
+abstract class Numbered {
+    val number: Int = nextNumber.incrementAndGet()
+}
+
+@Singleton
+class AppTracker @Inject constructor() : Numbered()
+
+@ActivityRetainedScoped
+class ActivityTracker @Inject constructor() : Numbered()
+
+@ViewModelScoped
+class ScreenTracker @Inject constructor() : Numbered()
+
+class UnscopedTracker @Inject constructor() : Numbered()
+
+/** Xin mỗi loại HAI lần để xem Hilt đưa lại object cũ hay tạo mới. */
+@HiltViewModel
+class ScopeViewModel @Inject constructor(
+    app1: AppTracker, app2: AppTracker,
+    activity1: ActivityTracker, activity2: ActivityTracker,
+    screen1: ScreenTracker, screen2: ScreenTracker,
+    plain1: UnscopedTracker, plain2: UnscopedTracker,
+) : ViewModel() {
+    val rows: List&lt;Pair&lt;String, String&gt;&gt; = listOf(
+        "@Singleton" to "#${app1.number} và #${app2.number}",
+        "@ActivityRetainedScoped" to "#${activity1.number} và #${activity2.number}",
+        "@ViewModelScoped" to "#${screen1.number} và #${screen2.number}",
+        "Không scope" to "#${plain1.number} và #${plain2.number}",
+    )
+}
+</code></pre></div>
+<figure class="diagram">
+<svg viewBox="0 0 720 300" width="720" role="img" aria-label="Hai ViewModel xin object: singleton chung một, ViewModelScoped mỗi ViewModel một, không scope mỗi lần một">
+<defs><marker id="f5-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8a93a6"/></marker></defs>
+<g font-family="sans-serif">
+<text x="250" y="22" text-anchor="middle" font-size="13" fill="currentColor" font-weight="700">ViewModel A (xin 2 lần)</text>
+<text x="540" y="22" text-anchor="middle" font-size="13" fill="currentColor" font-weight="700">ViewModel B (xin 2 lần)</text>
+<text x="10" y="75" text-anchor="start" font-size="12" fill="currentColor" font-weight="700">@Singleton</text>
+<text x="10" y="155" text-anchor="start" font-size="12" fill="currentColor" font-weight="700">@ViewModelScoped</text>
+<text x="10" y="235" text-anchor="start" font-size="12" fill="currentColor" font-weight="700">không scope</text>
+<rect x="150" y="45" width="490" height="50" rx="9" fill="#cfe9dc" stroke="#2e7d5b" stroke-width="2"/>
+<text x="395" y="75" text-anchor="middle" font-size="13" fill="#1d2330" font-weight="700">một AppTracker cho cả bốn lần xin</text>
+<rect x="150" y="125" width="200" height="50" rx="9" fill="#d6e4fb" stroke="#2f6fd6" stroke-width="2"/>
+<text x="250" y="145" text-anchor="middle" font-size="13" fill="#1d2330" font-weight="700">ScreenTracker #a</text>
+<text x="250" y="165" text-anchor="middle" font-size="12" fill="#1d2330">cả hai lần</text>
+<rect x="440" y="125" width="200" height="50" rx="9" fill="#d6e4fb" stroke="#2f6fd6" stroke-width="2"/>
+<text x="540" y="145" text-anchor="middle" font-size="13" fill="#1d2330" font-weight="700">ScreenTracker #b</text>
+<text x="540" y="165" text-anchor="middle" font-size="12" fill="#1d2330">cả hai lần</text>
+<rect x="150" y="205" width="95" height="50" rx="9" fill="#f8e6c4" stroke="#b7791f" stroke-width="2"/>
+<text x="197.5" y="225" text-anchor="middle" font-size="13" fill="#1d2330" font-weight="700">#1</text>
+<text x="197.5" y="245" text-anchor="middle" font-size="12" fill="#1d2330">mới</text>
+<rect x="255" y="205" width="95" height="50" rx="9" fill="#f8e6c4" stroke="#b7791f" stroke-width="2"/>
+<text x="302.5" y="225" text-anchor="middle" font-size="13" fill="#1d2330" font-weight="700">#2</text>
+<text x="302.5" y="245" text-anchor="middle" font-size="12" fill="#1d2330">mới</text>
+<rect x="440" y="205" width="95" height="50" rx="9" fill="#f8e6c4" stroke="#b7791f" stroke-width="2"/>
+<text x="487.5" y="225" text-anchor="middle" font-size="13" fill="#1d2330" font-weight="700">#3</text>
+<text x="487.5" y="245" text-anchor="middle" font-size="12" fill="#1d2330">mới</text>
+<rect x="545" y="205" width="95" height="50" rx="9" fill="#f8e6c4" stroke="#b7791f" stroke-width="2"/>
+<text x="592.5" y="225" text-anchor="middle" font-size="13" fill="#1d2330" font-weight="700">#4</text>
+<text x="592.5" y="245" text-anchor="middle" font-size="12" fill="#1d2330">mới</text>
+<text x="360" y="285" text-anchor="middle" font-size="12" fill="#8a93a6">Ô liền nhau = cùng một object trong bộ nhớ.</text>
+</g>
+</svg>
+<figcaption><b>Hình 5.</b> Scope quyết định bao nhiêu nơi nhận cùng một object.</figcaption>
+</figure>
+  <p>Scope có giá: object được giữ trong bộ nhớ suốt đời component, và code sinh ra phải đồng bộ khi nhiều thread cùng xin. Chỉ đặt scope khi object <b>giữ state cần dùng chung</b> (repository có cache, danh sách đơn) hoặc <b>đắt để tạo</b> (database, OkHttpClient). Class không có state như <code>PoliteGreeter</code> cứ để không scope. Và đừng dùng singleton làm chỗ chứa state của một màn hình: state đó thuộc về ViewModel.</p>
+
+  <h3>Test: đưa fake qua constructor</h3>
+  <p>Lợi ích của DI đến ngay, và unit test không cần Hilt chút nào. <b>Fake</b> là một bản cài đặt thật nhưng đơn giản, viết riêng cho test:</p>
+<div class="code" data-src="/app/src/test/java/com/example/myapplication/course/p2/CafeViewModelTest.kt#fake"><div class="file">CafeViewModelTest.kt — fake và đồng hồ đứng yên</div><pre><code>
+/** Fake: cài đặt thật sự nhưng đơn giản, ghi lại những gì được gọi. */
+private class FakeOrderRepository : OrderRepository {
+    val added = mutableListOf&lt;String&gt;()
+    override val orders = MutableStateFlow(emptyList&lt;CoffeeOrder&gt;())
+    override fun add(drink: String) {
+        added += drink
+    }
+}
+
+/** Đồng hồ đứng yên lúc [hour] giờ UTC: test không phụ thuộc giờ chạy. */
+private fun clockAt(hour: Int): Clock =
+    Clock.fixed(Instant.parse("2026-01-05T%02d:00:00Z".format(hour)), ZoneOffset.UTC)
+</code></pre></div>
+<div class="code" data-src="/app/src/test/java/com/example/myapplication/course/p2/CafeViewModelTest.kt#tests"><div class="file">CafeViewModelTest.kt — hai test</div><pre><code>
+@Test
+fun greeting_followsInjectedClock() {
+    val morning = CafeViewModel(FakeOrderRepository(), PoliteGreeter(), clockAt(8))
+    val evening = CafeViewModel(FakeOrderRepository(), PoliteGreeter(), clockAt(20))
+
+    assertEquals("Chào buổi sáng, quý khách!", morning.greeting)
+    assertEquals("Chào buổi tối, quý khách!", evening.greeting)
+}
+
+@Test
+fun order_isForwardedToRepository() {
+    val repository = FakeOrderRepository()
+    val viewModel = CafeViewModel(repository, PoliteGreeter(), clockAt(8))
+
+    viewModel.order("Trà đào")
+
+    assertEquals(listOf("Trà đào"), repository.added)
+}
+</code></pre></div>
+  <p>Test gọi thẳng constructor, chạy trên JVM trong vài mili-giây. Đây là lý do nên ưu tiên constructor injection: class không biết gì về Hilt ngoài vài annotation. Khi cần chạy cả đồ thị thật trên thiết bị rồi thay một binding (<code>@HiltAndroidTest</code>, <code>@TestInstallIn</code>), đó là Hilt testing, để dành cho <a href="../p3/05-testing.html">bài 3.5</a>.</p>
+
+  <h3>Khi nào không cần Hilt</h3>
+  <p>App một, hai màn hình với một repository thì container thủ công ngắn hơn và build nhanh hơn: Hilt thêm thời gian xử lý annotation và một lớp khái niệm người mới vào phải học. Thư viện bạn viết cho người khác dùng cũng không nên ép họ dùng Hilt; cứ nhận dependency qua constructor. Với app nhiều màn hình, nhiều người làm, hoặc nhiều module (bài 3.1), Hilt đáng giá vì không ai phải sửa chung một file lắp ráp.</p>
+
+  <h2>2. Thực hành từng bước</h2>
+  <p>Bạn sẽ dựng màn hình "Quán cà phê": một lời chào theo giờ, hai nút đặt món và danh sách đơn. Tạo thư mục <code>app/src/main/java/com/example/myapplication/course/p2/cafe/</code>, package <code>com.example.myapplication.course.p2.cafe</code>.</p>
+  <ol class="steps">
+    <li><b>Kiểm tra cấu hình.</b> Plugin, dependency, <code>@HiltAndroidApp</code>, <code>@AndroidEntryPoint</code> và dòng <code>android:name=".CourseApplication"</code> đã có sẵn. Nếu làm ở project mới, thêm chúng trước rồi chạy <code>./gradlew assembleDebug</code> một lần để chắc nền móng đúng.</li>
+    <li><b>Viết phần lõi</b> trong <code>CafeDomain.kt</code>: ba qualifier, <code>OrderRepository</code> cùng <code>InMemoryOrderRepository</code>, <code>Greeter</code> cùng hai bản cài đặt (mã ở mục 1). Chú ý repository nhận <code>Clock</code> chứ không gọi <code>LocalTime.now()</code> trống: thời gian cũng là một dependency.</li>
+    <li><b>Viết <code>CafeModule.kt</code></b> như ở mục 1. Tự hỏi từng kiểu trong constructor: "Hilt lấy cái này ở đâu?". <code>Clock</code> từ <code>@Provides</code>, <code>OrderRepository</code> và <code>Greeter</code> từ <code>@Binds</code>.</li>
+    <li><b>Viết ViewModel</b> với <code>@HiltViewModel</code> và <code>@Inject constructor</code>. Qualifier đặt ngay trước tham số: <code>@PoliteStyle greeter: Greeter</code>.</li>
+    <li><b>Viết màn hình.</b> Tách làm hai tầng: một composable nhận ViewModel, một composable stateless nhận dữ liệu và callback (bài 1.5).
+<div class="code"><div class="file">cafe/CafeScreens.kt (rút gọn)</div><pre><code>
+@Composable
+private fun CafeRoute(title: String, note: String, viewModel: CafeViewModel) {
+    val orders by viewModel.orders.collectAsStateWithLifecycle()
+    CafeScreen(title, note, viewModel.greeting, orders, onOrder = viewModel::order)
+}
+</code></pre></div>
+      Nhờ vậy bản thủ công và bản Hilt dùng chung đúng một giao diện; chỉ cách lấy ViewModel khác nhau.</li>
+    <li><b>Viết container thủ công</b> <code>ManualDi.kt</code> và <code>ManualCafeDemo</code>. Điều đáng để ý: <code>CafeViewModel</code> không đổi một chữ nào giữa hai cách.</li>
+    <li><b>Đăng ký demo</b> trong <code>Lesson0207.kt</code>:
+<div class="code"><div class="file">Lesson0207.kt</div><pre><code>
+val lesson0207Demos: List<Demo> = listOf(
+    Demo("0207-manual-di", "2.7 · Quán cà phê: DI thủ công") { ManualCafeDemo() },
+    Demo("0207-hilt-cafe", "2.7 · Quán cà phê: Hilt") { HiltCafeDemo() },
+    Demo("0207-scopes", "2.7 · Scope: ai dùng chung object nào") { ScopesDemo() },
+)
+</code></pre></div></li>
+    <li><b>Viết màn hình scope.</b> Điểm mới là tham số <code>key</code>: hai key khác nhau trong cùng Activity cho hai ViewModel khác nhau.
+<div class="code" data-src="course/p2/cafe/Scopes.kt#scopes_demo"><div class="file">cafe/Scopes.kt</div><pre><code>
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun ScopesDemo() {
+    // Hai key khác nhau -&gt; hai ViewModel khác nhau trong cùng một Activity.
+    val first: ScopeViewModel = hiltViewModel(key = "lesson0207-A")
+    val second: ScopeViewModel = hiltViewModel(key = "lesson0207-B")
+
+    Scaffold(topBar = { TopAppBar(title = { Text("Ai dùng chung object nào?") }) }) { padding -&gt;
+        Column(
+            Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text("Số giống nhau = cùng một object.", style = MaterialTheme.typography.bodyLarge)
+            ScopeCard("ViewModel A", first.rows)
+            ScopeCard("ViewModel B", second.rows)
+        }
+    }
+}
+</code></pre></div></li>
+    <li><b>Viết test</b> rồi chạy:
+<div class="code terminal"><div class="file">Terminal</div><pre><code>
+./gradlew :app:testDebugUnitTest --tests "com.example.myapplication.course.p2.CafeViewModelTest"
+</code></pre></div></li>
+  </ol>
+
+  <h2>3. Chạy thử</h2>
+<div class="code terminal"><div class="file">Terminal</div><pre><code>
+./gradlew installDebug
+adb shell am start -n com.example.myapplication/.MainActivity --es demo 0207-hilt-cafe
+</code></pre></div>
+  <div class="phones">
+    <figure class="phone-wrap">
+      <div class="phone"><img src="../assets/img/0207-manual-di.png" alt="Màn hình Quán cà phê dùng DI thủ công với hai đơn có sẵn"></div>
+      <figcaption><b>Hình 6.</b> <code>0207-manual-di</code>: lắp bằng tay.</figcaption>
+    </figure>
+    <figure class="phone-wrap">
+      <div class="phone"><img src="../assets/img/0207-hilt-cafe.png" alt="Màn hình Quán cà phê dùng Hilt với hai đơn có sẵn"></div>
+      <figcaption><b>Hình 7.</b> <code>0207-hilt-cafe</code>: cùng giao diện, Hilt lắp.</figcaption>
+    </figure>
+    <figure class="phone-wrap">
+      <div class="phone"><img src="../assets/img/0207-scopes.png" alt="Hai thẻ ViewModel A và B liệt kê số thứ tự object theo từng scope"></div>
+      <figcaption><b>Hình 8.</b> <code>0207-scopes</code>: đọc số để biết ai dùng chung.</figcaption>
+    </figure>
+  </div>
+  <video src="../assets/video/0207-hilt-cafe.mp4" controls muted loop playsinline></video>
+  <p>Ở <code>0207-hilt-cafe</code>, đặt thêm một món trà đào rồi xoay máy: đơn vẫn còn. Giờ bấm Back, mở <code>0207-manual-di</code>: danh sách chỉ có hai đơn ban đầu. Hai màn hình này dùng hai đồ thị khác nhau, mỗi đồ thị có repository riêng. Quay lại bản Hilt, đơn trà đào vẫn ở đó.</p>
+  <p>Ở <code>0207-scopes</code>, con số cụ thể phụ thuộc thứ tự tạo object nên đừng quan tâm giá trị, hãy so sánh chúng:</p>
+  <ul>
+    <li><code>@Singleton</code>: bốn số (A và B, mỗi bên hai) giống hệt nhau.</li>
+    <li><code>@ActivityRetainedScoped</code>: cũng giống nhau cả bốn, vì A và B cùng một Activity.</li>
+    <li><code>@ViewModelScoped</code>: hai số trong A giống nhau, hai số trong B giống nhau, nhưng A khác B.</li>
+    <li>Không scope: cả bốn khác nhau.</li>
+  </ul>
+  <p><b>Thí nghiệm.</b> Thêm tạm một demo "quầy thứ hai" vào <code>lesson0207Demos</code>: <code>Demo("0207-tmp", "Quầy 2") { HiltCafeDemo(hiltViewModel(key = "quay-2")) }</code>. Key khác nghĩa là một ViewModel khác. Đặt một món ở <code>0207-hilt-cafe</code>, bấm Back, mở quầy 2: món đó có ở đó, vì hai ViewModel nhận cùng một repository. Giờ xóa <code>@Singleton</code> ở dòng <code>bindOrderRepository</code>, chạy lại và làm y như vậy: mỗi quầy có một danh sách riêng. App không crash, không báo gì, nên lỗi kiểu này rất khó phát hiện nếu chỉ thử một màn hình. Nhớ hoàn lại code sau khi xem.</p>
+  <p>Muốn xem Hilt đã sinh gì, mở thư mục <code>app/build/generated/</code> sau khi build và tìm file <code>CafeViewModel_Factory</code>. Bên trong là code Java bình thường: lấy từng dependency từ một <code>Provider</code> rồi gọi constructor của bạn.</p>
+
+  <h2>4. Lỗi thường gặp</h2>
+  <p>Các lỗi biên dịch dưới đây được tạo ra bằng cách phá demo rồi build thật (đã rút bớt đường dẫn và phần lặp). Cách đọc chung: <b>dòng có mã trong ngoặc vuông nói lỗi gì; các dòng "is injected at" bên dưới là đường đi từ chỗ cần tới chỗ yêu cầu</b>. Đọc dòng đầu tiên sau dòng lỗi trước: đó là nơi gần vấn đề nhất. Lỗi thường được báo ở file sinh ra <code>CourseApplication_HiltComponents.java</code>; file đó không sai, nó chỉ là nơi đồ thị được ráp.</p>
+
+  <details class="error"><summary>[Dagger/MissingBinding] … cannot be provided without an @Provides-annotated method</summary>
+    <p>Xóa hàm <code>bindOrderRepository</code>:</p>
+<div class="code terminal"><div class="file">Output</div><pre><code>
+error: [Dagger/MissingBinding] com.example.myapplication.course.p2.cafe.OrderRepository cannot be provided without an @Provides-annotated method.
+      com.example.myapplication.course.p2.cafe.OrderRepository is injected at
+          [...ViewModelC] com.example.myapplication.course.p2.cafe.CafeViewModel(repository, …)
+      com.example.myapplication.course.p2.cafe.CafeViewModel is injected at
+          [...ViewModelC] com.example.myapplication.course.p2.cafe.CafeViewModel_HiltModules.BindsModule.binds(vm)
+</code></pre></div>
+    <p>Nghĩa là: <code>CafeViewModel</code> cần <code>OrderRepository</code> (tham số <code>repository</code>), và Hilt không có công thức nào cho kiểu đó. Sửa: thêm <code>@Binds</code> hoặc <code>@Provides</code>, và kiểm tra module có <code>@InstallIn</code> đúng component. Với class cụ thể quên <code>@Inject</code>, câu chữ hơi khác: <code>PoliteGreeter cannot be provided without an @Inject constructor or an @Provides-annotated method</code>.</p>
+  </details>
+
+  <details class="error"><summary>MissingBinding dù bạn "đã khai rồi": thiếu hoặc lệch qualifier</summary>
+    <p>Bỏ <code>@PoliteStyle</code> ở tham số <code>greeter</code> của ViewModel:</p>
+<div class="code terminal"><div class="file">Output (phần cuối)</div><pre><code>
+error: [Dagger/MissingBinding] com.example.myapplication.course.p2.cafe.Greeter cannot be provided without an @Provides-annotated method.
+  ...
+  Note: A similar binding is provided in the following other components:
+      @com.example.myapplication.course.p2.cafe.PoliteStyle com.example.myapplication.course.p2.cafe.Greeter is provided at:
+          [...SingletonC] com.example.myapplication.course.p2.cafe.CafeModule.bindPoliteGreeter(…)
+      @com.example.myapplication.course.p2.cafe.CasualStyle com.example.myapplication.course.p2.cafe.Greeter is provided at:
+          [...SingletonC] com.example.myapplication.course.p2.cafe.CafeModule.bindCasualGreeter(…)
+</code></pre></div>
+    <p><code>Greeter</code> trần và <code>@PoliteStyle Greeter</code> là hai địa chỉ khác nhau. Phần <code>Note: A similar binding</code> ở cuối chính là gợi ý: hãy kéo xuống đọc nó trước khi viết thêm binding mới.</p>
+  </details>
+
+  <details class="error"><summary>[Dagger/DuplicateBindings] … is bound multiple times</summary>
+    <p>Thêm hàm <code>@Provides @Lesson0207Clock</code> thứ hai:</p>
+<div class="code terminal"><div class="file">Output</div><pre><code>
+error: [Dagger/DuplicateBindings] @com.example.myapplication.course.p2.cafe.Lesson0207Clock java.time.Clock is bound multiple times:
+          @Provides @...Lesson0207Clock java.time.Clock ...CafeModule.Companion.provideClock()
+          @Provides @...Lesson0207Clock java.time.Clock ...CafeModule.Companion.provideSecondClock()
+</code></pre></div>
+    <p>Hilt không đoán bạn muốn cái nào. Thông báo liệt kê đủ hai nguồn: xóa một, hoặc cho chúng hai qualifier khác nhau. Lỗi này hay xuất hiện khi hai người (hai module) cùng khai <code>OkHttpClient</code> không qualifier.</p>
+  </details>
+
+  <details class="error"><summary>[Dagger/IncompatiblyScopedBindings] … may not reference bindings with different scopes</summary>
+    <p>Cho một object <code>@Singleton</code> xin một object <code>@ViewModelScoped</code>:</p>
+<div class="code terminal"><div class="file">Output</div><pre><code>
+error: [Dagger/IncompatiblyScopedBindings] ...SingletonC scoped with @Singleton @jakarta.inject.Singleton may not reference bindings with different scopes:
+      @dagger.hilt.android.scopes.ViewModelScoped class com.example.myapplication.course.p2.cafe.ScreenTracker
+      com.example.myapplication.course.p2.cafe.ScreenTracker is injected at
+          [...SingletonC] com.example.myapplication.course.p2.cafe.AppTracker(screen)
+</code></pre></div>
+    <p>Singleton đang vươn xuống thứ sống ngắn hơn nó. Bạn gặp đúng lỗi này nếu ghi <code>@ViewModelScoped</code> trên một hàm trong module <code>@InstallIn(SingletonComponent::class)</code>. Sửa: cho scope khớp component, hoặc đảo chiều phụ thuộc.</p>
+  </details>
+
+  <details class="error"><summary>[Dagger/DependencyCycle] Found a dependency cycle</summary>
+<div class="code terminal"><div class="file">Output (cho ScreenTracker và UnscopedTracker cần lẫn nhau)</div><pre><code>
+error: [Dagger/DependencyCycle] Found a dependency cycle:
+      ...UnscopedTracker is injected at
+          [...ViewModelC] ...ScreenTracker(plain)
+      ...ScreenTracker is injected at
+          [...ViewModelC] ...UnscopedTracker(screen)
+</code></pre></div>
+    <p>Để tạo A phải có B, để tạo B phải có A. Đây thường là dấu hiệu thiết kế: tách phần cả hai cùng cần ra một class C.</p>
+  </details>
+
+  <details class="error"><summary>[Hilt] … is missing an @InstallIn annotation</summary>
+<div class="code terminal"><div class="file">Output</div><pre><code>
+e: [ksp] .../CafeModule.kt:13: [Hilt] com.example.myapplication.course.p2.cafe.CafeModule is missing an @InstallIn annotation.
+</code></pre></div>
+    <p>Lỗi này xuất hiện ở bước KSP, sớm hơn các lỗi Dagger, và chỉ thẳng file và dòng. Thêm <code>@InstallIn(...)</code>.</p>
+  </details>
+
+  <details class="error"><summary>Crash: Hilt Activity must be attached to an @HiltAndroidApp Application</summary>
+    <p>Thông báo đầy đủ trong thư viện: <code>Hilt Activity must be attached to an @HiltAndroidApp Application. Did you forget to specify your Application's class name in your manifest's &lt;application />'s android:name attribute?</code> Build vẫn thành công, app chết khi mở Activity. Kiểm tra <code>android:name=".CourseApplication"</code> trong manifest.</p>
+  </details>
+
+  <details class="error"><summary>Crash khi gọi hiltViewModel(): Given component holder … does not implement …</summary>
+    <p>Activity chứa composable thiếu <code>@AndroidEntryPoint</code>, nên Hilt không tìm thấy component của Activity để tạo ViewModel. Thêm annotation vào đúng Activity gọi <code>setContent</code>. Trường hợp ngược lại, dùng <code>viewModel()</code> cho một <code>@HiltViewModel</code> trong Activity đã có annotation thì vẫn chạy, nhưng trong một destination của Navigation nó sẽ không biết dùng factory của Hilt và báo không tạo được ViewModel; cứ dùng <code>hiltViewModel()</code> cho nhất quán.</p>
+  </details>
+
+  <h2>5. Bài tập</h2>
+  <div class="exercise"><div class="lv">Dễ</div><p>Đổi quán sang kiểu chào thân mật. Chỉ được sửa một chỗ trong ViewModel. <b>Kiểm tra:</b> màn hình Hilt hiện "Ê, … vui nha!"; màn hình thủ công vẫn chào lịch sự.</p>
+    <details><summary>Gợi ý</summary><p>Binding <code>@CasualStyle</code> đã có sẵn trong module.</p></details>
+    <details><summary>Lời giải</summary>
+<div class="code"><pre><code>
+@CasualStyle greeter: Greeter,   // trước là @PoliteStyle
+</code></pre></div>
+      <p>Bản thủ công không đổi vì container của nó tự chọn <code>PoliteGreeter()</code>. Muốn đổi cả hai, sửa thêm dòng đó.</p></details></div>
+
+  <div class="exercise"><div class="lv">Trung bình</div><p>Thêm <code>PriceList</code> (tên món → giá, đơn vị đồng) do Hilt cung cấp và viết hàm <code>total(orders)</code> trong ViewModel. Viết unit test (bài 1.11) với bảng giá giả. <b>Kiểm tra:</b> hai đơn mẫu "Cà phê sữa đá" 29000 và "Bạc xỉu" 32000 cho tổng 61000; món không có giá tính 0.</p>
+    <details><summary>Gợi ý</summary><p>Bảng giá không cần interface nếu test chỉ cần đưa dữ liệu khác vào. <code>Map</code> là kiểu chung, nên bọc nó trong class riêng thay vì khai binding cho <code>Map</code>.</p></details>
+    <details><summary>Lời giải</summary>
+<div class="code"><pre><code>
+class PriceList(private val prices: Map<String, Int>) {
+    fun priceOf(drink: String): Int = prices[drink] ?: 0
+}
+
+// trong companion object của CafeModule
+@Provides
+fun providePriceList(): PriceList =
+    PriceList(mapOf("Cà phê sữa đá" to 29_000, "Bạc xỉu" to 32_000, "Trà đào" to 35_000))
+
+// CafeViewModel: thêm tham số private val priceList: PriceList
+fun total(orders: List<CoffeeOrder>): Int = orders.sumOf { priceList.priceOf(it.drink) }
+
+// test
+val viewModel = CafeViewModel(FakeOrderRepository(), PoliteGreeter(), clockAt(8),
+    PriceList(mapOf("A" to 10)))
+assertEquals(10, viewModel.total(listOf(
+    CoffeeOrder(1, "A", LocalTime.NOON), CoffeeOrder(2, "?", LocalTime.NOON))))
+</code></pre></div>
+      <p>Nhớ sửa cả <code>ManualCafeContainer</code> và các test cũ: thêm tham số constructor làm chỗ gọi tay không biên dịch được, còn Hilt tự lo. Đó chính là khác biệt giữa hai cách.</p></details></div>
+
+  <div class="exercise"><div class="lv">Khó</div><p>Quán muốn nhiều "bộ phận" cùng được báo khi có đơn (ghi log, đếm ly). Dùng <b>multibinding</b>: khai <code>interface OrderListener</code>, đóng góp hai bản cài đặt vào một <code>Set&lt;OrderListener&gt;</code> bằng <code>@IntoSet</code>, và gọi tất cả khi đặt món. Kiến thức này vượt nội dung bài, hãy tra tài liệu "Dagger multibindings". <b>Kiểm tra:</b> test đưa một set gồm hai listener ghi nhớ, gọi <code>order</code> một lần, cả hai đều nhận.</p>
+    <details><summary>Gợi ý</summary><p>Trong Kotlin, chỗ nhận cần <code>Set&lt;@JvmSuppressWildcards OrderListener&gt;</code>; thiếu nó bạn sẽ gặp MissingBinding (nhớ dòng gợi ý về <code>@JvmSuppressWildcards</code> trong output lỗi).</p></details>
+    <details><summary>Lời giải</summary>
+<div class="code"><pre><code>
+interface OrderListener { fun onOrder(drink: String) }
+
+class LogListener @Inject constructor() : OrderListener {
+    override fun onOrder(drink: String) { Log.d("Cafe", "đơn mới: $drink") }
+}
+class CupCounter @Inject constructor() : OrderListener {
+    var cups = 0
+    override fun onOrder(drink: String) { cups++ }
+}
+
+// trong CafeModule
+@Binds @IntoSet abstract fun bindLog(impl: LogListener): OrderListener
+@Binds @IntoSet abstract fun bindCounter(impl: CupCounter): OrderListener
+
+// CafeViewModel: thêm
+//   private val listeners: Set<@JvmSuppressWildcards OrderListener>
+fun order(drink: String) {
+    repository.add(drink)
+    listeners.forEach { it.onOrder(drink) }
+}
+</code></pre></div>
+      <p><code>CupCounter</code> không có scope nên mỗi ViewModel đếm riêng. Muốn đếm chung cả app thì thêm gì, và ở đâu? (Trả lời: <code>@Singleton</code> trên class.) Test gọi constructor với <code>setOf(a, b)</code>.</p></details></div>
+
+  <h2>6. Tự kiểm tra</h2>
+  <ul class="checklist">
+    <li><label><input type="checkbox"> Tôi chỉ ra được vì sao class tự tạo dependency thì khó test.</label></li>
+    <li><label><input type="checkbox"> Tôi viết được container thủ công và biết cái nào dùng chung, cái nào tạo mới.</label></li>
+    <li><label><input type="checkbox"> Tôi chọn đúng giữa <code>@Inject</code>, <code>@Binds</code> và <code>@Provides</code>.</label></li>
+    <li><label><input type="checkbox"> Tôi biết khi nào cần qualifier.</label></li>
+    <li><label><input type="checkbox"> Tôi giải thích được <code>@InstallIn</code> khác scope ở đâu.</label></li>
+    <li><label><input type="checkbox"> Tôi đoán được bốn dòng kết quả của demo scope trước khi mở nó.</label></li>
+    <li><label><input type="checkbox"> Tôi đọc được một lỗi MissingBinding và tìm ra chỗ cần sửa.</label></li>
+  </ul>
+
+  <div class="pager" id="pager"></div>
+</main>
+<script src="../assets/course.js"></script>
+</body>
+</html>

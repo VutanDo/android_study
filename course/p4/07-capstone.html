@@ -1,0 +1,473 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bài 4.7 · Capstone — Khóa học Android</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body data-root="../" data-lesson="0407">
+<nav class="sidebar" id="sidebar"></nav>
+<main>
+<div class="breadcrumb">Phần 4 · Chuyên sâu › Bài 7</div>
+<h1>🛠 Capstone: Quản lý chi tiêu offline-first</h1>
+<p class="lead">Đồ án tổng kết: một app đủ thật để dùng hằng ngày, có đề bài, kiến trúc tham chiếu, các mốc và thang chấm.</p>
+<div class="meta"><span class="tag level-3">Chuyên sâu</span><span class="tag">⏱ 4 đến 8 tuần làm ngoài giờ (ước lượng)</span></div>
+
+<div class="goals"><h3>🎯 Sau đồ án này bạn sẽ</h3><ul>
+<li>Biến một đề bài mơ hồ thành yêu cầu đo được và các mốc giao hàng.</li>
+<li>Thiết kế đồng bộ offline-first chịu được mất mạng, gửi lặp và sửa chồng nhau.</li>
+<li>Ghép kiến trúc, test, a11y, hiệu năng, R8 và CI thành một sản phẩm phát hành được.</li>
+<li>Tự chấm bài của mình bằng bằng chứng, không bằng cảm giác.</li>
+</ul></div>
+
+<h2>1. Khái niệm</h2>
+
+<h3>Đề bài</h3>
+<p>Bạn xây <b>Quản lý chi tiêu</b>: ghi lại khoản chi trong vài giây, xem tiền đi đâu trong tháng, và dữ liệu an toàn khi đổi điện thoại. Người dùng thật của nó đứng ở quầy trả tiền, sóng yếu, một tay cầm túi đồ. Mọi quyết định thiết kế nên trả lời được: người đó có ghi xong trong năm giây không?</p>
+<p>Đề này được chọn vì nó nhỏ về giao diện nhưng đủ khó ở những chỗ đáng học: tiền phải chính xác tuyệt đối, app phải dùng được khi không có mạng, và cùng một khoản có thể bị sửa ở hai nơi. Bạn được đổi chủ đề (sổ mượn trả, theo dõi thói quen, kho đồ gia đình) miễn giữ đủ ba điểm khó đó.</p>
+
+<h3>Yêu cầu chức năng</h3>
+<table>
+<tr><th>Mã</th><th>Yêu cầu</th><th>Xong khi</th></tr>
+<tr><td>F1</td><td>Thêm, sửa, xóa khoản chi: số tiền, tên, danh mục, ngày, ghi chú</td><td>Làm được ở chế độ máy bay; xóa có Hoàn tác</td></tr>
+<tr><td>F2</td><td>Danh sách theo ngày, lọc theo danh mục, tìm theo tên</td><td>Mượt với 5.000 khoản giả</td></tr>
+<tr><td>F3</td><td>Tổng theo tháng và danh mục, biểu đồ đơn giản</td><td>Tổng khớp với cộng tay trên bộ dữ liệu mẫu</td></tr>
+<tr><td>F4</td><td>Ngân sách tháng cho từng danh mục, cảnh báo khi vượt</td><td>Một thông báo cho mỗi lần vượt, không lặp</td></tr>
+<tr><td>F5</td><td>Đồng bộ với server, kể cả khi app đã đóng</td><td>Khoản ghi offline lên server sau khi có mạng</td></tr>
+<tr><td>F6</td><td>Cài đặt: đơn vị tiền, giao diện sáng tối, xuất CSV</td><td>Giữ sau khi khởi động lại</td></tr>
+</table>
+<p>Server không phải trọng tâm. Bạn có thể dùng một backend dựng sẵn, tự viết một API nhỏ, hoặc dùng server giả trong app qua OkHttp interceptor như các bài trước. Nếu dùng server giả, nó vẫn phải mô phỏng được: chậm, lỗi 500, mất phản hồi sau khi đã ghi, và một “thiết bị khác” sửa dữ liệu.</p>
+
+<h3>Yêu cầu phi chức năng</h3>
+<p><b>Yêu cầu phi chức năng</b> nói app phải tốt tới mức nào. Viết chúng thành số, nếu không sẽ không ai biết đã đạt chưa. Các con số dưới đây là mục tiêu đề xuất cho đồ án, không phải chuẩn của Google; đo trên bản release, ghi rõ thiết bị đo.</p>
+<ul>
+<li><b>Tin cậy:</b> không mất khoản nào khi tắt process giữa chừng; gửi lại một yêu cầu không tạo khoản trùng.</li>
+<li><b>Hiệu năng:</b> cold start dưới 1 giây tới khung hình đầu trên máy tầm trung; cuộn danh sách 5.000 dòng không giật thấy được.</li>
+<li><b>Tiếp cận:</b> ghi được một khoản chỉ bằng TalkBack; chữ 200% không cắt nội dung.</li>
+<li><b>Thích ứng:</b> dùng được ở mọi hạng bề rộng, giữ form đang gõ khi xoay và sau process death.</li>
+<li><b>Bảo mật và riêng tư:</b> chỉ HTTPS; không ghi số tiền hay token vào log; chỉ xin quyền thật sự dùng.</li>
+<li><b>Bảo trì:</b> CI xanh trước mọi lần merge; người mới build được từ README.</li>
+</ul>
+
+<h3>Kiến trúc tham chiếu</h3>
+<p>Dùng kiến trúc ở <a href="../p3/01-clean-architecture.html">bài 3.1</a>: UI, domain (mỏng, chỉ khi có lý do), data. Điểm khác biệt của app offline-first nằm ở một câu: <b>database là nguồn sự thật duy nhất, mạng chỉ là người đưa thư</b>. Giao diện không bao giờ chờ mạng để hiện thứ người dùng vừa gõ.</p>
+<figure class="diagram">
+<svg viewBox="0 0 700 300" width="700" role="img" aria-label="Kiến trúc tham chiếu: UI đọc từ Room qua repository, WorkManager đẩy thay đổi lên server">
+<defs><marker id="f1-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8a93a6"/></marker></defs>
+<g font-family="sans-serif" font-size="13" text-anchor="middle">
+<rect x="20" y="30" width="180" height="56" rx="8" fill="#cfe9dc" stroke="#2e7d5b" stroke-width="2"/><text x="110" y="54" fill="#1d2330">Compose UI</text><text x="110" y="74" font-size="12" fill="#1d2330">4.5, 3.3, 3.4</text>
+<rect x="260" y="30" width="180" height="56" rx="8" fill="#cfe9dc" stroke="#2e7d5b" stroke-width="2"/><text x="350" y="54" fill="#1d2330">ViewModel + UiState</text><text x="350" y="74" font-size="12" fill="#1d2330">2.1, 2.3, 4.3</text>
+<rect x="500" y="30" width="180" height="56" rx="8" fill="#d6e4fb" stroke="#2f6fd6" stroke-width="2"/><text x="590" y="54" fill="#1d2330">Repository</text><text x="590" y="74" font-size="12" fill="#1d2330">3.1</text>
+<line x1="260" y1="46" x2="202" y2="46" stroke="#8a93a6" stroke-width="2" marker-end="url(#f1-a)"/><line x1="200" y1="70" x2="258" y2="70" stroke="#8a93a6" stroke-width="2" stroke-dasharray="5 4" marker-end="url(#f1-a)"/>
+<line x1="500" y1="46" x2="442" y2="46" stroke="#8a93a6" stroke-width="2" marker-end="url(#f1-a)"/><line x1="440" y1="70" x2="498" y2="70" stroke="#8a93a6" stroke-width="2" stroke-dasharray="5 4" marker-end="url(#f1-a)"/>
+<rect x="500" y="140" width="180" height="56" rx="8" fill="#d6e4fb" stroke="#2f6fd6" stroke-width="2"/><text x="590" y="164" fill="#1d2330">Room (sự thật)</text><text x="590" y="184" font-size="12" fill="#1d2330">2.4, 2.10</text>
+<line x1="610" y1="140" x2="610" y2="90" stroke="#8a93a6" stroke-width="2" marker-end="url(#f1-a)"/><line x1="570" y1="88" x2="570" y2="138" stroke="#8a93a6" stroke-width="2" stroke-dasharray="5 4" marker-end="url(#f1-a)"/>
+<rect x="260" y="140" width="180" height="56" rx="8" fill="#f8e6c4" stroke="#b7791f" stroke-width="2"/><text x="350" y="164" fill="#1d2330">SyncWorker</text><text x="350" y="184" font-size="12" fill="#1d2330">WorkManager, 2.8</text>
+<line x1="442" y1="168" x2="498" y2="168" stroke="#8a93a6" stroke-width="2" marker-end="url(#f1-a)"/>
+<rect x="260" y="236" width="180" height="50" rx="8" fill="#eef0f4" stroke="#8a93a6" stroke-width="2"/><text x="350" y="266" fill="#1d2330">Server (Retrofit, 2.6)</text>
+<line x1="350" y1="198" x2="350" y2="234" stroke="#8a93a6" stroke-width="2" marker-end="url(#f1-a)"/>
+<rect x="20" y="140" width="180" height="56" rx="8" fill="#d6e4fb" stroke="#2f6fd6" stroke-width="2"/><text x="110" y="164" fill="#1d2330">DataStore</text><text x="110" y="184" font-size="12" fill="#1d2330">cài đặt, 2.5</text>
+<text x="100" y="260" font-size="12" fill="#8a93a6">liền: dữ liệu · đứt: sự kiện</text>
+</g>
+</svg>
+<figcaption><b>Hình 1.</b> Đường của giao diện kết thúc ở Room; đường ra mạng là một vòng riêng, được phép chậm và được phép hỏng.</figcaption>
+</figure>
+<p>Module gợi ý khi app lớn dần: <code>:app</code>, <code>:feature:expenses</code>, <code>:feature:stats</code>, <code>:feature:settings</code>, <code>:core:data</code>, <code>:core:database</code>, <code>:core:model</code>, <code>:core:ui</code>. Đừng tách ngay ngày đầu; tách khi ranh giới đã lộ ra.</p>
+
+<h3>Phần khó nhất: đồng bộ</h3>
+<p>Bốn quyết định dưới đây phải chốt <i>trước</i> khi viết bảng Room, vì đổi sau này là viết migration.</p>
+<p><b>Id do client sinh.</b> Khoản được tạo offline không thể chờ server cấp số. Dùng UUID. Nó còn giúp <b>idempotency</b> (gửi một lần hay năm lần cho cùng kết quả): server nhận lại id đã có thì cập nhật, không thêm mới. Trường hợp điển hình: server đã ghi nhưng phản hồi bị rớt, client tưởng thất bại và gửi lại.</p>
+<p><b>Trạng thái chờ gửi.</b> Mỗi dòng mang cờ “còn thay đổi chưa đẩy”. Worker lấy các dòng đó, gửi, rồi đánh dấu. Một biến thể mạnh hơn là bảng <b>outbox</b> riêng ghi từng thao tác, ghi cùng transaction với dữ liệu.</p>
+<p><b>Xóa là một thay đổi.</b> Nếu bạn <code>DELETE</code> dòng ngay, không còn gì để báo cho server, và lần kéo sau khoản đó “sống lại”. Giữ <b>tombstone</b> (bia mộ): cờ <code>deleted</code>, ẩn khỏi giao diện, chỉ xóa hẳn khi server đã biết.</p>
+<p><b>Luật xung đột.</b> Cách đơn giản là <b>last-write-wins</b>: bản sửa muộn hơn thắng. Nhưng đồng hồ các máy có thể lệch, người dùng còn tự chỉnh giờ được. Bản tốt hơn: server giữ số phiên bản cho mỗi bản ghi, client gửi kèm phiên bản mình đã dựa vào; không khớp nghĩa là có xung đột thật, lúc đó mới phân xử hoặc hỏi người dùng. Bạn chọn gì cũng được, miễn viết ra và có test.</p>
+<figure class="diagram">
+<svg viewBox="0 0 700 250" width="700" role="img" aria-label="Vòng đời một khoản chi: chờ gửi, đang gửi, đã đồng bộ, và quay lại chờ gửi khi bị sửa hoặc lỗi">
+<defs><marker id="f2-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8a93a6"/></marker></defs>
+<g font-family="sans-serif" font-size="13" text-anchor="middle">
+<rect x="40" y="90" width="150" height="56" rx="28" fill="#f8e6c4" stroke="#b7791f" stroke-width="2"/><text x="115" y="123" fill="#1d2330">PENDING</text>
+<rect x="280" y="90" width="150" height="56" rx="28" fill="#d6e4fb" stroke="#2f6fd6" stroke-width="2"/><text x="355" y="123" fill="#1d2330">đang gửi</text>
+<rect x="520" y="90" width="150" height="56" rx="28" fill="#cfe9dc" stroke="#2e7d5b" stroke-width="2"/><text x="595" y="123" fill="#1d2330">SYNCED</text>
+<line x1="192" y1="110" x2="278" y2="110" stroke="#8a93a6" stroke-width="2" marker-end="url(#f2-a)"/><text x="235" y="100" font-size="12" fill="currentColor">có mạng</text>
+<line x1="432" y1="110" x2="518" y2="110" stroke="#8a93a6" stroke-width="2" marker-end="url(#f2-a)"/><text x="475" y="100" font-size="12" fill="currentColor">server nhận</text>
+<path d="M330,146 C300,200 180,200 140,148" fill="none" stroke="#8a93a6" stroke-width="2" marker-end="url(#f2-a)"/><text x="236" y="206" font-size="12" fill="currentColor">lỗi mạng, hoặc bị sửa trong lúc gửi</text>
+<path d="M595,90 C560,20 180,20 120,88" fill="none" stroke="#8a93a6" stroke-width="2" marker-end="url(#f2-a)"/><text x="355" y="30" font-size="12" fill="currentColor">người dùng sửa hoặc xóa</text>
+<text x="350" y="240" font-size="12" fill="#8a93a6">“đang gửi” không cần lưu vào database: process chết thì dòng vẫn là PENDING và được gửi lại</text>
+</g>
+</svg>
+<figcaption><b>Hình 2.</b> Đường hay bị quên là mũi tên dưới: người dùng sửa tiếp khi yêu cầu cũ còn đang bay.</figcaption>
+</figure>
+
+<h3>Lộ trình theo mốc</h3>
+<p>Mỗi mốc kết thúc bằng một app chạy được và một tag Git (bài 0004). Không sang mốc sau khi test của mốc trước còn đỏ.</p>
+<figure class="diagram">
+<svg viewBox="0 0 700 170" width="700" role="img" aria-label="Sáu mốc nối tiếp từ khung dự án tới phát hành">
+<g font-family="sans-serif" font-size="12" text-anchor="middle">
+<line x1="40" y1="70" x2="660" y2="70" stroke="#8a93a6" stroke-width="3"/>
+<circle cx="50" cy="70" r="20" fill="#cfe9dc" stroke="#2e7d5b" stroke-width="2"/><text x="50" y="75" fill="#1d2330">M0</text><text x="50" y="115" fill="currentColor">Khung, CI</text>
+<circle cx="170" cy="70" r="20" fill="#cfe9dc" stroke="#2e7d5b" stroke-width="2"/><text x="170" y="75" fill="#1d2330">M1</text><text x="170" y="115" fill="currentColor">Offline CRUD</text>
+<circle cx="290" cy="70" r="20" fill="#d6e4fb" stroke="#2f6fd6" stroke-width="2"/><text x="290" y="75" fill="#1d2330">M2</text><text x="290" y="115" fill="currentColor">Thống kê</text>
+<circle cx="410" cy="70" r="20" fill="#f8e6c4" stroke="#b7791f" stroke-width="2"/><text x="410" y="75" fill="#1d2330">M3</text><text x="410" y="115" fill="currentColor">Đồng bộ</text>
+<circle cx="530" cy="70" r="20" fill="#d6e4fb" stroke="#2f6fd6" stroke-width="2"/><text x="530" y="75" fill="#1d2330">M4</text><text x="530" y="115" fill="currentColor">Chất lượng</text>
+<circle cx="650" cy="70" r="20" fill="#cfe9dc" stroke="#2e7d5b" stroke-width="2"/><text x="650" y="75" fill="#1d2330">M5</text><text x="650" y="115" fill="currentColor">Phát hành</text>
+<text x="350" y="152" fill="#8a93a6">M3 (tô vàng) thường tốn hơn dự tính nhiều nhất: chừa thời gian cho nó</text>
+</g>
+</svg>
+<figcaption><b>Hình 3.</b> Phần chạy được offline có trước đồng bộ, nên lúc nào bạn cũng có một app dùng được.</figcaption>
+</figure>
+<table>
+<tr><th>Mốc</th><th>Việc</th><th>Bằng chứng nộp</th><th>Ôn lại</th></tr>
+<tr><td>M0</td><td>Project, theme, navigation rỗng, CI chạy lint và test</td><td>Link lần CI xanh đầu tiên</td><td><a href="../p3/09-ci-cd-release.html">3.9</a>, <a href="../p1/08-navigation.html">1.8</a></td></tr>
+<tr><td>M1</td><td>Room, repository, danh sách, form thêm sửa, Hoàn tác</td><td>Clip ở chế độ máy bay; test DAO và ViewModel</td><td><a href="../p2/04-room.html">2.4</a>, <a href="../p2/07-hilt.html">2.7</a>, <a href="../p3/05-testing.html">3.5</a></td></tr>
+<tr><td>M2</td><td>Tổng tháng, biểu đồ, ngân sách, cài đặt</td><td>Bộ dữ liệu mẫu kèm tổng đúng trong test</td><td><a href="../p3/03-animation-canvas.html">3.3</a>, <a href="../p2/05-datastore.html">2.5</a></td></tr>
+<tr><td>M3</td><td>API, SyncWorker, tombstone, xung đột</td><td>Test cho từng kịch bản lỗi</td><td><a href="../p2/06-networking.html">2.6</a>, <a href="../p2/08-workmanager-notification.html">2.8</a>, <a href="../p4/02-coroutines-internals.html">4.2</a></td></tr>
+<tr><td>M4</td><td>Adaptive, a11y, process death, đo hiệu năng, leak</td><td>Báo cáo đo trước và sau</td><td><a href="../p4/05-adaptive-a11y.html">4.5</a>, <a href="../p4/03-process-death.html">4.3</a>, <a href="../p3/07-performance.html">3.7</a>, <a href="../p4/04-memory-anr-perfetto.html">4.4</a></td></tr>
+<tr><td>M5</td><td>R8, ký app, AAB, chính sách dữ liệu, internal testing</td><td>Bản release đã chạy thử trên máy thật</td><td><a href="../p3/08-security-r8.html">3.8</a>, <a href="../p3/09-ci-cd-release.html">3.9</a></td></tr>
+</table>
+<p>Một mẹo quản lý mốc: viết “bằng chứng nộp” trước khi viết code. Nếu bạn không biết sẽ chứng minh bằng gì, yêu cầu đó còn mơ hồ.</p>
+
+<h3>Thang chấm (100 điểm)</h3>
+<table>
+<tr><th>Tiêu chí</th><th>Điểm</th><th>Đạt trọn</th><th>Đạt một nửa</th></tr>
+<tr><td>Chức năng F1 đến F6</td><td>20</td><td>Đủ, có trạng thái rỗng, lỗi, đang tải</td><td>Chỉ đường thuận lợi chạy</td></tr>
+<tr><td>Kiến trúc</td><td>15</td><td>UI không import Room hay Retrofit; một nguồn sự thật; quyết định có ghi lại</td><td>Có tầng nhưng rò kiểu dữ liệu lên UI</td></tr>
+<tr><td>Đồng bộ và dữ liệu</td><td>20</td><td>Idempotent, tombstone, xung đột có test; tiền là số nguyên; migration có test</td><td>Đồng bộ được khi mạng tốt</td></tr>
+<tr><td>Test</td><td>15</td><td>Luật, ViewModel, DAO, ba luồng UI chính; test không chập chờn</td><td>Chỉ test hàm thuần</td></tr>
+<tr><td>A11y và adaptive</td><td>10</td><td>Qua checklist bài 4.5 ở ba hạng bề rộng</td><td>Sửa một phần theo Scanner</td></tr>
+<tr><td>Hiệu năng và ổn định</td><td>10</td><td>Có số đo trên release, không leak đã biết</td><td>Đánh giá bằng mắt trên bản debug</td></tr>
+<tr><td>Phát hành và tài liệu</td><td>10</td><td>CI, R8, AAB ký, README, ghi chú quyết định</td><td>Build tay được trên máy tác giả</td></tr>
+</table>
+<p>Mức đạt đề xuất là 70, với điều kiện không tiêu chí nào bằng 0. Có ba lỗi làm đồ án không đạt bất kể điểm: mất dữ liệu người dùng, lưu số tiền bằng <code>Float</code> hoặc <code>Double</code>, và đưa khóa bí mật hay keystore vào Git.</p>
+
+<h3>Checklist trước khi phát hành</h3>
+<ul>
+<li><b>Test:</b> toàn bộ test xanh trên CI; chạy tay kịch bản máy bay, xoay máy, “Don't keep activities”, cài đè bản cũ lên có dữ liệu.</li>
+<li><b>A11y:</b> TalkBack đi hết luồng thêm khoản; chữ 200%; Scanner không còn lỗi chưa giải thích.</li>
+<li><b>Hiệu năng:</b> đo cold start và cuộn trên release; Baseline Profile nếu số đo cho thấy cần.</li>
+<li><b>R8:</b> cài chính bản release và đi hết các màn, đặc biệt chỗ serialization; lưu file mapping.</li>
+<li><b>Bảo mật:</b> không log dữ liệu nhạy cảm; kiểm lại quyền và component exported; khai báo Data safety khớp hành vi thật; quyết định có sao lưu database hay không.</li>
+<li><b>CI:</b> secrets nằm trong kho bí mật của CI; build release lặp lại được; <code>versionCode</code> tăng.</li>
+</ul>
+
+<h2>2. Thực hành từng bước</h2>
+<p>Project khóa học có sẵn một <b>bản khung</b> trong package <code>course.p4.capstone</code>. Nó minh họa các hợp đồng và luật đồng bộ bằng bộ nhớ RAM. Nó <i>không</i> phải lời giải: chưa có Room, chưa có mạng, chưa có WorkManager, đóng app là mất dữ liệu. Đồ án của bạn nên nằm ở một project riêng.</p>
+<ol class="steps">
+<li><b>Chốt model</b> trước mọi thứ.
+<div class="code" data-src="course/p4/capstone/Expense.kt#model"><pre><code>
+/** Trạng thái đồng bộ của một dòng dữ liệu trên máy này. */
+enum class SyncState { PENDING, SYNCED }
+
+data class Expense(
+    val id: String, // UUID do client sinh: gửi lại nhiều lần vẫn là cùng một khoản
+    val title: String,
+    val amount: Long, // tiền lưu bằng số nguyên (đồng), không dùng Float/Double
+    val category: String,
+    val updatedAt: Long, // mili giây, dùng để phân xử xung đột
+    val deleted: Boolean = false, // "bia mộ": xóa cũng là một thay đổi cần đẩy lên
+    val syncState: SyncState = SyncState.PENDING,
+)
+</code></pre></div></li>
+<li><b>Viết luật trộn</b> thành hàm thuần. Luật này dùng thời gian của client cho đơn giản; hãy nâng lên số phiên bản như đã bàn.
+<div class="code" data-src="course/p4/capstone/Expense.kt#merge"><pre><code>
+/** Quyết định giữ bản nào khi server gửi về [remote] còn máy đang có [local]. */
+fun mergeExpense(local: Expense?, remote: Expense): Expense {
+    val incoming = remote.copy(syncState = SyncState.SYNCED)
+    return when {
+        local == null -&gt; incoming
+        local.syncState == SyncState.SYNCED -&gt; incoming // không có gì chưa gửi: nghe server
+        remote.updatedAt &gt; local.updatedAt -&gt; incoming // cả hai cùng sửa: bản mới hơn thắng
+        else -&gt; local // giữ bản đang chờ gửi
+    }
+}
+</code></pre></div>
+<div class="code" data-src="course/p4/capstone/Expense.kt#summary"><pre><code>
+fun totalsByCategory(expenses: List&lt;Expense&gt;): List&lt;Pair&lt;String, Long&gt;&gt; =
+    expenses.filterNot { it.deleted }
+        .groupBy { it.category }
+        .map { (category, items) -&gt; category to items.sumOf { it.amount } }
+        .sortedByDescending { it.second }
+</code></pre></div></li>
+<li><b>Khai hợp đồng</b> của tầng data, để UI và test không biết bên dưới là gì.
+<div class="code" data-src="course/p4/capstone/ExpenseRepository.kt#contract"><pre><code>
+interface ExpenseRepository {
+    /** Nguồn sự thật duy nhất cho giao diện: dữ liệu trên máy. */
+    val expenses: Flow&lt;List&lt;Expense&gt;&gt;
+    suspend fun save(expense: Expense)
+    suspend fun delete(id: String, now: Long)
+    suspend fun sync(): Boolean
+}
+
+fun interface ExpenseApi {
+    /** Gửi các thay đổi, nhận về bản hiện tại của server cho những id đó. Phải idempotent theo id. */
+    suspend fun push(changes: List&lt;Expense&gt;): List&lt;Expense&gt;
+}
+</code></pre></div></li>
+<li><b>Cài đặt trong RAM.</b> Đọc kỹ đoạn <code>sync()</code>: nó so bản hiện tại với bản đã gửi trước khi đánh dấu xong, và ném lại <code>CancellationException</code> (bài 2.2).
+<div class="code" data-src="course/p4/capstone/ExpenseRepository.kt#repository"><pre><code>
+/** Bản khung giữ dữ liệu trong RAM. Đồ án thật thay StateFlow bằng Room (bài 2.4, 2.10). */
+class InMemoryExpenseRepository(
+    private val api: ExpenseApi,
+    seed: List&lt;Expense&gt; = emptyList(),
+) : ExpenseRepository {
+    private val rows = MutableStateFlow(seed.associateBy { it.id })
+
+    override val expenses: Flow&lt;List&lt;Expense&gt;&gt; = rows.map { map -&gt;
+        map.values.filterNot { it.deleted }.sortedByDescending { it.updatedAt }
+    }
+
+    override suspend fun save(expense: Expense) {
+        rows.update { it + (expense.id to expense.copy(syncState = SyncState.PENDING)) }
+    }
+
+    override suspend fun delete(id: String, now: Long) {
+        rows.update { map -&gt;
+            val old = map[id] ?: return@update map
+            map + (id to old.copy(deleted = true, updatedAt = now, syncState = SyncState.PENDING))
+        }
+    }
+
+    override suspend fun sync(): Boolean {
+        val pending = rows.value.values.filter { it.syncState == SyncState.PENDING }
+        if (pending.isEmpty()) return true
+        return try {
+            val answers = api.push(pending)
+            val sentById = pending.associateBy { it.id }
+            rows.update { map -&gt;
+                answers.fold(map) { acc, remote -&gt;
+                    val local = acc[remote.id]
+                    // Người dùng sửa tiếp trong lúc đang gửi: bản trên máy đã khác bản đã gửi.
+                    val editedMeanwhile = local != sentById[remote.id]
+                    if (editedMeanwhile) acc
+                    // Server đã trả lời đúng bản ta gửi: lời đáp của server là kết quả cuối.
+                    else acc + (remote.id to remote.copy(syncState = SyncState.SYNCED))
+                }
+            }
+            true
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: IOException) {
+            false // vẫn PENDING, lần sau gửi lại
+        }
+    }
+
+    /** Thay đổi server chủ động gửi về (kéo dữ liệu). */
+    fun applyRemote(remote: List&lt;Expense&gt;) {
+        rows.update { map -&gt;
+            remote.fold(map) { acc, item -&gt; acc + (item.id to mergeExpense(acc[item.id], item)) }
+        }
+    }
+}
+</code></pre></div></li>
+<li><b>Ghép UiState</b> bằng <code>combine</code> (bài 2.3).
+<div class="code" data-src="course/p4/capstone/ExpenseViewModel.kt#ui-state"><pre><code>
+val uiState: StateFlow&lt;ExpenseUiState&gt; =
+    combine(repository.expenses, online, message) { list, isOnline, text -&gt;
+        ExpenseUiState(
+            expenses = list,
+            total = list.sumOf { it.amount },
+            categories = totalsByCategory(list),
+            pendingCount = list.count { it.syncState == SyncState.PENDING },
+            online = isOnline,
+            message = text,
+        )
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ExpenseUiState())
+</code></pre></div></li>
+<li><b>Màn hình</b> dùng lại <code>formatVnd</code> của bài 4.6.
+<div class="code" data-src="course/p4/Lesson0407.kt#screen"><pre><code>
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun CapstoneSkeletonDemo(viewModel: ExpenseViewModel = viewModel()) {
+    val state by viewModel.uiState.collectAsStateWithLifecycle()
+
+    Scaffold(topBar = { TopAppBar(title = { Text("Chi tiêu (bản khung)") }) }) { padding -&gt;
+        LazyColumn(Modifier.padding(padding).fillMaxSize()) {
+            item {
+                Text(
+                    "Tổng: ${formatVnd(state.total)}",
+                    Modifier.padding(horizontal = 16.dp),
+                    style = MaterialTheme.typography.headlineSmall,
+                )
+                Text(
+                    state.categories.joinToString("  ·  ") { (name, sum) -&gt; "$name ${formatVnd(sum)}" },
+                    Modifier.padding(horizontal = 16.dp),
+                )
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .toggleable(state.online, role = Role.Switch, onValueChange = viewModel::setOnline)
+                        .padding(16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text("Giả lập có mạng · ${state.pendingCount} khoản chờ gửi", Modifier.weight(1f))
+                    Switch(checked = state.online, onCheckedChange = null)
+                }
+                Row(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(onClick = viewModel::addSample) { Text("Thêm trà đá") }
+                    OutlinedButton(onClick = viewModel::sync) { Text("Đồng bộ") }
+                }
+                state.message?.let { Text(it, Modifier.padding(16.dp)) }
+                HorizontalDivider(Modifier.padding(top = 8.dp))
+            }
+            items(state.expenses, key = { it.id }) { expense -&gt;
+                ListItem(
+                    headlineContent = { Text(expense.title) },
+                    supportingContent = {
+                        val status = if (expense.syncState == SyncState.PENDING) "Chờ gửi" else "Đã đồng bộ"
+                        Text("${expense.category} · $status")
+                    },
+                    trailingContent = {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(formatVnd(expense.amount))
+                            IconButton(onClick = { viewModel.delete(expense.id) }) {
+                                Icon(Icons.Filled.Delete, contentDescription = "Xóa ${expense.title}")
+                            }
+                        }
+                    },
+                )
+                HorizontalDivider()
+            }
+        }
+    }
+}
+</code></pre></div></li>
+<li><b>Khóa hành vi bằng test</b> trước khi thay ruột bằng Room.
+<div class="code" data-src="/app/src/test/java/com/example/myapplication/course/p4/CapstoneSkeletonTest.kt#merge-test"><pre><code>
+@Test
+fun `ban dang cho gui khong bi server cu hon ghi de`() {
+    val local = expense(amount = 20_000, updatedAt = 5)
+    val remote = expense(amount = 10_000, updatedAt = 3)
+    assertEquals(local, mergeExpense(local, remote))
+}
+
+@Test
+fun `server moi hon thi thang va danh dau SYNCED`() {
+    val merged = mergeExpense(expense(updatedAt = 1), expense(amount = 99, updatedAt = 2))
+    assertEquals(99L, merged.amount)
+    assertEquals(SyncState.SYNCED, merged.syncState)
+}
+</code></pre></div>
+<div class="code" data-src="/app/src/test/java/com/example/myapplication/course/p4/CapstoneSkeletonTest.kt#repo-test"><pre><code>
+@Test
+fun `mat mang thi giu PENDING, co mang lai thi SYNCED`() = runTest {
+    var online = false
+    val repo = InMemoryExpenseRepository(
+        api = ExpenseApi { if (online) it else throw IOException("offline") },
+    )
+    repo.save(expense())
+
+    assertFalse(repo.sync())
+    assertEquals(SyncState.PENDING, repo.expenses.first().single().syncState)
+
+    online = true
+    assertTrue(repo.sync())
+    assertEquals(SyncState.SYNCED, repo.expenses.first().single().syncState)
+}
+
+@Test
+fun `sua trong luc dang gui thi ban sua van cho gui`() = runTest {
+    val serverAnswer = CompletableDeferred&lt;Unit&gt;()
+    val repo = InMemoryExpenseRepository(
+        api = ExpenseApi { sent -&gt;
+            serverAnswer.await() // giữ request "đang bay"
+            sent
+        },
+    )
+    repo.save(expense(amount = 10_000, updatedAt = 1))
+    val syncing = async { repo.sync() }
+    runCurrent()
+
+    repo.save(expense(amount = 25_000, updatedAt = 2))
+    serverAnswer.complete(Unit)
+    assertTrue(syncing.await())
+
+    val row = repo.expenses.first().single()
+    assertEquals(25_000L, row.amount)
+    assertEquals(SyncState.PENDING, row.syncState)
+}
+</code></pre></div>
+<div class="code terminal"><div class="file">Terminal</div><pre><code>
+./gradlew :app:testDebugUnitTest --tests "com.example.myapplication.course.p4.CapstoneSkeletonTest"
+</code></pre></div>
+<p><code>CompletableDeferred</code> giữ yêu cầu “đang bay” đúng lúc bạn muốn sửa dữ liệu. Nhờ đó một lỗi chỉ xảy ra khi mạng chậm trở thành test chạy tức thì và lặp lại được.</p></li>
+</ol>
+
+<h2>3. Chạy thử</h2>
+<div class="phones">
+<figure class="phone-wrap"><div class="phone"><img src="../assets/img/0407-capstone-skeleton.png" alt="Bản khung chi tiêu với tổng tiền, công tắc mạng và các khoản đang chờ gửi"></div><figcaption><b>Hình 4.</b> Bản khung: hai khoản đã đồng bộ, hai khoản chờ gửi.</figcaption></figure>
+</div>
+<video src="../assets/video/0407-capstone-skeleton.mp4" controls muted loop playsinline></video>
+<p>Mở demo: tổng là 700.000 đ, mạng đang tắt, hai khoản chờ gửi. Bấm “Đồng bộ”: sau nửa giây có thông báo không có mạng và không khoản nào đổi. Bật công tắc rồi đồng bộ lại: mọi dòng thành “Đã đồng bộ”. Bấm “Thêm trà đá”: khoản mới hiện ngay ở đầu danh sách, chưa cần mạng. Xóa một khoản: nó biến mất, nhưng số chờ gửi không đếm nó, vì demo đếm trên danh sách đang hiển thị.</p>
+<p>Câu cuối là một thiếu sót cố ý của bản khung: tombstone vẫn chờ gửi mà người dùng không được báo. Trong đồ án, số “chờ gửi” nên lấy từ database, tính cả dòng đã xóa. Đó cũng là bài tập mở rộng đầu tiên.</p>
+
+<h2>4. Lỗi thường gặp</h2>
+<p>Đây là các sai lầm thường gặp khi làm đồ án, kèm cách tránh.</p>
+<details class="error"><summary>Làm đẹp giao diện ba tuần rồi mới thiết kế dữ liệu</summary><p>Thêm đồng bộ sau thì phải đổi id, thêm cột, viết lại DAO. Cách tránh: chốt model và luật đồng bộ ở M1, giao diện M1 để thô.</p></details>
+<details class="error"><summary>Tổng tiền lệch vài đồng</summary><p>Lưu tiền bằng <code>Double</code>: <code>0.1 + 0.2</code> không bằng <code>0.3</code>. Cách tránh: <code>Long</code> theo đơn vị nhỏ nhất của loại tiền.</p></details>
+<details class="error"><summary>Khoản đã xóa sống lại sau khi đồng bộ</summary><p>Xóa thẳng dòng khỏi database. Cách tránh: tombstone, và chỉ dọn sau khi server xác nhận.</p></details>
+<details class="error"><summary>Khoản bị nhân đôi khi mạng chập chờn</summary><p>Server cấp id mới cho mỗi lần nhận POST. Cách tránh: id từ client và thao tác upsert; viết test “phản hồi bị mất”.</p></details>
+<details class="error"><summary>Bản debug chạy, bản release sập khi đọc dữ liệu</summary><p>R8 chỉ được thử vào ngày cuối. Cách tránh: từ M1, cài bản release mỗi cuối mốc; đọc stack trace bằng mapping.</p></details>
+<details class="error"><summary>Đăng xuất hoặc đổi tài khoản làm lẫn dữ liệu</summary><p>Database và worker không gắn với người dùng. Cách tránh: quyết định từ đầu có tài khoản hay không; nếu có, hủy work đang chờ và xử lý dữ liệu khi đăng xuất.</p></details>
+<details class="error"><summary>Phạm vi phình mãi, không bao giờ phát hành</summary><p>Cách tránh: F1 đến F6 là hợp đồng. Ý tưởng mới ghi vào danh sách sau M5.</p></details>
+
+<h2>5. Bài tập</h2>
+<p>Ba mức mở rộng. Hai mức đầu làm trên bản khung để khởi động; mức Khó làm trên đồ án của bạn.</p>
+<div class="exercise"><div class="lv">Dễ</div><p>Sửa số “chờ gửi” của bản khung để tính cả khoản đã xóa nhưng chưa đồng bộ.</p>
+<details><summary>Gợi ý</summary><p>Danh sách hiển thị đã lọc bỏ tombstone. Repository phải cung cấp một Flow riêng.</p></details>
+<details><summary>Lời giải</summary><div class="code"><pre><code>
+// trong InMemoryExpenseRepository
+val pendingCount: Flow&lt;Int&gt; =
+    rows.map { map -> map.values.count { it.syncState == SyncState.PENDING } }
+
+// ViewModel: thêm repository.pendingCount vào combine, dùng nó cho UiState.pendingCount
+</code></pre></div><p>Kiểm tra: xóa “Cà phê sữa” khi mạng tắt, số chờ gửi tăng từ 2 lên 3.</p></details></div>
+<div class="exercise"><div class="lv">Trung bình</div><p>Thêm Hoàn tác khi xóa bằng Snackbar. Hoàn tác phải đúng cả khi khoản đó chưa từng được gửi.</p>
+<details><summary>Gợi ý</summary><p>Giữ nguyên object trước khi xóa, rồi <code>save</code> lại với <code>updatedAt</code> mới. Snackbar đã gặp ở dự án Notes.</p></details>
+<details><summary>Lời giải</summary><div class="code"><pre><code>
+// ViewModel
+fun delete(expense: Expense) = viewModelScope.launch {
+    repository.delete(expense.id, System.currentTimeMillis())
+}
+fun undo(expense: Expense) = viewModelScope.launch {
+    repository.save(expense.copy(deleted = false, updatedAt = System.currentTimeMillis()))
+}
+
+// UI
+scope.launch {
+    viewModel.delete(expense)
+    val result = snackbarHostState.showSnackbar("Đã xóa", actionLabel = "Hoàn tác")
+    if (result == SnackbarResult.ActionPerformed) viewModel.undo(expense)
+}
+</code></pre></div><p>Kiểm tra bằng test repository: save, delete, save lại, danh sách có đúng một khoản và nó là <code>PENDING</code>.</p></details></div>
+<div class="exercise"><div class="lv">Khó</div><p>Chọn một hướng mở rộng: (a) đồng bộ hai chiều có số phiên bản và màn giải quyết xung đột; (b) chia sẻ luật tiền và đồng bộ bằng KMP như bài 4.6; (c) Paging với RemoteMediator cho lịch sử nhiều năm (bài 3.4); (d) widget ghi nhanh; (e) khóa app bằng sinh trắc học.</p>
+<details><summary>Gợi ý cho (a)</summary><p>Lưu <code>serverVersion</code> cho mỗi dòng và một con trỏ “đã kéo tới đâu”. Xung đột là khi dòng đang PENDING mà phiên bản server khác phiên bản bạn dựa vào.</p></details>
+<details><summary>Lời giải cho (a), phần luật</summary><div class="code"><pre><code>
+sealed interface Merge {
+    data object TakeRemote : Merge
+    data object KeepLocal : Merge
+    data object Conflict : Merge
+}
+
+fun decide(pending: Boolean, baseVersion: Long, remoteVersion: Long): Merge = when {
+    !pending -> Merge.TakeRemote
+    remoteVersion == baseVersion -> Merge.KeepLocal
+    else -> Merge.Conflict
+}
+</code></pre></div><p>Phần còn lại là lưu cả hai bản khi <code>Conflict</code> và cho người dùng chọn. Kiểm tra: test ba nhánh, và một kịch bản hai thiết bị giả cùng sửa một khoản.</p></details></div>
+
+<h2>6. Tự kiểm tra</h2>
+<ul class="checklist">
+<li><label><input type="checkbox"> Mỗi yêu cầu của tôi có cách chứng minh cụ thể.</label></li>
+<li><label><input type="checkbox"> Tôi giải thích được vì sao cần id từ client, tombstone và luật xung đột.</label></li>
+<li><label><input type="checkbox"> App của tôi dùng được hoàn toàn ở chế độ máy bay.</label></li>
+<li><label><input type="checkbox"> Tôi có test cho mất mạng, gửi lặp và sửa trong lúc gửi.</label></li>
+<li><label><input type="checkbox"> Tôi đã cài và đi hết bản release trên máy thật.</label></li>
+<li><label><input type="checkbox"> Tôi tự chấm theo thang điểm, mỗi điểm kèm bằng chứng.</label></li>
+</ul>
+
+<div class="callout tip"><span class="title">✅ Lời kết khóa học</span>Bạn đã đi từ cài đặt môi trường tới một app có đồng bộ. Điều đáng mang theo không phải tên API, vốn sẽ đổi, mà thói quen: hỏi vấn đề là gì, tìm nguồn sự thật, và chứng minh bằng test hay số đo trước khi tin.</div>
+
+<div class="pager" id="pager"></div>
+</main>
+<script src="../assets/course.js"></script>
+</body>
+</html>

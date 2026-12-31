@@ -1,0 +1,96 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bài 1.4 · Compose: Composable, Modifier, Layout — Khóa học Android</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<!-- data-root: đường dẫn về thư mục course/. data-lesson: id trong COURSE (assets/course.js). -->
+<body data-root="../" data-lesson="0104">
+<nav class="sidebar" id="sidebar"></nav>
+<main>
+  <div class="breadcrumb">Phần 1 · Cơ bản › Bài 4</div>
+  <h1>Compose: Composable, Modifier, Layout</h1>
+  <p class="lead">Một câu mô tả bài học này giải quyết vấn đề gì.</p>
+  <div class="meta"><span class="tag">Cơ bản</span><span class="tag">⏱ 45 phút</span></div>
+
+  <!-- 1. MỤC TIÊU -->
+  <div class="goals">
+    <h3>🎯 Sau bài này bạn sẽ</h3>
+    <ul><li>…</li><li>…</li></ul>
+  </div>
+
+  <!-- 2. KHÁI NIỆM + HÌNH -->
+  <h2>1. Khái niệm</h2>
+  <p>Giải thích bằng ví dụ đời thường trước, thuật ngữ sau.</p>
+
+  <figure class="diagram">
+    <!-- SVG inline, vẽ tay. Dùng fill="currentColor" hoặc màu cố định có độ tương phản tốt ở cả nền sáng/tối. -->
+    <svg viewBox="0 0 600 160" width="600" role="img" aria-label="Mô tả hình">
+      <rect x="20" y="40" width="160" height="70" rx="10" fill="#e3f3ea" stroke="#2e7d5b" stroke-width="2"/>
+      <text x="100" y="80" text-anchor="middle" font-size="15" fill="#1d2330">Composable</text>
+      <line x1="180" y1="75" x2="300" y2="75" stroke="#5b6475" stroke-width="2" marker-end="url(#arr)"/>
+      <defs><marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#5b6475"/></marker></defs>
+    </svg>
+    <figcaption><b>Hình 1.</b> Chú thích ngắn gọn hình nói gì.</figcaption>
+  </figure>
+
+  <div class="callout info"><span class="title">💡 Ghi nhớ</span>Ý quan trọng nhất.</div>
+  <div class="callout tip"><span class="title">✅ Mẹo</span>…</div>
+  <div class="callout warn"><span class="title">⚠️ Chú ý</span>…</div>
+
+  <!-- 3. CODE TỪNG BƯỚC -->
+  <h2>2. Thực hành từng bước</h2>
+  <ol class="steps">
+    <li><b>Tạo file</b> <code>app/src/main/java/com/example/myapplication/course/p1/Lesson0104.kt</code>
+      <div class="code"><div class="file">Lesson0104.kt</div><pre><code>
+@Composable
+fun Greeting(name: String) {
+    Text("Xin chào $name")  // comment giải thích
+}
+      </code></pre></div>
+    </li>
+  </ol>
+
+  <!-- So sánh đúng/sai -->
+  <div class="compare">
+    <div class="bad-side"><div class="label">❌ Sai</div><div class="code"><pre><code>…</code></pre></div><p>Vì sao sai.</p></div>
+    <div class="good-side"><div class="label">✅ Đúng</div><div class="code"><pre><code>…</code></pre></div><p>Vì sao đúng.</p></div>
+  </div>
+
+  <!-- Terminal -->
+  <div class="code terminal"><div class="file">Terminal</div><pre><code>
+./gradlew installDebug
+  </code></pre></div>
+
+  <!-- 4. CHẠY THỬ: ảnh chụp emulator, tên file = demo id -->
+  <h2>3. Chạy thử</h2>
+  <div class="phones">
+    <figure class="phone-wrap">
+      <div class="phone"><img src="../assets/img/0104-modifier.png" alt="Màn hình demo Modifier"></div>
+      <figcaption><b>Hình 2.</b> Kết quả trên emulator.</figcaption>
+    </figure>
+  </div>
+
+  <!-- 5. LỖI THƯỜNG GẶP -->
+  <h2>4. Lỗi thường gặp</h2>
+  <details class="error"><summary>Tên lỗi / triệu chứng</summary><p>Nguyên nhân → cách sửa.</p></details>
+
+  <!-- 6. BÀI TẬP -->
+  <h2>5. Bài tập</h2>
+  <div class="exercise"><div class="lv">Dễ</div><p>Đề bài.</p>
+    <details><summary>Gợi ý / lời giải</summary><div class="code"><pre><code>…</code></pre></div></details>
+  </div>
+
+  <!-- 7. CHECKLIST -->
+  <h2>6. Tự kiểm tra</h2>
+  <ul class="checklist">
+    <li><label><input type="checkbox"> Tôi giải thích được …</label></li>
+  </ul>
+
+  <div class="pager" id="pager"></div>
+</main>
+<script src="../assets/course.js"></script>
+</body>
+</html>

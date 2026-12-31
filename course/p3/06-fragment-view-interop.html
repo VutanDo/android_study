@@ -1,0 +1,629 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bài 3.6 · Fragment, View/XML &amp; interop — Khóa học Android</title>
+<link rel="stylesheet" href="../assets/style.css">
+<style>
+figure.diagram svg text { font-family: var(--font); }
+.code .file { padding-right: 90px; }
+</style>
+</head>
+<body data-root="../" data-lesson="0306">
+<nav class="sidebar" id="sidebar"></nav>
+<main>
+<div class="breadcrumb">Phần 3 · Nâng cao › Bài 6</div>
+<h1>Fragment, View/XML &amp; interop</h1>
+<p class="lead">Đọc được codebase viết bằng View và Fragment, nhúng View vào Compose và Compose vào View, và chuyển dần một app cũ mà không phải viết lại từ đầu.</p>
+<div class="meta"><span class="tag">Nâng cao</span><span class="tag">⏱ 150 phút</span></div>
+
+<div class="goals"><h3>🎯 Sau bài này bạn sẽ</h3><ul>
+<li>Giải thích được hệ View khác Compose ở đâu, và khi nào bạn vẫn phải dùng nó.</li>
+<li>Dùng đúng <code>factory</code>, <code>update</code>, <code>onReset</code>, <code>onRelease</code> của <code>AndroidView</code>.</li>
+<li>Đặt Compose vào layout XML và Fragment với <code>ViewCompositionStrategy</code> phù hợp.</li>
+<li>Phân biệt vòng đời của Fragment với vòng đời View của nó, và dùng <code>viewLifecycleOwner</code> đúng chỗ.</li>
+<li>Nhúng Fragment cũ bằng <code>AndroidFragment</code> và lên kế hoạch di trú từng bước.</li>
+</ul></div>
+
+<h2>1. Khái niệm</h2>
+
+<h3>Vấn đề: phần lớn code Android ngoài kia không phải Compose</h3>
+<p>Từ <a href="../p1/04-compose-layout.html">bài 1.4</a> đến giờ, mọi giao diện bạn viết đều là composable. Ngoài đời, bạn sẽ gặp hai tình huống buộc phải biết thêm hệ cũ. <b>Một:</b> vào một công ty có app đã chạy nhiều năm, hàng trăm màn hình là Fragment với layout XML. Bạn phải đọc, sửa lỗi và thêm tính năng ngay trên đó. <b>Hai:</b> một số thứ chỉ có dạng View. <code>WebView</code> là thành phần của hệ điều hành. SDK quảng cáo (<code>AdView</code>), nhiều SDK thanh toán, video, camera hay biểu đồ cũng đưa ra View. Bản đồ Google có <code>MapView</code>; ở đây Google còn cung cấp thư viện <code>maps-compose</code> bọc sẵn, mà bên trong vẫn là View.</p>
+<p>Tin tốt là Compose được thiết kế để sống chung. Bạn không phải chọn một trong hai cho cả app; có cầu nối theo cả hai chiều, và cho cả Fragment.</p>
+<figure class="diagram">
+<svg viewBox="0 0 740 250" width="740" role="img" aria-label="Ba cây cầu: AndroidView đưa View vào Compose, ComposeView đưa Compose vào View, AndroidFragment đưa Fragment vào Compose">
+<defs><marker id="f1-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8a93a6"/></marker></defs>
+<g font-family="sans-serif" font-size="13" text-anchor="middle">
+<g stroke-width="2"><rect x="20" y="30" width="230" height="190" rx="12" fill="#cfe9dc" stroke="#2e7d5b"/><rect x="490" y="30" width="230" height="190" rx="12" fill="#f8e6c4" stroke="#b7791f"/></g>
+<g fill="#1d2330" font-weight="700"><text x="135" y="55">Thế giới Compose</text><text x="605" y="55">Thế giới View</text></g>
+<g fill="#1d2330"><text x="135" y="90">hàm @Composable</text><text x="135" y="112">state → recomposition</text><text x="605" y="90">object View / ViewGroup</text><text x="605" y="112">gọi setter để đổi</text><text x="605" y="134">XML, Fragment</text></g>
+<g stroke="#8a93a6" stroke-width="2"><path d="M487,80 L253,80" marker-end="url(#f1-a)"/><path d="M253,140 L487,140" marker-end="url(#f1-a)"/><path d="M487,195 L253,195" marker-end="url(#f1-a)"/></g>
+<g fill="currentColor"><text x="370" y="70">AndroidView { View }</text><text x="370" y="130">ComposeView.setContent { }</text><text x="370" y="185">AndroidFragment&lt;T&gt;()</text></g>
+</g>
+</svg>
+<figcaption><b>Hình 1.</b> Mỗi cầu nối đi một chiều; app thật thường dùng cả ba trong giai đoạn chuyển đổi.</figcaption>
+</figure>
+
+<h3>Hệ View trong năm phút</h3>
+<p>Một <b>View</b> là object đại diện cho một hình chữ nhật trên màn hình: <code>TextView</code>, <code>Button</code>, <code>ImageView</code>. Một <b>ViewGroup</b> là View chứa các View khác (<code>LinearLayout</code>, <code>FrameLayout</code>, <code>ConstraintLayout</code>, <code>RecyclerView</code>), tạo thành cây. Mỗi khung hình cần vẽ lại, cây đi qua <b>measure</b> (mỗi View muốn to bao nhiêu), <b>layout</b> (đặt ở đâu) và <b>draw</b> (vẽ).</p>
+<p>Cây thường được khai trong file <b>XML</b> dưới <code>res/layout/</code>, rồi <b>inflate</b> (biến XML thành object) lúc chạy. Code lấy object ra bằng <code>findViewById(R.id.…)</code>, hoặc bằng <b>ViewBinding</b>, một lớp sinh tự động có sẵn field đúng kiểu cho mỗi id.</p>
+<p>Khác biệt cốt lõi với Compose nằm ở <i>ai cập nhật giao diện</i>. Ở Compose bạn mô tả "với state này thì màn hình như thế này", framework tự tính phần cần đổi (bài 1.5). Ở View, giao diện là những object sống lâu và có trạng thái riêng; dữ liệu đổi thì <b>bạn</b> phải tìm đúng object và gọi setter: <code>followers.text = "129"</code>. Quên một chỗ là màn hình và dữ liệu lệch nhau. Đây là kiểu lập trình <b>imperative</b> (ra lệnh), còn Compose là <b>declarative</b> (mô tả). Mọi cầu nối trong bài đều xoay quanh việc dịch giữa hai kiểu này.</p>
+
+<h3>AndroidView: factory tạo, update đồng bộ</h3>
+<p><code>AndroidView</code> là composable chiếm một chỗ trong layout Compose và đặt một View thật vào đó. Hai lambda chính có hai vai trò khác hẳn nhau. <code>factory</code> nhận <code>Context</code>, trả về View, chạy <b>một lần</b> cho mỗi View được tạo. Đặt ở đây việc khởi tạo và những thứ không bao giờ đổi: listener, cấu hình. <code>update</code> chạy ngay sau factory, rồi chạy lại mỗi khi một state nó đọc thay đổi. Đây là nơi dịch state Compose thành lời gọi setter. Cả hai chạy trên main thread.</p>
+<p>Chiều ngược lại, từ View về Compose, đi qua callback: listener cài trong factory ghi vào state Compose. Vì factory chỉ chạy một lần, lambda nó bắt được là lambda của <i>lần đầu</i>. Nếu callback có thể đổi giữa các lần recomposition, đọc nó qua <code>rememberUpdatedState</code> (bài 3.2).</p>
+<h4>Trong danh sách: onReset và onRelease</h4>
+<p>Tạo View đắt hơn nhiều so với đổi chữ trên View có sẵn, đó là lý do <code>RecyclerView</code> tái sử dụng View. <code>LazyColumn</code> cũng tái sử dụng node của Compose, nhưng với <code>AndroidView</code> bản mặc định <b>không</b> giữ lại View: cuộn khỏi màn hình là bỏ. Muốn tái sử dụng, truyền <code>onReset</code> khác <code>null</code>. Nó được gọi khi View sắp được dùng cho chỗ mới, trước <code>update</code>, để bạn xóa dấu vết cũ: dừng animation, bỏ ảnh đang tải, xóa chữ người dùng gõ. <code>onRelease</code> được gọi khi View rời composition vĩnh viễn: hủy tài nguyên ở đây (<code>webView.destroy()</code>, <code>mapView.onDestroy()</code>, <code>adView.destroy()</code>). Tài liệu API lưu ý <code>onReset</code> không nhất thiết được theo ngay bởi <code>update</code>: View có thể bị cất tạm trước khi có chỗ mới.</p>
+<figure class="diagram">
+<svg viewBox="0 0 740 230" width="740" role="img" aria-label="Vòng đời View trong AndroidView: factory, update lặp lại, onReset rồi update khi tái sử dụng, cuối cùng onRelease">
+<defs><marker id="f2-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8a93a6"/></marker></defs>
+<g font-family="sans-serif" font-size="13" text-anchor="middle">
+<g stroke-width="2"><rect x="10" y="85" width="120" height="50" rx="9" fill="#d6e4fb" stroke="#2f6fd6"/><rect x="200" y="85" width="140" height="50" rx="9" fill="#cfe9dc" stroke="#2e7d5b"/><rect x="420" y="85" width="120" height="50" rx="9" fill="#f8e6c4" stroke="#b7791f"/><rect x="610" y="85" width="120" height="50" rx="9" fill="#f6d5d0" stroke="#c0392b"/></g>
+<g fill="#1d2330"><text x="70" y="115">factory</text><text x="270" y="115">update</text><text x="480" y="115">onReset</text><text x="670" y="115">onRelease</text></g>
+<g stroke="#8a93a6" stroke-width="2" fill="none"><path d="M130,110 L197,110" marker-end="url(#f2-a)"/><path d="M340,110 L417,110" marker-end="url(#f2-a)"/><path d="M480,85 C460,30 300,30 275,82" marker-end="url(#f2-a)"/><path d="M230,85 C200,35 340,35 310,82" marker-end="url(#f2-a)"/><path d="M540,110 L607,110" marker-end="url(#f2-a)"/></g>
+<g fill="currentColor" font-size="12"><text x="200" y="30">state đổi: chạy lại</text><text x="430" y="30">tái sử dụng cho dòng khác</text><text x="380" y="132">cuộn khuất</text><text x="575" y="132">bỏ hẳn</text><text x="70" y="160">1 lần / View</text></g>
+<text x="370" y="205" fill="#8a93a6" font-size="12">Không có onReset: cuộn khuất là đi thẳng tới onRelease, dòng mới gọi factory lại.</text>
+</g>
+</svg>
+<figcaption><b>Hình 2.</b> Một View có thể phục vụ nhiều dòng; mọi thứ riêng của dòng cũ phải được dọn ở <code>onReset</code> hoặc ghi đè ở <code>update</code>.</figcaption>
+</figure>
+<p><b>Ranh giới.</b> Đừng dùng <code>AndroidView</code> cho thứ Compose làm được: mỗi cái kéo theo một cây View riêng, không theo theme Material, semantics và test khác đi (UI test ở <a href="05-testing.html">bài 3.5</a> không nhìn thấy bên trong View; cần Espresso). Cũng đừng giữ View trong <code>remember</code> rồi đưa vào factory; hãy để factory tạo nó.</p>
+
+<h3>ComposeView và khi nào composition bị hủy</h3>
+<p>Chiều ngược lại dùng <b>ComposeView</b>: một View bình thường, đặt được trong XML hay tạo bằng code, có hàm <code>setContent { }</code>. Đằng sau nó là một composition riêng, có state, có effect đang chạy. View cũ không biết tự "dọn" composition, nên bạn chọn <b>ViewCompositionStrategy</b>: luật quyết định lúc nào composition bị hủy.</p>
+<table>
+<tr><th>Chiến lược</th><th>Hủy composition khi</th><th>Dùng cho</th></tr>
+<tr><td><code>DisposeOnDetachedFromWindowOrReleasedFromPool</code> (mặc định hiện nay)</td><td>View rời cửa sổ; nếu nằm trong pooling container như <code>RecyclerView</code> thì khi bị loại khỏi pool</td><td>Hầu hết trường hợp, item RecyclerView</td></tr>
+<tr><td><code>DisposeOnViewTreeLifecycleDestroyed</code></td><td>Lifecycle của cây View (ví dụ view của Fragment) tới <code>ON_DESTROY</code></td><td>ComposeView trong Fragment</td></tr>
+<tr><td><code>DisposeOnLifecycleDestroyed(lifecycle)</code></td><td>Lifecycle bạn chỉ định bị hủy</td><td>Khi đã biết rõ chủ sở hữu</td></tr>
+</table>
+<p>Vì sao Fragment cần luật riêng? View của Fragment có thể bị tháo khỏi cửa sổ và gắn lại (khi chuyển cảnh, khi Fragment nằm trong pager) mà vẫn là cùng một View còn sống. Gắn composition với "rời cửa sổ" thì nó bị hủy và dựng lại, mất state <code>remember</code>. Gắn với view lifecycle thì nó sống đúng bằng View của Fragment.</p>
+<figure class="diagram">
+<svg viewBox="0 0 740 210" width="740" role="img" aria-label="So hai chiến lược: theo cửa sổ thì composition bị hủy mỗi lần View tháo ra; theo view lifecycle thì sống tới onDestroyView">
+<defs><marker id="f3-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8a93a6"/></marker></defs>
+<g font-family="sans-serif" font-size="13">
+<g fill="currentColor"><text x="10" y="30">View của Fragment:</text><text x="190" y="30">gắn</text><text x="340" y="30">tạm tháo</text><text x="470" y="30">gắn lại</text><text x="610" y="30">onDestroyView</text></g>
+<line x1="190" y1="45" x2="710" y2="45" stroke="#8a93a6" stroke-width="2" marker-end="url(#f3-a)"/>
+<text x="10" y="92" fill="currentColor">Theo cửa sổ</text>
+<g stroke-width="2"><rect x="190" y="75" width="145" height="28" rx="6" fill="#cfe9dc" stroke="#2e7d5b"/><rect x="335" y="75" width="135" height="28" rx="6" fill="#f6d5d0" stroke="#c0392b"/><rect x="470" y="75" width="150" height="28" rx="6" fill="#cfe9dc" stroke="#2e7d5b"/></g>
+<g fill="#1d2330" text-anchor="middle"><text x="262" y="94">composition 1</text><text x="402" y="94">bị hủy</text><text x="545" y="94">composition 2 (mới)</text></g>
+<text x="10" y="152" fill="currentColor">Theo view lifecycle</text>
+<rect x="190" y="135" width="430" height="28" rx="6" fill="#d6e4fb" stroke="#2f6fd6" stroke-width="2"/>
+<text x="405" y="154" text-anchor="middle" fill="#1d2330">một composition, state remember còn nguyên</text>
+<text x="370" y="195" text-anchor="middle" fill="#8a93a6" font-size="12">Cả hai đều dọn khi View bị hủy hẳn; khác nhau ở đoạn giữa.</text>
+</g>
+</svg>
+<figcaption><b>Hình 3.</b> Chiến lược quyết định composition sống cùng cái gì; trong Fragment, hãy để nó sống cùng view lifecycle.</figcaption>
+</figure>
+
+<h3>Fragment: một màn hình con do FragmentManager quản lý</h3>
+<p><b>Fragment</b> là một mảnh giao diện kèm logic, sống bên trong một Activity, có vòng đời riêng. Nó ra đời để một Activity chứa được nhiều khung (danh sách bên trái, chi tiết bên phải trên máy tính bảng), và về sau trở thành đơn vị màn hình trong kiến trúc "một Activity". Bạn không gọi các callback của nó; bạn đưa Fragment cho <b>FragmentManager</b> bằng một <b>transaction</b> (<code>add</code>, <code>replace</code>, <code>remove</code>, có thể <code>addToBackStack</code>), và FragmentManager đưa nó qua các trạng thái. Activity phải là <code>FragmentActivity</code> (hoặc lớp con như <code>AppCompatActivity</code>); đó là lý do <code>MainActivity</code> của khóa học kế thừa <code>FragmentActivity</code>. Fragment có thể chứa Fragment con, quản bằng <code>childFragmentManager</code>.</p>
+<p>Vì hệ thống có thể tự tạo lại Fragment (xoay máy, process death), Fragment phải có constructor rỗng và nhận tham số qua <code>arguments</code> (một <code>Bundle</code> được lưu lại), không qua constructor.</p>
+<h4>Hai vòng đời trong một Fragment</h4>
+<p>Đây là điểm gây nhiều lỗi nhất. <b>Object Fragment</b> và <b>View của nó</b> không sống bằng nhau. Khi bạn <code>replace</code> A bằng B và đưa vào back stack, A không bị hủy: nó đi xuống tới <code>onDestroyView</code> rồi dừng. View bị bỏ để tiết kiệm bộ nhớ, còn object, field và ViewModel của A vẫn đó. Bấm quay lại, A chạy <code>onCreateView</code> lần nữa với một View hoàn toàn mới, không qua <code>onCreate</code>.</p>
+<figure class="diagram">
+<svg viewBox="0 0 740 230" width="740" role="img" aria-label="Fragment A sống suốt từ onCreate tới onDestroy, còn View của nó được tạo, hủy khi bị thay bằng B, rồi tạo lại khi quay về">
+<g font-family="sans-serif" font-size="13" text-anchor="middle">
+<text x="10" y="55" fill="currentColor" text-anchor="start">Object A</text>
+<rect x="100" y="35" width="620" height="32" rx="7" fill="#d6e4fb" stroke="#2f6fd6" stroke-width="2"/>
+<text x="410" y="56" fill="#1d2330">fragment lifecycle: onCreate … onDestroy (field còn nguyên)</text>
+<text x="10" y="115" fill="currentColor" text-anchor="start">View của A</text>
+<g stroke-width="2"><rect x="130" y="95" width="200" height="32" rx="7" fill="#cfe9dc" stroke="#2e7d5b"/><rect x="500" y="95" width="200" height="32" rx="7" fill="#cfe9dc" stroke="#2e7d5b"/><rect x="340" y="95" width="150" height="32" rx="7" fill="none" stroke="#c0392b" stroke-dasharray="5 4"/></g>
+<g fill="#1d2330"><text x="230" y="116">View số 1</text><text x="600" y="116">View số 2 (mới)</text></g>
+<text x="415" y="116" fill="currentColor">không có View</text>
+<g fill="currentColor" font-size="12"><text x="130" y="148">onCreateView</text><text x="330" y="148">onDestroyView</text><text x="505" y="148">onCreateView</text><text x="700" y="148">onDestroyView</text></g>
+<text x="10" y="190" fill="currentColor" text-anchor="start">Màn hình</text>
+<g stroke-width="2"><rect x="130" y="172" width="200" height="28" rx="6" fill="#eef0f4" stroke="#8a93a6"/><rect x="340" y="172" width="150" height="28" rx="6" fill="#f8e6c4" stroke="#b7791f"/><rect x="500" y="172" width="200" height="28" rx="6" fill="#eef0f4" stroke="#8a93a6"/></g>
+<g fill="#1d2330"><text x="230" y="191">thấy A</text><text x="415" y="191">replace bằng B</text><text x="600" y="191">popBackStack</text></g>
+</g>
+</svg>
+<figcaption><b>Hình 4.</b> Fragment trên back stack còn sống nhưng không có View; đừng để thứ gì giữ View cũ.</figcaption>
+</figure>
+<p>Hai hệ quả. <b>Một:</b> Fragment có hai <code>LifecycleOwner</code>: chính nó, và <code>viewLifecycleOwner</code> cho View. Mọi thứ đụng tới View (collect Flow rồi gán vào TextView, observe LiveData) phải gắn với <code>viewLifecycleOwner</code>. Gắn với <code>this</code> thì sau khi quay lại bạn có hai bộ collect, một bộ trỏ vào View đã bỏ. <b>Hai:</b> field giữ View hay binding phải gán <code>null</code> trong <code>onDestroyView</code>, nếu không View cũ cùng cả cây của nó bị rò rỉ.</p>
+<p>Mẫu collect Flow chuẩn trong Fragment là <code>viewLifecycleOwner.lifecycleScope.launch</code> rồi <code>repeatOnLifecycle(Lifecycle.State.STARTED)</code>: coroutine chạy khi nhìn thấy, bị hủy khi xuống nền và khởi động lại khi quay lại. Đó chính là việc <code>collectAsStateWithLifecycle</code> làm hộ bạn bên Compose (bài 2.1).</p>
+
+<h3>AndroidFragment: Fragment cũ trong giao diện mới</h3>
+<p>Thư viện <code>androidx.fragment:fragment-compose</code> có composable <code>AndroidFragment&lt;T&gt;()</code>. Khi vào composition, nó tạo Fragment qua FragmentManager của Activity (hoặc của Fragment cha) và đặt View vào chỗ đó. Khi rời composition, nó lưu instance state vào <code>FragmentState</code> rồi remove Fragment. Tham số <code>arguments</code> truyền vào Fragment, <code>onUpdate</code> cho bạn tham chiếu tới Fragment để gọi hàm trên nó, <code>fragmentState</code> (từ <code>rememberFragmentState()</code>) giữ state đã lưu; muốn state sống qua việc ẩn rồi hiện lại, khai <code>rememberFragmentState()</code> ở <i>ngoài</i> nhánh <code>if</code> chứa <code>AndroidFragment</code>. Đây là công cụ chuyển tiếp: tài liệu chính thức khuyên app thuần Compose không dùng Fragment nữa.</p>
+<p>Đừng tự làm việc này bằng <code>AndroidView</code> + <code>FragmentContainerView</code> + transaction: bạn sẽ phải tự xử lý id, khôi phục sau xoay máy và gỡ Fragment đúng lúc.</p>
+
+<h3>Di trú dần từ View sang Compose</h3>
+<p>"Dừng làm tính năng ba tháng để viết lại" gần như luôn thất bại. Hướng dẫn của Android khuyên đi từng bước, để hai hệ cùng tồn tại cho tới khi phần cũ hết.</p>
+<figure class="diagram">
+<svg viewBox="0 0 740 200" width="740" role="img" aria-label="Bốn bước di trú: màn hình mới bằng Compose, xây thư viện component chung, thay từng màn hình, bỏ Fragment và XML">
+<defs><marker id="f5-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8a93a6"/></marker></defs>
+<g font-family="sans-serif" font-size="13" text-anchor="middle">
+<g stroke-width="2"><rect x="10" y="40" width="160" height="70" rx="10" fill="#d6e4fb" stroke="#2f6fd6"/><rect x="200" y="40" width="160" height="70" rx="10" fill="#d6e4fb" stroke="#2f6fd6"/><rect x="390" y="40" width="160" height="70" rx="10" fill="#f8e6c4" stroke="#b7791f"/><rect x="580" y="40" width="150" height="70" rx="10" fill="#cfe9dc" stroke="#2e7d5b"/></g>
+<g fill="#1d2330"><text x="90" y="70">1. Màn hình mới</text><text x="90" y="92">viết bằng Compose</text><text x="280" y="70">2. Component</text><text x="280" y="92">dùng chung + theme</text><text x="470" y="70">3. Thay từng</text><text x="470" y="92">màn hình cũ</text><text x="655" y="70">4. Gỡ Fragment,</text><text x="655" y="92">XML, navigation cũ</text></g>
+<g stroke="#8a93a6" stroke-width="2"><path d="M170,75 L197,75" marker-end="url(#f5-a)"/><path d="M360,75 L387,75" marker-end="url(#f5-a)"/><path d="M550,75 L577,75" marker-end="url(#f5-a)"/></g>
+<g fill="currentColor" font-size="12"><text x="90" y="135">ComposeView trong</text><text x="90" y="153">Fragment mới</text><text x="280" y="135">ComposeView trong</text><text x="280" y="153">XML cũ dùng chúng</text><text x="470" y="135">ViewModel giữ nguyên,</text><text x="470" y="153">đổi lớp vẽ</text><text x="655" y="135">Navigation Compose</text><text x="655" y="153">(bài 1.8)</text></g>
+</g>
+</svg>
+<figcaption><b>Hình 5.</b> Đi từ lá vào gốc: thay giao diện trước, thay khung điều hướng sau cùng.</figcaption>
+</figure>
+<p>Vài kinh nghiệm quyết định thành bại. Đưa logic ra ViewModel <i>trước</i> khi đổi giao diện: khi state đã nằm ngoài View, thay XML bằng composable chỉ là viết lại lớp vẽ, và test ViewModel (bài 3.5) chứng minh hành vi không đổi. Dựng theme Compose khớp màu và chữ của XML cũ sớm, nếu không màn hình nửa nọ nửa kia trông chắp vá. Chuyển trọn một màn hình thay vì rải mảnh Compose khắp nơi, trừ khi mảnh đó là component dùng lại được. Và giữ điều hướng cũ tới cuối: chừng nào còn Fragment, mỗi màn hình mới là một Fragment mỏng chỉ chứa Compose (<code>Fragment.content { }</code> của <code>fragment-compose</code> làm sẵn việc này, kèm đúng chiến lược hủy).</p>
+
+<h2>2. Thực hành từng bước</h2>
+<p>Code nằm ở <code>course/p3/interop06/</code> và hai layout <code>res/layout/lesson0306_*.xml</code>. Dependency cần thêm trong app của bạn: <code>androidx.fragment:fragment-compose</code> (project khóa học đã có).</p>
+<ol class="steps">
+<li><b>TextView có Spannable.</b> <b>Spannable</b> là chuỗi mang định dạng theo từng đoạn: tô nền, in đậm, liên kết bấm được. Trước hết, phần logic thuần: tìm vị trí cần tô. Nó không đụng Android nên test được trên máy tính.
+<div class="code" data-src="course/p3/interop06/SpannableDemo.kt#matches"><div class="file">SpannableDemo.kt</div><pre><code>
+/** Vị trí mọi lần [query] xuất hiện trong [text], không phân biệt hoa thường. */
+fun findMatches(text: String, query: String): List&lt;IntRange&gt; {
+    if (query.isBlank()) return emptyList()
+    return generateSequence(text.indexOf(query, ignoreCase = true)) { previous -&gt;
+        text.indexOf(query, previous + query.length, ignoreCase = true)
+    }
+        .takeWhile { it &gt;= 0 }
+        .map { it until it + query.length }
+        .toList()
+}
+</code></pre></div>
+<div class="code" data-src="course/p3/interop06/SpannableDemo.kt#span"><div class="file">SpannableDemo.kt</div><pre><code>
+/** Tô nền các chỗ khớp và biến chữ "factory" thành liên kết bấm được. */
+fun styledArticle(query: String, linkWord: String, onLinkClick: () -&gt; Unit): SpannableString {
+    val spannable = SpannableString(ARTICLE)
+    findMatches(ARTICLE, query).forEach { range -&gt;
+        spannable.setSpan(
+            BackgroundColorSpan(Color.argb(110, 255, 193, 7)),
+            range.first, range.last + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
+        )
+    }
+    findMatches(ARTICLE, linkWord).forEach { range -&gt;
+        val link = object : ClickableSpan() {
+            override fun onClick(widget: View) = onLinkClick()
+            override fun updateDrawState(ds: TextPaint) {
+                super.updateDrawState(ds)
+                ds.isUnderlineText = true
+            }
+        }
+        spannable.setSpan(link, range.first, range.last + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        spannable.setSpan(
+            StyleSpan(Typeface.BOLD),
+            range.first, range.last + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
+        )
+    }
+    return spannable
+}
+</code></pre></div></li>
+<li><b>Đặt vào Compose.</b> <code>movementMethod</code> cài trong factory (không đổi), còn chữ, cỡ và màu nằm trong update. Màu lấy từ <code>MaterialTheme</code> vì View không biết gì về theme Compose; thiếu dòng này, chữ đen sẽ chìm trên nền tối.
+<div class="code" data-src="course/p3/interop06/SpannableDemo.kt#android-view"><div class="file">SpannableDemo.kt</div><pre><code>
+AndroidView(
+    modifier = Modifier.fillMaxWidth().padding(16.dp),
+    factory = { context -&gt;
+        // Chạy một lần: tạo View và cài những thứ không đổi.
+        TextView(context).apply {
+            movementMethod = LinkMovementMethod.getInstance()
+        }
+    },
+    update = { view -&gt;
+        // Chạy sau factory và mỗi khi state đọc ở đây thay đổi.
+        view.text = styledArticle(query, "factory") { linkClicks++ }
+        view.textSize = textSize
+        view.setTextColor(textColor)
+        view.setLinkTextColor(linkColor)
+    },
+)
+</code></pre></div>
+<p>Compose thuần cũng làm được việc này bằng <code>AnnotatedString</code>; ví dụ dùng <code>TextView</code> vì bạn sẽ gặp Spannable trong code cũ và trong thư viện trả về <code>Spanned</code> (chẳng hạn kết quả dựng HTML).</p></li>
+<li><b>WebView với nội dung cục bộ.</b> Hàm dựng HTML escape mọi dữ liệu chèn vào, vì chuỗi lấy từ server hay người dùng mà ghép thẳng vào HTML là lỗ hổng chèn mã.
+<div class="code" data-src="course/p3/interop06/WebViewDemo.kt#html"><div class="file">WebViewDemo.kt</div><pre><code>
+fun escapeHtml(text: String): String =
+    text.replace("&amp;", "&amp;amp;").replace("&lt;", "&amp;lt;").replace("&gt;", "&amp;gt;").replace("\"", "&amp;quot;")
+
+/** Trang HTML tạo tại chỗ, không cần mạng. Mọi dữ liệu chèn vào đều được escape. */
+fun articleHtml(article: Article): String = """
+    &lt;html&gt;
+    &lt;head&gt;&lt;meta name="viewport" content="width=device-width, initial-scale=1"&gt;&lt;/head&gt;
+    &lt;body style="font-family: sans-serif; background: #ffffff; color: #1d2330; margin: 16px"&gt;
+      &lt;h2&gt;${escapeHtml(article.title)}&lt;/h2&gt;
+      &lt;p&gt;${escapeHtml(article.body)}&lt;/p&gt;
+      &lt;p&gt;&lt;a href="app://next"&gt;Đọc bài tiếp theo&lt;/a&gt;&lt;/p&gt;
+    &lt;/body&gt;
+    &lt;/html&gt;
+""".trimIndent()
+</code></pre></div>
+<div class="code" data-src="course/p3/interop06/WebViewDemo.kt#web-view"><div class="file">WebViewDemo.kt</div><pre><code>
+@Composable
+fun ArticleWebView(
+    html: String,
+    onLoad: () -&gt; Unit,
+    onLink: (String) -&gt; Unit,
+    modifier: Modifier = Modifier,
+) {
+    // factory chỉ chạy một lần, nên đọc callback qua state để luôn gọi bản mới nhất.
+    val currentOnLink by rememberUpdatedState(onLink)
+
+    AndroidView(
+        modifier = modifier,
+        factory = { context -&gt;
+            WebView(context).apply {
+                // JavaScript tắt sẵn: trang này không cần, đừng bật.
+                webViewClient = object : WebViewClient() {
+                    override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+                        currentOnLink(request.url.toString())
+                        return true // app tự xử lý, WebView không điều hướng
+                    }
+                }
+            }
+        },
+        update = { webView -&gt;
+            // update có thể chạy nhiều lần: chỉ nạp khi nội dung thật sự đổi.
+            if (webView.tag != html) {
+                webView.tag = html
+                webView.loadDataWithBaseURL(null, html, "text/html", "utf-8", null)
+                onLoad()
+            }
+        },
+        onRelease = { webView -&gt; webView.destroy() },
+    )
+}
+</code></pre></div>
+<p>Ba điều đáng nhớ: <code>update</code> so với <code>tag</code> để không nạp lại trang mỗi khi nó chạy lại; liên kết được chặn và biến thành sự kiện Compose; <code>destroy()</code> ở <code>onRelease</code>. <code>loadDataWithBaseURL</code> với dữ liệu tại chỗ không cần mạng.</p></li>
+<li><b>Tái sử dụng trong LazyColumn.</b> Ba bộ đếm cho bạn thấy từng callback chạy bao nhiêu lần. Công tắc đổi giữa truyền <code>onReset</code> và truyền <code>null</code>.
+<div class="code" data-src="course/p3/interop06/ReuseDemo.kt#reuse"><div class="file">ReuseDemo.kt</div><pre><code>
+AndroidView(
+    modifier = Modifier.fillMaxWidth().padding(16.dp),
+    factory = { context -&gt;
+        counters.created++
+        TextView(context).apply { textSize = 18f }
+    },
+    // null = không tái sử dụng: cuộn khỏi màn hình là bỏ View.
+    onReset = if (reuse) {
+        { view -&gt;
+            counters.reset++
+            view.text = "" // xóa trạng thái của dòng cũ
+        }
+    } else {
+        null
+    },
+    onRelease = { counters.released++ },
+    update = { view -&gt;
+        view.setTextColor(textColor)
+        view.text = "Dòng số $index (một TextView)"
+    },
+)
+</code></pre></div></li>
+<li><b>Fragment nhỏ có ghi log.</b> Sổ log là một ViewModel ở phạm vi Activity, nên Fragment (<code>activityViewModels()</code>) và Compose (<code>viewModel()</code>) thấy cùng một object.
+<div class="code" data-src="course/p3/interop06/LifecycleLogViewModel.kt#log-vm"><div class="file">LifecycleLogViewModel.kt</div><pre><code>
+/** Sổ ghi callback, sống ở phạm vi Activity để cả Fragment lẫn Compose cùng thấy. */
+class LifecycleLogViewModel : ViewModel() {
+    private val _entries = MutableStateFlow(emptyList&lt;String&gt;())
+    val entries: StateFlow&lt;List&lt;String&gt;&gt; = _entries.asStateFlow()
+
+    fun add(who: String, callback: String) =
+        _entries.update { (it + "$who · $callback").takeLast(MAX_ENTRIES) }
+
+    fun clear() {
+        _entries.value = emptyList()
+    }
+
+    companion object {
+        const val MAX_ENTRIES = 40
+    }
+}
+</code></pre></div>
+<div class="code" data-src="course/p3/interop06/PageFragment.kt#page-fragment"><div class="file">PageFragment.kt</div><pre><code>
+/** Fragment phải là class public, có constructor rỗng: hệ thống tự tạo lại nó. */
+class PageFragment : Fragment() {
+    private val log: LifecycleLogViewModel by activityViewModels()
+    private val name: String get() = requireArguments().getString(ARG_NAME, "?")
+
+    private fun record(callback: String) {
+        Log.d("Lesson0306", "$name · $callback")
+        log.add(name, callback)
+    }
+
+    override fun onAttach(context: Context) {
+        super.onAttach(context)
+        record("onAttach")
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        record("onCreate")
+    }
+
+    override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?, savedInstanceState: Bundle?): View {
+        record("onCreateView")
+        return TextView(requireContext()).apply {
+            text = "Trang $name"
+            textSize = 24f
+            gravity = Gravity.CENTER
+            setTextColor(Color.BLACK)
+            setBackgroundColor(if (name == "A") 0xFFD6E4FB.toInt() else 0xFFF8E6C4.toInt())
+        }
+    }
+
+    override fun onViewCreated(view: View, savedInstanceState: Bundle?) = record("onViewCreated")
+
+    override fun onStart() {
+        super.onStart()
+        record("onStart")
+    }
+
+    override fun onResume() {
+        super.onResume()
+        record("onResume")
+    }
+
+    override fun onPause() {
+        record("onPause")
+        super.onPause()
+    }
+
+    override fun onStop() {
+        record("onStop")
+        super.onStop()
+    }
+
+    override fun onDestroyView() {
+        record("onDestroyView")
+        super.onDestroyView()
+    }
+
+    override fun onDestroy() {
+        record("onDestroy")
+        super.onDestroy()
+    }
+
+    override fun onDetach() {
+        record("onDetach")
+        super.onDetach()
+    }
+
+    companion object {
+        private const val ARG_NAME = "name"
+
+        // Truyền tham số bằng arguments, không bằng constructor: arguments được lưu và khôi phục.
+        fun newInstance(name: String) = PageFragment().apply {
+            arguments = Bundle().apply { putString(ARG_NAME, name) }
+        }
+    }
+}
+</code></pre></div></li>
+<li><b>Fragment cha với layout XML.</b> Layout <code>lesson0306_host.xml</code> có hai nút và một <code>FragmentContainerView</code> (dùng nó, đừng dùng thẻ <code>&lt;fragment&gt;</code> cũ).
+<div class="code"><div class="file">res/layout/lesson0306_host.xml (rút gọn)</div><pre><code>
+&lt;LinearLayout … android:orientation="vertical"&gt;
+    &lt;LinearLayout …&gt;
+        &lt;Button android:id="@+id/lesson0306_open" android:text="Thay bằng B" … /&gt;
+        &lt;Button android:id="@+id/lesson0306_back" android:text="Quay lại" … /&gt;
+    &lt;/LinearLayout&gt;
+    &lt;androidx.fragment.app.FragmentContainerView
+        android:id="@+id/lesson0306_page_container" … /&gt;
+&lt;/LinearLayout&gt;
+</code></pre></div>
+<div class="code" data-src="course/p3/interop06/HostFragment.kt#host-fragment"><div class="file">HostFragment.kt</div><pre><code>
+/** Fragment cha: chứa một khung và hai nút để thay trang / quay lại trong childFragmentManager. */
+class HostFragment : Fragment(R.layout.lesson0306_host) { // constructor này tự inflate layout
+
+    override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
+        super.onViewCreated(view, savedInstanceState)
+
+        // savedInstanceState != null: FragmentManager đã tự khôi phục trang, đừng add lần nữa.
+        if (savedInstanceState == null &amp;&amp; childFragmentManager.fragments.isEmpty()) {
+            childFragmentManager.commit {
+                setReorderingAllowed(true)
+                add(R.id.lesson0306_page_container, PageFragment.newInstance("A"))
+            }
+        }
+
+        view.findViewById&lt;Button&gt;(R.id.lesson0306_open).setOnClickListener {
+            if (childFragmentManager.backStackEntryCount &gt; 0) return@setOnClickListener
+            childFragmentManager.commit {
+                setReorderingAllowed(true)
+                replace(R.id.lesson0306_page_container, PageFragment.newInstance("B"))
+                addToBackStack(null)
+            }
+        }
+        view.findViewById&lt;Button&gt;(R.id.lesson0306_back).setOnClickListener {
+            childFragmentManager.popBackStack()
+        }
+    }
+}
+</code></pre></div></li>
+<li><b>Nhúng bằng AndroidFragment.</b> Một dòng. Công tắc đưa nó vào và ra khỏi composition để bạn thấy add/remove.
+<div class="code" data-src="course/p3/interop06/FragmentDemo.kt#android-fragment"><div class="file">FragmentDemo.kt</div><pre><code>
+if (shown) {
+    // Vào composition thì Fragment được add; rời composition thì được remove.
+    AndroidFragment&lt;HostFragment&gt;(Modifier.fillMaxWidth().height(220.dp))
+}
+</code></pre></div></li>
+<li><b>ComposeView trong XML.</b> Màn hình "cũ" <code>lesson0306_profile.xml</code> thêm đúng một thẻ:
+<div class="code"><div class="file">res/layout/lesson0306_profile.xml (phần thêm)</div><pre><code>
+&lt;androidx.compose.ui.platform.ComposeView
+    android:id="@+id/lesson0306_compose"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content" /&gt;
+</code></pre></div>
+<div class="code" data-src="course/p3/interop06/ProfileFragment.kt#follow-vm"><div class="file">ProfileFragment.kt</div><pre><code>
+class FollowViewModel : ViewModel() {
+    private val _followers = MutableStateFlow(128)
+    val followers: StateFlow&lt;Int&gt; = _followers.asStateFlow()
+
+    fun follow() = _followers.update { it + 1 }
+    fun unfollow() = _followers.update { maxOf(0, it - 1) }
+}
+</code></pre></div>
+<div class="code" data-src="course/p3/interop06/ProfileFragment.kt#profile-fragment"><div class="file">ProfileFragment.kt</div><pre><code>
+/** Màn hình cũ viết bằng XML, được thêm dần một mảng Compose. */
+class ProfileFragment : Fragment(R.layout.lesson0306_profile) {
+    private val viewModel: FollowViewModel by viewModels()
+
+    override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
+        super.onViewCreated(view, savedInstanceState)
+        val followers = view.findViewById&lt;TextView&gt;(R.id.lesson0306_followers)
+
+        // Nửa View: tự collect và gán vào TextView.
+        viewLifecycleOwner.lifecycleScope.launch {
+            viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                viewModel.followers.collect { followers.text = "$it người theo dõi" }
+            }
+        }
+        view.findViewById&lt;Button&gt;(R.id.lesson0306_unfollow).setOnClickListener { viewModel.unfollow() }
+
+        // Nửa Compose: cùng ViewModel đó.
+        view.findViewById&lt;ComposeView&gt;(R.id.lesson0306_compose).apply {
+            setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
+            setContent {
+                MaterialTheme(colorScheme = lightColorScheme()) { // nền XML luôn sáng
+                    val count by viewModel.followers.collectAsStateWithLifecycle()
+                    Column(Modifier.padding(top = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("Phần này là Compose. Nó cũng thấy con số: $count")
+                        ComposeButton(onClick = viewModel::follow) { Text("Theo dõi (Compose)") }
+                    }
+                }
+            }
+        }
+    }
+}
+</code></pre></div>
+<p>So hai nửa: nửa View cần vài dòng để collect và gán; nửa Compose chỉ đọc state. Cả hai đọc cùng một <code>StateFlow</code>, nên không bao giờ lệch nhau.</p></li>
+<li><b>Test phần logic.</b>
+<div class="code" data-src="/app/src/test/java/com/example/myapplication/course/p3/interop06/InteropLogicTest.kt#html-test"><div class="file">InteropLogicTest.kt</div><pre><code>
+@Test
+fun articleHtml_escapesContent() {
+    val html = articleHtml(Article("A &amp; B", "&lt;script&gt;alert(1)&lt;/script&gt;"))
+
+    assertFalse("&lt;script&gt;" in html)
+    assertTrue("A &amp;amp; B" in html)
+    assertTrue("&amp;lt;script&amp;gt;" in html)
+}
+</code></pre></div>
+<div class="code" data-src="/app/src/test/java/com/example/myapplication/course/p3/interop06/InteropLogicTest.kt#state-test"><div class="file">InteropLogicTest.kt</div><pre><code>
+@Test
+fun lifecycleLog_keepsOnlyNewestEntries() {
+    val log = LifecycleLogViewModel()
+
+    repeat(LifecycleLogViewModel.MAX_ENTRIES + 5) { log.add("A", "call$it") }
+
+    assertEquals(LifecycleLogViewModel.MAX_ENTRIES, log.entries.value.size)
+    assertEquals("A · call5", log.entries.value.first())
+}
+
+@Test
+fun unfollow_neverGoesBelowZero() {
+    val viewModel = FollowViewModel()
+
+    repeat(200) { viewModel.unfollow() }
+
+    assertEquals(0, viewModel.followers.value)
+}
+</code></pre></div>
+<div class="code terminal"><div class="file">Terminal</div><pre><code>
+./gradlew :app:testDebugUnitTest --tests "com.example.myapplication.course.p3.interop06.*"
+</code></pre></div></li>
+</ol>
+
+<h2>3. Chạy thử</h2>
+<div class="phones">
+<figure class="phone-wrap"><div class="phone"><img src="../assets/img/0306-spannable.png" alt="Đoạn văn trong TextView có chữ view được tô nền và chữ factory là liên kết, kèm ô nhập và thanh chỉnh cỡ chữ"></div><figcaption><b>Hình 6.</b> <code>0306-spannable</code></figcaption></figure>
+<figure class="phone-wrap"><div class="phone"><img src="../assets/img/0306-webview.png" alt="Hai chip Bài 1, Bài 2 và dòng Số lần nạp trang: 1 phía trên WebView hiển thị bài Vì sao còn View? với liên kết Đọc bài tiếp theo"></div><figcaption><b>Hình 7.</b> <code>0306-webview</code></figcaption></figure>
+<figure class="phone-wrap"><div class="phone"><img src="../assets/img/0306-view-reuse.png" alt="Danh sách các TextView kèm bộ đếm factory, onReset, onRelease"></div><figcaption><b>Hình 8.</b> <code>0306-view-reuse</code></figcaption></figure>
+</div>
+<div class="phones">
+<figure class="phone-wrap"><div class="phone"><img src="../assets/img/0306-fragment.png" alt="Fragment trang A với hai nút, bên dưới là danh sách callback vòng đời"></div><figcaption><b>Hình 9.</b> <code>0306-fragment</code></figcaption></figure>
+<figure class="phone-wrap"><div class="phone"><img src="../assets/img/0306-compose-in-xml.png" alt="Phần trên là View khai báo trong XML với nút Bỏ theo dõi (View), phần dưới là Compose với nút Theo dõi (Compose), cùng thấy con số 128"></div><figcaption><b>Hình 10.</b> <code>0306-compose-in-xml</code></figcaption></figure>
+<figure class="phone-wrap"><div class="phone"><video src="../assets/video/0306-fragment.mp4" controls muted loop playsinline></video></div><figcaption><b>Hình 11.</b> Thay bằng B rồi quay lại: log cho thấy View của A bị hủy rồi tạo mới.</figcaption></figure>
+</div>
+<p><b>Thí nghiệm 1: vòng đời.</b> Mở <code>0306-fragment</code>. Khi vừa mở, log của A đi từ <code>onAttach</code> tới <code>onResume</code>. Bấm "Xóa log", rồi "Thay bằng B": A đi xuống tới <code>onDestroyView</code> và <b>không có</b> <code>onDestroy</code>. Bấm "Quay lại": A chạy <code>onCreateView</code> mà không có <code>onCreate</code>, còn B đi hết tới <code>onDetach</code>. Cuối cùng gạt tắt "Hiện Fragment": Fragment cha rời composition và mọi trang bị hủy. Xem cùng nội dung bằng <code>adb logcat -s Lesson0306</code>. Thứ tự xen kẽ giữa callback của A và B phụ thuộc transaction và hiệu ứng, đừng viết code dựa vào nó.</p>
+<p><b>Thí nghiệm 2: tái sử dụng.</b> Mở <code>0306-view-reuse</code>, cuộn xuống thật xa. Với công tắc bật, <code>factory</code> gần như đứng yên sau vài cái đầu, <code>onReset</code> tăng theo mỗi lần cuộn. Tắt công tắc (bộ đếm làm lại từ đầu) rồi cuộn: <code>factory</code> và <code>onRelease</code> cùng tăng, mỗi dòng mới là một <code>TextView</code> mới.</p>
+<p><b>Thí nghiệm 3: factory và update.</b> Trong <code>SpannableScreen</code>, chuyển dòng <code>view.textSize = textSize</code> từ <code>update</code> lên trong <code>apply</code> của <code>factory</code> (viết <code>this.textSize = textSize</code>), chạy lại rồi kéo thanh trượt. Nhãn "Cỡ chữ" đổi nhưng đoạn văn đứng yên: factory đã chạy xong và không chạy lại. Trả code về như cũ.</p>
+<p><b>Thí nghiệm 4: xoay máy.</b> Ở <code>0306-compose-in-xml</code>, bấm theo dõi vài lần rồi xoay. Con số giữ nguyên vì <code>viewModels()</code> của Fragment đi theo Fragment qua configuration change (bài 2.1).</p>
+
+<h2>4. Lỗi thường gặp</h2>
+<details class="error"><summary>Giao diện View không đổi dù state đã đổi</summary>
+<p>State được đọc trong <code>factory</code> (chạy một lần) thay vì <code>update</code>. Chuyển mọi lời gọi setter phụ thuộc state sang <code>update</code>.</p></details>
+<details class="error"><summary><code>IllegalStateException: The specified child already has a parent. You must call removeView() on the child's parent first.</code></summary>
+<p><code>factory</code> trả về một View đã tạo sẵn và đang nằm chỗ khác (giữ trong <code>remember</code>, biến toàn cục, hay field của Activity). Luôn tạo View mới bên trong factory.</p></details>
+<details class="error"><summary><code>Can't access the Fragment View's LifecycleOwner … when getView() is null</code></summary>
+<p>Gọi <code>viewLifecycleOwner</code> ngoài khoảng <code>onCreateView</code>–<code>onDestroyView</code>, thường là trong <code>onCreate</code>. Chuyển việc đó sang <code>onViewCreated</code>.</p></details>
+<details class="error"><summary>Sau khi quay lại màn hình, mỗi sự kiện được xử lý hai, ba lần</summary>
+<p>Collect hoặc observe gắn với Fragment (<code>lifecycleScope</code>, <code>this</code>) trong <code>onViewCreated</code>: mỗi lần View được tạo lại thêm một bộ nữa. Dùng <code>viewLifecycleOwner.lifecycleScope</code> kèm <code>repeatOnLifecycle</code>.</p></details>
+<details class="error"><summary><code>Fragment$InstantiationException: Unable to instantiate fragment …</code> sau khi xoay máy</summary>
+<p>Fragment có constructor nhận tham số, hoặc không public, hoặc là inner class. Hệ thống cần constructor public rỗng; truyền dữ liệu bằng <code>arguments</code>.</p></details>
+<details class="error"><summary><code>IllegalStateException: View … is not within a subclass of FragmentActivity.</code></summary>
+<p><code>AndroidFragment</code> nằm trong <code>ComponentActivity</code> (mẫu project mặc định), kể cả Activity trống của <code>createComposeRule()</code> trong test. Đổi Activity sang <code>FragmentActivity</code>.</p></details>
+<details class="error"><summary>Bấm Back của hệ thống không quay về trang trước trong childFragmentManager</summary>
+<p>Back hệ thống chỉ pop back stack con khi Fragment cha được đặt làm <code>setPrimaryNavigationFragment</code>. Demo này không đặt, nên Back thoát demo; dùng nút "Quay lại". Trong app thật, đừng để hai hệ điều hướng cùng tranh nút Back.</p></details>
+<details class="error"><summary>Chữ trong View hoặc ComposeView chìm vào nền ở chế độ tối</summary>
+<p>Hai hệ có hai theme riêng. View lấy theme XML của Activity, composable lấy <code>MaterialTheme</code>. Đồng bộ màu ở cả hai phía; demo cố định nền sáng cho layout XML để đơn giản.</p></details>
+
+<h2>5. Bài tập</h2>
+<div class="exercise"><div class="lv">Dễ</div><p>Trong <code>0306-spannable</code>, thêm in nghiêng cho mọi chữ "Compose". <b>Kiểm tra:</b> chữ nghiêng hiện ra và việc tô nền, liên kết vẫn chạy.</p>
+<details><summary>Gợi ý</summary><p><code>StyleSpan(Typeface.ITALIC)</code> và <code>findMatches</code>.</p></details>
+<details><summary>Lời giải</summary>
+<div class="code"><pre><code>
+findMatches(ARTICLE, "Compose").forEach { range ->
+    spannable.setSpan(
+        StyleSpan(Typeface.ITALIC),
+        range.first, range.last + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
+    )
+}
+</code></pre></div></details></div>
+<div class="exercise"><div class="lv">Trung bình</div><p>Viết composable <code>RatingStars(rating, onRatingChange)</code> bọc <code>android.widget.RatingBar</code> theo state hoisting (bài 1.5). <b>Kiểm tra:</b> bấm sao thì <code>Text</code> bên dưới đổi; bấm một nút Compose "Đặt 5 sao" thì thanh sao đổi theo.</p>
+<details><summary>Gợi ý</summary><p>Listener cài trong factory, gán giá trị trong update. Chỉ phát sự kiện khi <code>fromUser</code> là true để tránh vòng lặp.</p></details>
+<details><summary>Lời giải</summary>
+<div class="code"><pre><code>
+@Composable
+fun RatingStars(rating: Float, onRatingChange: (Float) -> Unit, modifier: Modifier = Modifier) {
+    val currentOnChange by rememberUpdatedState(onRatingChange)
+    AndroidView(
+        modifier = modifier.wrapContentWidth(), // RatingBar rộng hết cỡ sẽ vẽ thêm sao
+        factory = { context ->
+            RatingBar(context).apply {
+                numStars = 5
+                stepSize = 1f
+                setOnRatingBarChangeListener { _, value, fromUser ->
+                    if (fromUser) currentOnChange(value)
+                }
+            }
+        },
+        update = { bar -> if (bar.rating != rating) bar.rating = rating },
+    )
+}
+</code></pre></div></details></div>
+<div class="exercise"><div class="lv">Khó</div><p>Di trú <code>ProfileFragment</code> sang Compose hoàn toàn mà không đổi <code>FollowViewModel</code> và không đổi chỗ dùng Fragment. Sau đó viết test cho màn hình mới theo bài 3.5. <b>Kiểm tra:</b> không còn dùng <code>lesson0306_profile.xml</code>; hành vi giống cũ, kể cả xoay máy.</p>
+<details><summary>Gợi ý</summary><p><code>Fragment.content { }</code> từ <code>androidx.fragment.compose</code>. Tách một composable stateless <code>ProfileScreen(followers, onFollow, onUnfollow)</code> để test.</p></details>
+<details><summary>Lời giải</summary>
+<div class="code"><pre><code>
+class ProfileFragment : Fragment() {
+    private val viewModel: FollowViewModel by viewModels()
+
+    override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?, savedInstanceState: Bundle?) =
+        content { // đã đặt sẵn DisposeOnViewTreeLifecycleDestroyed
+            MaterialTheme {
+                val count by viewModel.followers.collectAsStateWithLifecycle()
+                ProfileScreen(count, viewModel::follow, viewModel::unfollow)
+            }
+        }
+}
+
+@Composable
+fun ProfileScreen(followers: Int, onFollow: () -> Unit, onUnfollow: () -> Unit) {
+    Surface(Modifier.fillMaxSize()) {
+        Column(Modifier.padding(16.dp)) {
+            Text("$followers người theo dõi", style = MaterialTheme.typography.headlineMedium)
+            Button(onClick = onFollow) { Text("Theo dõi") }
+            OutlinedButton(onClick = onUnfollow) { Text("Bỏ theo dõi") }
+        }
+    }
+}
+</code></pre></div>
+<p>Test <code>ProfileScreen</code> bằng <code>createComposeRule()</code>: đưa <code>followers = 3</code>, kiểm tra chữ "3 người theo dõi", bấm nút và kiểm tra callback.</p></details></div>
+
+<h2>6. Tự kiểm tra</h2>
+<ul class="checklist">
+<li><label><input type="checkbox"> Tôi giải thích được khác biệt giữa cập nhật kiểu ra lệnh và kiểu mô tả.</label></li>
+<li><label><input type="checkbox"> Tôi biết việc gì đặt ở <code>factory</code>, <code>update</code>, <code>onReset</code>, <code>onRelease</code>.</label></li>
+<li><label><input type="checkbox"> Tôi chọn được <code>ViewCompositionStrategy</code> cho ComposeView trong Fragment và nói được vì sao.</label></li>
+<li><label><input type="checkbox"> Tôi vẽ được hai vòng đời của Fragment khi bị replace và khi quay lại.</label></li>
+<li><label><input type="checkbox"> Tôi nhúng được một Fragment bằng <code>AndroidFragment</code> và biết điều kiện của Activity.</label></li>
+<li><label><input type="checkbox"> Tôi nêu được thứ tự hợp lý để di trú một app View sang Compose.</label></li>
+</ul>
+
+<div class="pager" id="pager"></div>
+</main>
+<script src="../assets/course.js"></script>
+</body>
+</html>

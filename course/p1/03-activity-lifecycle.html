@@ -1,0 +1,641 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bài 1.3 · Activity, Lifecycle, Resources — Khóa học Android</title>
+<link rel="stylesheet" href="../assets/style.css">
+<style>
+  figure.diagram svg text { font-family: var(--font); }
+  figure.diagram svg .m { font-family: var(--mono); }
+</style>
+</head>
+<body data-root="../" data-lesson="0103">
+<nav class="sidebar" id="sidebar"></nav>
+<main>
+  <div class="breadcrumb">Phần 1 · Cơ bản › Bài 3</div>
+  <h1>Activity, Lifecycle, Resources</h1>
+  <p class="lead">Vì sao xoay máy thì dữ liệu "biến mất"? Vì sao app đang mở bỗng khởi động lại từ đầu? Hiểu vòng đời Activity là hiểu cách Android đối xử với app của bạn.</p>
+  <div class="meta"><span class="tag">Cơ bản</span><span class="tag">⏱ 100 phút</span></div>
+
+  <div class="goals">
+    <h3>🎯 Sau bài này bạn sẽ</h3>
+    <ul>
+      <li>Biết Activity là gì, <code>setContent</code> đưa Compose vào Activity ra sao.</li>
+      <li>Vẽ được sơ đồ lifecycle; đoán đúng thứ tự callback khi mở app, xoay máy, bấm Home, bấm Back, và khi process bị giết.</li>
+      <li>Chọn đúng nơi giữ dữ liệu để nó sống qua từng tình huống đó.</li>
+      <li>Đọc được <code>AndroidManifest.xml</code>, dùng resources và qualifier.</li>
+      <li>Hiểu <code>Context</code> và dùng Logcat để kiểm chứng điều mình đoán.</li>
+    </ul>
+  </div>
+
+  <h2>1. Khái niệm</h2>
+
+  <p>Trên máy tính, một chương trình thường chạy cho tới khi bạn tắt nó. Trên điện thoại thì không: người dùng nhận cuộc gọi, chuyển sang app khác, xoay máy, bật dark mode; máy thì ít RAM và phải thu hồi của app đang ở nền. App của bạn <b>không làm chủ</b> việc mình sống hay chết. Android làm chủ, và nó báo cho bạn biết bằng cách gọi các hàm vào đúng thời điểm. Bài này dạy những thời điểm đó.</p>
+
+  <h3>Activity là gì?</h3>
+  <p><b>Activity</b> là một "cửa sổ" mà hệ điều hành cấp cho app để hiển thị giao diện và nhận thao tác. Hình dung app là một cửa hàng, Activity là gian trưng bày: <i>Android (chủ tòa nhà)</i> quyết định khi nào mở, che lại, đóng hay dọn đi. Bạn không tự tạo Activity bằng <code>MainActivity()</code> và không tự gọi <code>onCreate</code>; hệ thống tạo và gọi, bạn chỉ viết việc cần làm ở mỗi thời điểm. Chỗ phép so sánh dừng lại: chủ tòa nhà ở đây có thể dỡ cả gian hàng rồi dựng một gian mới giống hệt trong tích tắc, chỉ vì bạn xoay điện thoại.</p>
+  <p>App Compose hiện đại thường chỉ có <b>một Activity</b>, còn các "màn hình" là composable (bài 1.8). Vì vậy vòng đời của một Activity này ảnh hưởng tới toàn bộ app.</p>
+
+  <h3>Compose nằm trong Activity thế nào?</h3>
+<div class="code"><div class="file">MainActivity.kt (rút gọn, bỏ annotation của Hilt)</div><pre><code>
+class MainActivity : FragmentActivity() {   // con của ComponentActivity
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()                  // vẽ tràn dưới thanh hệ thống
+        val startDemo = intent.getStringExtra("demo")
+        setContent {                        // từ đây là thế giới Compose
+            MyApplicationTheme {
+                CourseApp(startDemo)
+            }
+        }
+    }
+}
+</code></pre></div>
+  <p><code>onCreate</code> chạy khi hệ thống vừa tạo Activity. <code>setContent</code> gắn cây composable vào cửa sổ của Activity; từ đó Compose tự vẽ lại khi dữ liệu đổi, bạn không cần gọi lại <code>setContent</code>. <code>intent</code> là "tờ yêu cầu" đã mở Activity này, ở đây mang theo tên demo cần mở.</p>
+  <figure class="diagram">
+    <svg viewBox="0 0 660 230" width="660" role="img" aria-label="Android chứa Activity, Activity gọi setContent, Compose vẽ cây composable">
+      <rect x="10" y="10" width="640" height="210" rx="14" fill="none" stroke="#7c8598" stroke-width="2" stroke-dasharray="6 5"/>
+      <text x="26" y="34" font-size="14" fill="currentColor">Process của app (do Android tạo)</text>
+      <rect x="30" y="50" width="600" height="155" rx="12" fill="#e8f0fd" stroke="#2f6fd6" stroke-width="2"/>
+      <text x="46" y="75" font-size="15" font-weight="700" fill="#1d2330">MainActivity: nhận sự kiện vòng đời, Intent, là một Context</text>
+      <rect x="50" y="90" width="560" height="100" rx="10" fill="#e3f3ea" stroke="#2e7d5b" stroke-width="2"/>
+      <text x="66" y="113" font-size="14" class="m" fill="#1d2330">setContent { }</text>
+      <g font-size="13" text-anchor="middle" fill="#1d2330">
+        <rect x="70" y="128" width="160" height="44" rx="8" fill="#fff" stroke="#2e7d5b"/><text x="150" y="155">MyApplicationTheme</text>
+        <rect x="270" y="128" width="130" height="44" rx="8" fill="#fff" stroke="#2e7d5b"/><text x="335" y="155">CourseApp</text>
+        <rect x="440" y="128" width="150" height="44" rx="8" fill="#fff" stroke="#2e7d5b"/><text x="515" y="155">Màn hình demo</text>
+        <text x="250" y="156" font-size="18">→</text><text x="420" y="156" font-size="18">→</text>
+      </g>
+    </svg>
+    <figcaption><b>Hình 1.</b> Activity là cái khung; Compose là nội dung vẽ trong khung. Activity bị hủy thì cây composable cũng bị hủy.</figcaption>
+  </figure>
+
+  <p>Về <b>edge-to-edge</b>: với app nhắm Android 15 trở lên (<code>targetSdk</code> 35+; dự án này dùng 37), giao diện <b>mặc định bị vẽ tràn</b> xuống dưới thanh trạng thái và thanh điều hướng, và app nhắm API 36 trở lên chạy trên Android 16 trở lên không còn cách xin miễn. Nút nằm sát mép trên có thể bị đồng hồ che. Cách xử lý chuẩn là dùng <code>Scaffold</code> và áp <code>innerPadding</code> nó đưa cho, như mọi demo trong khóa. <code>enableEdgeToEdge()</code> vẫn nên giữ để màu biểu tượng trên thanh hệ thống hợp với nền.</p>
+
+  <h3>Sơ đồ vòng đời (lifecycle)</h3>
+  <p><b>Lifecycle</b> (vòng đời) là chuỗi trạng thái Activity đi qua. Mỗi lần chuyển trạng thái, hệ thống gọi một <b>callback</b> (hàm được gọi lại). Ba câu hỏi phân biệt các trạng thái: Activity đã tồn tại chưa (<b>CREATED</b>), người dùng có nhìn thấy nó không (<b>STARTED</b>), và có đang tương tác với nó không (<b>RESUMED</b>). Đi xuống từng bậc thì gọi <code>onCreate → onStart → onResume</code>; đi lên thì <code>onPause → onStop → onDestroy</code>. Không nhảy cóc: muốn tới DESTROYED phải qua pause và stop.</p>
+  <figure class="diagram">
+    <svg viewBox="0 0 680 600" width="680" role="img" aria-label="Sơ đồ vòng đời Activity với các trạng thái và callback">
+      <defs><marker id="c1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#7c8598"/></marker></defs>
+      <g font-weight="700" text-anchor="middle" fill="#1d2330" font-size="15">
+        <rect x="240" y="10" width="200" height="44" rx="22" fill="#eef1f6" stroke="#7c8598" stroke-width="2"/><text x="340" y="38">Khởi chạy</text>
+        <rect x="240" y="124" width="200" height="56" rx="10" fill="#eef1f6" stroke="#7c8598" stroke-width="2"/><text x="340" y="148">CREATED</text>
+        <rect x="240" y="260" width="200" height="56" rx="10" fill="#fdf3e1" stroke="#b7791f" stroke-width="2"/><text x="340" y="284">STARTED</text>
+        <rect x="240" y="396" width="200" height="56" rx="10" fill="#e8f5e9" stroke="#2e7d32" stroke-width="3"/><text x="340" y="420">RESUMED</text>
+        <rect x="240" y="536" width="200" height="44" rx="22" fill="#fbe9e7" stroke="#c0392b" stroke-width="2"/><text x="340" y="564">DESTROYED</text>
+      </g>
+      <g font-size="12.5" text-anchor="middle" fill="#5b6475">
+        <text x="340" y="168">tồn tại, chưa nhìn thấy</text>
+        <text x="340" y="304">nhìn thấy, chưa thao tác</text>
+        <text x="340" y="440">nhìn thấy và thao tác được</text>
+      </g>
+      <g stroke="#7c8598" stroke-width="2" fill="none" marker-end="url(#c1)">
+        <line x1="340" y1="54" x2="340" y2="122"/>
+        <line x1="290" y1="180" x2="290" y2="258"/><line x1="290" y1="316" x2="290" y2="394"/>
+        <line x1="390" y1="394" x2="390" y2="318"/><line x1="390" y1="258" x2="390" y2="182"/>
+        <path d="M440,152 L640,152 L640,558 L442,558"/>
+      </g>
+      <g font-size="14" class="m" fill="currentColor" font-weight="700">
+        <text x="350" y="94">onCreate()</text>
+        <text x="280" y="224" text-anchor="end">onStart()</text>
+        <text x="280" y="360" text-anchor="end">onResume()</text>
+        <text x="400" y="360">onPause()</text>
+        <text x="400" y="224">onStop()</text>
+        <text x="630" y="360" text-anchor="end">onDestroy()</text>
+      </g>
+      <g font-size="12.5" fill="currentColor">
+        <text x="280" y="242" text-anchor="end">(quay lại: onRestart trước)</text>
+        <text x="400" y="378">mất focus</text><text x="400" y="242">bị che hẳn</text>
+        <text x="630" y="378" text-anchor="end">bị đóng / xoay máy</text>
+      </g>
+    </svg>
+    <figcaption><b>Hình 2.</b> Đi xuống: được tạo và hiện lên. Đi lên: bị che và ẩn đi.</figcaption>
+  </figure>
+
+  <table>
+    <tr><th>Callback</th><th>Nên làm gì</th></tr>
+    <tr><td><code>onCreate</code></td><td>Khởi tạo một lần cho Activity này, gọi <code>setContent</code></td></tr>
+    <tr><td><code>onStart</code> / <code>onStop</code></td><td>Bắt đầu / ngừng cập nhật những gì người dùng nhìn thấy (vị trí, dữ liệu trực tiếp)</td></tr>
+    <tr><td><code>onResume</code> / <code>onPause</code></td><td>Bật / tắt thứ chỉ cần khi đang tương tác (ví dụ camera). <code>onPause</code> phải nhanh</td></tr>
+    <tr><td><code>onDestroy</code></td><td>Dọn dẹp. <b>Không đảm bảo được gọi</b>, đừng lưu dữ liệu quan trọng ở đây</td></tr>
+  </table>
+  <p>Vì sao <code>onPause</code> phải nhanh: Android chờ nó chạy xong rồi mới cho màn kế tiếp lên, nên ghi file hay gọi mạng ở đây làm chuyển màn bị giật. Vì sao không chỉ dựa vào <code>onPause</code> để tắt mọi thứ: <code>onPause</code> <b>không</b> có nghĩa là người dùng hết thấy bạn. Trong chế độ chia đôi màn hình hoặc khi một cửa sổ trong suốt đè lên, app vẫn hiện trên màn hình; nếu video dừng ở <code>onPause</code>, người dùng thấy hình đứng. Vì thế thứ "nhìn thấy được" gắn với <code>onStart/onStop</code>.</p>
+  <p>Luôn gọi <code>super</code> trong mỗi callback: chính lớp cha mới phát tín hiệu lifecycle cho Compose và các thư viện.</p>
+
+  <h3>Các tình huống đời thực</h3>
+  <p>Đây là bảng tra cứu quan trọng nhất của bài. Phần Chạy thử sẽ để bạn tự kiểm chứng từng dòng trên emulator.</p>
+  <table>
+    <tr><th>Tình huống</th><th>Thứ tự callback</th><th>Activity cũ?</th></tr>
+    <tr><td>Mở app từ icon</td><td>onCreate → onStart → onResume</td><td>Mới tạo</td></tr>
+    <tr><td>Bấm Home</td><td>onPause → onStop → onSaveInstanceState</td><td>Còn sống</td></tr>
+    <tr><td>Quay lại từ Recents</td><td>onRestart → onStart → onResume</td><td>Vẫn là nó</td></tr>
+    <tr><td>Xoay máy</td><td>cũ: onPause → onStop → onSaveInstanceState → onDestroy; mới: onCreate → onStart → onResume</td><td>Bị hủy, tạo cái khác</td></tr>
+    <tr><td>Back ở màn gốc mở từ icon</td><td>onPause → onStop</td><td>Còn sống</td></tr>
+    <tr><td><code>finish()</code></td><td>onPause → onStop → onDestroy</td><td>Bị hủy, không lưu</td></tr>
+    <tr><td>Hộp thoại xin quyền của hệ thống đè lên</td><td>onPause, đóng thì onResume</td><td>Còn sống</td></tr>
+  </table>
+  <p>Khi Activity A mở Activity B, hai vòng đời đan vào nhau theo thứ tự cố định: A.onPause → B.onCreate → B.onStart → B.onResume → A.onStop. B hiện lên xong rồi A mới bị dừng, nên đừng làm việc nặng trong <code>A.onPause</code>.</p>
+
+  <h3>Xoay máy: vì sao Activity bị tạo lại?</h3>
+  <p><b>Configuration change</b> (đổi cấu hình) là khi thiết bị thay đổi theo cách có thể làm app phải dùng resources khác: xoay màn hình, đổi ngôn ngữ, bật dark mode, đổi cỡ chữ, thay đổi kích thước cửa sổ. Ngày trước, mỗi cấu hình có thể có một file layout và một bộ chữ khác nhau. Cách đơn giản và chắc chắn nhất để mọi thứ được nạp đúng là phá Activity đi và dựng lại từ đầu với cấu hình mới. Đó là mặc định đến nay.</p>
+  <figure class="diagram">
+    <svg viewBox="0 0 680 290" width="680" role="img" aria-label="Sơ đồ tuần tự khi xoay màn hình: Activity cũ bị hủy, Activity mới được tạo">
+      <defs><marker id="c2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#7c8598"/></marker></defs>
+      <g font-size="14" font-weight="700" text-anchor="middle" fill="#1d2330">
+        <rect x="40" y="10" width="140" height="36" rx="8" fill="#eef1f6" stroke="#7c8598"/><text x="110" y="33">Hệ thống</text>
+        <rect x="270" y="10" width="140" height="36" rx="8" fill="#fbe9e7" stroke="#c0392b"/><text x="340" y="33">Activity @A</text>
+        <rect x="500" y="10" width="140" height="36" rx="8" fill="#e8f5e9" stroke="#2e7d32"/><text x="570" y="33">Activity @B</text>
+      </g>
+      <g stroke="#7c8598" stroke-dasharray="4 4"><line x1="110" y1="46" x2="110" y2="280"/><line x1="340" y1="46" x2="340" y2="280"/><line x1="570" y1="46" x2="570" y2="280"/></g>
+      <g stroke="#7c8598" stroke-width="2" marker-end="url(#c2)">
+        <line x1="110" y1="80" x2="337" y2="80"/><line x1="110" y1="115" x2="337" y2="115"/><line x1="110" y1="150" x2="337" y2="150"/><line x1="110" y1="185" x2="337" y2="185"/>
+        <line x1="110" y1="230" x2="567" y2="230"/><line x1="110" y1="268" x2="567" y2="268"/>
+      </g>
+      <g font-size="13" fill="currentColor" class="m">
+        <text x="122" y="74">onPause</text><text x="122" y="109">onStop</text><text x="122" y="144">onSaveInstanceState</text><text x="122" y="179">onDestroy</text>
+        <text x="352" y="224">onCreate(bundle)</text><text x="352" y="262">onStart, onResume</text>
+      </g>
+    </svg>
+    <figcaption><b>Hình 3.</b> Xoay máy: Activity cũ bị hủy hẳn, một Activity mới được tạo với cấu hình mới. "Gói hành lý" <code>Bundle</code> mang một ít dữ liệu từ cũ sang mới.</figcaption>
+  </figure>
+
+  <p>Hệ quả: mọi biến thuộc về Activity cũ và cây composable của nó biến mất. Đây không phải lỗi, mà là thiết kế bạn phải tính tới. Hệ thống đưa cho bạn một chiếc "vali" tên <b>saved instance state</b>: trước khi hủy, nó gọi <code>onSaveInstanceState</code> để bạn bỏ vài giá trị vào một <code>Bundle</code> (một kiểu map chỉ chứa dữ liệu đơn giản), rồi đưa <code>Bundle</code> ấy vào <code>onCreate</code> của Activity mới. Trong Compose bạn không tự làm việc này: <code>rememberSaveable</code> bỏ vào và lấy ra giúp bạn.</p>
+  <p>Có thể khai báo <code>android:configChanges</code> trong Manifest để tự xử lý thay vì bị tạo lại. Đừng dùng nó để "chữa" lỗi mất dữ liệu: danh sách cấu hình rất dài, và nó không giúp gì khi process bị giết. Lưu ý thêm: khóa hướng màn hình cũng không phải giải pháp. Trên màn lớn (cạnh ngắn từ 600dp) chạy Android 16 trở lên, hệ thống bỏ qua yêu cầu khóa hướng của app nhắm API 36 trở lên (API 36 còn cờ tạm để từ chối, API 37 thì không).</p>
+
+  <h3>Home và Back</h3>
+  <figure class="diagram">
+    <svg viewBox="0 0 680 230" width="680" role="img" aria-label="So sánh sự kiện khi bấm Home, bấm Back ở màn gốc và khi finish">
+      <g font-size="14" font-weight="700" fill="currentColor">
+        <text x="10" y="35">Bấm Home rồi quay lại</text><text x="10" y="105">Back ở màn gốc (Android 12+)</text><text x="10" y="175">finish() / Back màn không gốc</text>
+      </g>
+      <g font-size="12.5" text-anchor="middle" fill="#1d2330" class="m">
+        <g fill="#fdf3e1" stroke="#b7791f"><rect x="250" y="15" width="72" height="30" rx="6"/><rect x="330" y="15" width="72" height="30" rx="6"/></g>
+        <g fill="#e8f5e9" stroke="#2e7d32"><rect x="440" y="15" width="72" height="30" rx="6"/><rect x="520" y="15" width="72" height="30" rx="6"/><rect x="600" y="15" width="72" height="30" rx="6"/></g>
+        <text x="286" y="35">PAUSE</text><text x="366" y="35">STOP</text><text x="476" y="35">RESTART</text><text x="556" y="35">START</text><text x="636" y="35">RESUME</text>
+        <text x="421" y="35" fill="currentColor">…</text>
+        <g fill="#fdf3e1" stroke="#b7791f"><rect x="250" y="85" width="72" height="30" rx="6"/><rect x="330" y="85" width="72" height="30" rx="6"/></g>
+        <text x="286" y="105">PAUSE</text><text x="366" y="105">STOP</text>
+        <text x="420" y="105" text-anchor="start" fill="currentColor">app lui về nền, không bị hủy</text>
+        <g fill="#fdf3e1" stroke="#b7791f"><rect x="250" y="155" width="72" height="30" rx="6"/><rect x="330" y="155" width="72" height="30" rx="6"/></g>
+        <rect x="410" y="155" width="82" height="30" rx="6" fill="#fbe9e7" stroke="#c0392b"/>
+        <text x="286" y="175">PAUSE</text><text x="366" y="175">STOP</text><text x="451" y="175">DESTROY</text>
+      </g>
+      <text x="10" y="215" font-size="13" fill="currentColor">Hộp thoại xin quyền đè lên: chỉ PAUSE, đóng lại thì RESUME.</text>
+    </svg>
+    <figcaption><b>Hình 4.</b> Home và Back không nhất thiết hủy Activity.</figcaption>
+  </figure>
+
+  <p>Home chỉ đưa app xuống nền. Back thì tùy bạn đang ở đâu. Từ Android 12, Back ở <b>Activity gốc được mở từ icon</b> (intent <code>MAIN</code>/<code>LAUNCHER</code>) không còn hủy Activity mà đưa cả app xuống nền, giống Home, để lần mở sau nhanh hơn. Ở các màn khác, Back gọi <code>finish()</code> và Activity bị hủy thật. Trong Compose, "Back quay về màn trước" là việc của navigation hoặc <code>BackHandler</code> và không đụng tới vòng đời Activity.</p>
+  <p><b>Predictive back</b> (back dự đoán) là hiệu ứng khi vuốt từ cạnh: người dùng thấy trước nơi sẽ quay về và có thể thả tay để hủy. Để làm được, hệ thống phải biết <i>trước</i> ai sẽ xử lý Back. Với app <code>targetSdk</code> 36+ chạy trên Android 16+, hiệu ứng được bật mặc định và hệ thống <b>không còn gọi</b> <code>onBackPressed()</code> hay gửi phím <code>KEYCODE_BACK</code> cho app. Code cũ override <code>onBackPressed</code> sẽ âm thầm mất tác dụng. Hãy dùng <code>BackHandler</code> của Compose (bên dưới là <code>OnBackPressedDispatcher</code>).</p>
+
+  <h3>Process death: chết mà không báo trước</h3>
+  <p>App của bạn chạy trong một <b>process</b> (tiến trình) riêng của Linux, mọi biến trong bộ nhớ nằm ở đó. Khi app ở nền và máy cần RAM, Android giết cả process. Không có <code>onDestroy</code>, không có cảnh báo. Mọi biến mất sạch, kể cả <code>object</code> singleton và <code>ViewModel</code> (Phần 2).</p>
+  <p>Điều làm nó khó chịu: hệ thống <b>giả vờ như không có gì</b>. App vẫn nằm trong Recents. Người dùng chạm vào, Android tạo process mới, tạo Activity mới và đưa lại <code>Bundle</code> đã gửi trước đó. Code giả định "tới màn chi tiết thì biến singleton đã được màn trước gán" sẽ văng đúng lúc này, mà bạn hiếm khi gặp trên máy dev vì RAM còn nhiều.</p>
+  <figure class="diagram">
+    <svg viewBox="0 0 680 190" width="680" role="img" aria-label="Luồng process death và khôi phục">
+      <defs><marker id="c3" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#7c8598"/></marker></defs>
+      <g text-anchor="middle" font-size="13" fill="#1d2330">
+        <rect x="10" y="30" width="140" height="70" rx="10" fill="#e8f5e9" stroke="#2e7d32" stroke-width="2"/><text x="80" y="60" font-weight="700">Đang dùng</text><text x="80" y="82">RAM: count = 5</text>
+        <rect x="185" y="30" width="140" height="70" rx="10" fill="#fdf3e1" stroke="#b7791f" stroke-width="2"/><text x="255" y="60" font-weight="700">Xuống nền</text><text x="255" y="82">lưu vào Bundle</text>
+        <rect x="360" y="30" width="140" height="70" rx="10" fill="#fbe9e7" stroke="#c0392b" stroke-width="2"/><text x="430" y="60" font-weight="700">Process bị giết</text><text x="430" y="82">RAM mất hết</text>
+        <rect x="535" y="30" width="135" height="70" rx="10" fill="#e8f0fd" stroke="#2f6fd6" stroke-width="2"/><text x="602" y="60" font-weight="700">Mở lại</text><text x="602" y="82">onCreate(bundle)</text>
+        <rect x="220" y="135" width="240" height="44" rx="8" fill="#e3f3ea" stroke="#2e7d5b"/><text x="340" y="162">Bundle do hệ thống giữ hộ</text>
+      </g>
+      <g stroke="#7c8598" stroke-width="2" fill="none" marker-end="url(#c3)">
+        <line x1="150" y1="65" x2="182" y2="65"/><line x1="325" y1="65" x2="357" y2="65"/><line x1="500" y1="65" x2="532" y2="65"/>
+        <path d="M255,100 L255,132"/><path d="M460,157 L602,157 L602,103"/>
+      </g>
+    </svg>
+    <figcaption><b>Hình 5.</b> Chỉ những gì nằm trong Bundle (hoặc lưu xuống đĩa) mới sống sót.</figcaption>
+  </figure>
+
+  <p><code>Bundle</code> được gửi sang hệ thống từ lúc app đứng lại (sau <code>onStop</code>), nên vẫn còn khi process chết. Vuốt bỏ app khỏi Recents hay "Buộc dừng" thì khác: đó là người dùng chủ động đóng, trạng thái đã lưu bị bỏ.</p>
+  <table>
+    <tr><th>Cách giữ dữ liệu</th><th>Recomposition</th><th>Xoay máy</th><th>Process death</th><th>Đóng hẳn app</th></tr>
+    <tr><td>Biến thường trong composable</td><td>❌</td><td>❌</td><td>❌</td><td>❌</td></tr>
+    <tr><td><code>remember</code></td><td>✅</td><td>❌</td><td>❌</td><td>❌</td></tr>
+    <tr><td><code>rememberSaveable</code> (dùng Bundle)</td><td>✅</td><td>✅</td><td>✅</td><td>❌</td></tr>
+    <tr><td><code>ViewModel</code> (Phần 2)</td><td>✅</td><td>✅</td><td>❌</td><td>❌</td></tr>
+    <tr><td>Biến trong <code>object</code></td><td>✅</td><td>✅</td><td>❌</td><td>❌</td></tr>
+    <tr><td>Ghi xuống đĩa (Room, DataStore)</td><td>✅</td><td>✅</td><td>✅</td><td>✅</td></tr>
+  </table>
+  <p>Đọc bảng theo câu hỏi "dữ liệu này mất thì người dùng có tiếc không?". Chữ đang gõ, tab đang chọn, vị trí cuộn: nhỏ, thuộc về giao diện, dùng <code>rememberSaveable</code>. Danh sách tải từ mạng: để trong ViewModel, mất thì tải lại. Ghi chú người dùng đã lưu: phải xuống đĩa. <code>Bundle</code> có giới hạn nhỏ, chỉ chứa thứ đủ để dựng lại màn hình như id hay chuỗi ngắn. State được học kỹ ở <a href="05-state.html">bài 1.5</a>.</p>
+
+  <h3>AndroidManifest.xml: tờ khai với hệ thống</h3>
+  <p>Trước khi chạy bất kỳ dòng Kotlin nào của bạn, hệ thống cần biết app có gì: những Activity nào, xin quyền gì, icon và tên ra sao. Nó đọc <b>Manifest</b>. Activity không khai báo ở đây thì không mở được.</p>
+<div class="code"><div class="file">app/src/main/AndroidManifest.xml (rút gọn)</div><pre><code>
+&lt;application
+    android:name=".CourseApplication"
+    android:icon="@mipmap/ic_launcher"
+    android:label="@string/app_name"
+    android:theme="@style/Theme.MyApplication"&gt;
+
+    &lt;activity
+        android:name=".MainActivity"
+        android:exported="true"&gt;
+        &lt;intent-filter&gt;
+            &lt;action android:name="android.intent.action.MAIN" /&gt;
+            &lt;category android:name="android.intent.category.LAUNCHER" /&gt;
+        &lt;/intent-filter&gt;
+    &lt;/activity&gt;
+&lt;/application&gt;
+</code></pre></div>
+  <ul>
+    <li><b>intent-filter</b> (bộ lọc ý định): "tôi nhận được loại yêu cầu này". <code>MAIN</code> + <code>LAUNCHER</code> nghĩa là: điểm vào chính, hiện icon ở màn hình chính.</li>
+    <li><code>android:exported="true"</code>: cho phép bên ngoài app (ở đây là launcher) mở Activity. Bắt buộc ghi rõ khi có intent-filter (Android 12+). Activity chỉ dùng nội bộ nên để <code>false</code>, kẻo app khác mở được nó.</li>
+  </ul>
+
+  <h3>Resources và qualifier</h3>
+  <p>Viết thẳng <code>Text("Xin chào")</code> thì muốn thêm tiếng Anh phải sửa code ở mọi chỗ. <b>Resources</b> là chữ, màu, ảnh, kích thước được tách khỏi code vào <code>app/src/main/res/</code>. Khi biên dịch, mỗi thứ nhận một mã trong class <code>R</code> (<code>R.string.hello</code>). Lúc chạy, bạn đưa mã đó, Android chọn bản hợp với cấu hình hiện tại theo <b>qualifier</b> (hậu tố tên thư mục). Giống tủ quần áo: cùng là "áo", trời lạnh lấy ngăn đông, trời nóng lấy ngăn hè.</p>
+  <figure class="diagram">
+    <svg viewBox="0 0 660 200" width="660" role="img" aria-label="Android chọn thư mục resource theo cấu hình máy">
+      <defs><marker id="c4" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#7c8598"/></marker></defs>
+      <rect x="10" y="75" width="160" height="50" rx="10" fill="#e8f0fd" stroke="#2f6fd6" stroke-width="2"/>
+      <text x="90" y="105" text-anchor="middle" font-size="14" class="m" fill="#1d2330">R.string.hello</text>
+      <line x1="170" y1="100" x2="226" y2="100" stroke="#7c8598" stroke-width="2" marker-end="url(#c4)"/>
+      <rect x="230" y="75" width="150" height="50" rx="10" fill="#fdf3e1" stroke="#b7791f" stroke-width="2"/>
+      <text x="305" y="105" text-anchor="middle" font-size="14" fill="#1d2330">Máy đang dùng gì?</text>
+      <line x1="380" y1="90" x2="446" y2="45" stroke="#7c8598" stroke-width="2" marker-end="url(#c4)"/>
+      <line x1="380" y1="110" x2="446" y2="155" stroke="#7c8598" stroke-width="2" marker-end="url(#c4)"/>
+      <g font-size="13" fill="#1d2330" text-anchor="middle">
+        <rect x="450" y="15" width="200" height="60" rx="10" fill="#e3f3ea" stroke="#2e7d5b" stroke-width="2"/><text x="550" y="40" class="m">values-vi/</text><text x="550" y="62">tiếng Việt: "Xin chào"</text>
+        <rect x="450" y="125" width="200" height="60" rx="10" fill="#eef1f6" stroke="#7c8598" stroke-width="2"/><text x="550" y="150" class="m">values/</text><text x="550" y="172">còn lại: "Hello"</text>
+      </g>
+    </svg>
+    <figcaption><b>Hình 6.</b> Thư mục không qualifier là bản mặc định, luôn phải có.</figcaption>
+  </figure>
+
+  <table>
+    <tr><th>Thư mục</th><th>Dùng khi</th></tr>
+    <tr><td><code>values/</code></td><td>Mặc định: <code>strings.xml</code>, <code>colors.xml</code></td></tr>
+    <tr><td><code>values-vi/</code></td><td>Máy đặt tiếng Việt</td></tr>
+    <tr><td><code>values-night/</code></td><td>Dark mode</td></tr>
+    <tr><td><code>values-sw600dp/</code></td><td>Cạnh <b>ngắn nhất</b> của màn hình từ 600dp (cỡ tablet). Không đổi khi xoay</td></tr>
+    <tr><td><code>values-w600dp/</code></td><td>Bề rộng <b>hiện tại</b> từ 600dp. Điện thoại nằm ngang cũng có thể đạt</td></tr>
+    <tr><td><code>drawable/</code>, <code>drawable-xxhdpi/</code></td><td>Ảnh vector / ảnh bitmap theo mật độ điểm ảnh</td></tr>
+  </table>
+  <p>Cách chọn: Android loại các thư mục <i>trái</i> với cấu hình máy (máy tiếng Anh loại <code>values-vi</code>), rồi trong số còn lại lấy thư mục khớp qualifier ưu tiên cao nhất (ngôn ngữ xét trước kích thước, kích thước trước night). Việc chọn diễn ra <b>theo từng resource</b>: <code>values-vi</code> chỉ cần chứa những chuỗi đã dịch, chuỗi còn thiếu lấy ở <code>values/</code>. Vì thế bản mặc định phải đầy đủ. Dự án mẫu chỉ có <code>values/</code>; các file dưới đây là thứ bạn tự thêm:</p>
+<div class="code"><div class="file">res/values/strings.xml</div><pre><code>
+&lt;resources&gt;
+    &lt;string name="app_name"&gt;My Application&lt;/string&gt;
+    &lt;string name="hello"&gt;Hello, %1$s!&lt;/string&gt;
+&lt;/resources&gt;
+</code></pre></div>
+<div class="code"><div class="file">res/values-vi/strings.xml</div><pre><code>
+&lt;resources&gt;
+    &lt;string name="hello"&gt;Xin chào, %1$s!&lt;/string&gt;
+&lt;/resources&gt;
+</code></pre></div>
+<div class="code"><div class="file">Dùng trong Compose</div><pre><code>
+Text(stringResource(R.string.hello, "Lan"))   // %1$s được thay bằng "Lan"
+</code></pre></div>
+  <p>Màu khai báo trong <code>values/colors.xml</code> và bản tối trong <code>values-night/colors.xml</code> dùng cùng tên. Trong app Compose, màu giao diện thường nằm ở <code>ui/theme/</code> (bài 1.6); <code>colors.xml</code> cần cho thứ ngoài Compose như icon hay theme của cửa sổ.</p>
+
+  <h3>Context: "thẻ ra vào" hệ thống</h3>
+  <p><b>Context</b> là đối tượng cho bạn hỏi hệ thống: đọc resources, mở Activity khác, truy cập file, hiện Toast. Không có "hàm toàn cục" cho các việc này vì chúng phụ thuộc vào <i>bạn là app nào, đang ở cấu hình và theme nào</i>. Context mang theo những thông tin đó. <code>Activity</code> là một Context (có theme và cấu hình của cửa sổ, sống theo Activity); <code>applicationContext</code> sống theo cả process. Trong Compose lấy bằng <code>LocalContext.current</code>.</p>
+  <p>Quy tắc chọn: liên quan tới giao diện (hộp thoại, theme, mở màn hình) thì dùng Activity context; thứ sống lâu hơn một màn hình (database, kho dữ liệu) thì dùng <code>applicationContext</code>.</p>
+  <div class="callout warn"><span class="title">⚠️ Rò rỉ bộ nhớ</span>Đừng giữ Activity context trong <code>object</code> hay biến static. Sau mỗi lần xoay, Activity cũ (kèm toàn bộ cây giao diện) vẫn bị giữ tham chiếu nên không được thu hồi. Đó là <b>memory leak</b>.</div>
+
+  <h2>2. Thực hành từng bước</h2>
+  <p>File <code>course/p1/Lesson0103.kt</code>. Ta dựng một màn hình tự ghi lại đời sống của Activity chứa nó.</p>
+  <ol class="steps">
+    <li><b>Nơi lưu lịch sử</b>, đồng thời in ra Logcat bằng <code>Log.d</code>. Cố ý dùng <code>object</code>: nó sống qua xoay máy nhưng chết cùng process, nên chính nó là thí nghiệm.
+<div class="code" data-src="course/p1/Lesson0103.kt#nên"><div class="file">Lesson0103.kt (trích)</div><pre><code>
+/**
+ * Lịch sử sự kiện nằm trong object nên còn nguyên khi xoay màn hình (cùng process),
+ * và mất sạch khi process bị hệ thống giết.
+ */
+private object LifecycleHistory {
+    val entries = mutableStateListOf&lt;String&gt;()
+    private val timeFormat = DateTimeFormatter.ofPattern("HH:mm:ss")
+
+    fun add(activityId: String, event: String) {
+        val line = "${LocalTime.now().format(timeFormat)}  @$activityId  $event"
+        Log.d(TAG, line)
+        entries.add(line)
+    }
+}
+</code></pre></div>
+    </li>
+    <li><b>Lắng nghe vòng đời</b>. <code>LocalLifecycleOwner</code> cho ta "chủ sở hữu vòng đời" hiện tại. <code>DisposableEffect</code> là khối chạy khi composable xuất hiện và có <code>onDispose</code> chạy khi nó biến mất (bài 3.2), đúng chỗ để đăng ký rồi gỡ observer (người quan sát).
+<div class="code" data-src="course/p1/Lesson0103.kt#log-lifecycle"><div class="file">Lesson0103.kt (trích)</div><pre><code>
+@Composable
+private fun LogLifecycle(activityId: String) {
+    // Trong màn hình này, LocalLifecycleOwner chính là MainActivity
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val activity = LocalActivity.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event -&gt;
+            // Ghi thêm lý do: Activity đi xuống vì đổi cấu hình hay vì bị đóng hẳn?
+            val reason = when {
+                event != Lifecycle.Event.ON_PAUSE &amp;&amp; event != Lifecycle.Event.ON_DESTROY -&gt; ""
+                activity?.isChangingConfigurations == true -&gt; " (đổi cấu hình)"
+                activity?.isFinishing == true -&gt; " (finish)"
+                else -&gt; ""
+            }
+            LifecycleHistory.add(activityId, event.name + reason)
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+}
+
+/** Ghi một dòng đúng lúc hệ thống đi gom dữ liệu vào Bundle (onSaveInstanceState). */
+@Composable
+private fun LogSaveState(activityId: String) {
+    val registry = LocalSavedStateRegistryOwner.current.savedStateRegistry
+    DisposableEffect(registry) {
+        registry.registerSavedStateProvider(TAG) {
+            LifecycleHistory.add(activityId, "SAVE_STATE")
+            Bundle() // không cần lưu gì, chỉ muốn biết thời điểm
+        }
+        onDispose { registry.unregisterSavedStateProvider(TAG) }
+    }
+}
+</code></pre></div>
+      <p>Ba điều đáng để ý. Một, <code>isChangingConfigurations</code> và <code>isFinishing</code> cho biết <i>vì sao</i> Activity đang đi xuống. Hai, <code>LogSaveState</code> đăng ký với <b>SavedStateRegistry</b>, đúng cái sổ mà <code>rememberSaveable</code> dùng, nên hàm của nó được gọi khi hệ thống gom trạng thái. Ba, khi vừa đăng ký, observer được "kể lại" các sự kiện để đuổi kịp trạng thái hiện tại, nên bạn thấy <code>ON_CREATE, ON_START, ON_RESUME</code> dù đăng ký sau đó. Giờ ghi trên các dòng này là giờ observer nhận, không nhất thiết là giờ callback chạy.</p>
+      <p>Không có sự kiện <code>ON_RESTART</code> trong <code>Lifecycle.Event</code>: <code>onRestart</code> là callback của Activity, nên lịch sử chỉ hiện <code>ON_START</code>.</p>
+    </li>
+    <li><b>Màn hình</b>: mã Activity, bộ đếm <code>remember</code> và <code>rememberSaveable</code>, danh sách sự kiện. <code>LifecycleEventEffect</code> là cách ngắn để phản ứng với <b>một</b> sự kiện; nó không nhận <code>ON_DESTROY</code>, vì vậy việc ghi đủ sự kiện phải dùng observer ở bước 2. <code>System.identityHashCode</code> cho mỗi đối tượng một số nhận dạng: Activity mới thì mã mới.
+<div class="code" data-src="course/p1/Lesson0103.kt#lifecycle-screen"><div class="file">Lesson0103.kt (trích)</div><pre><code>
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun LifecycleScreen() {
+    // Mỗi Activity mới có một mã khác → nhìn là biết Activity đã bị tạo lại
+    val owner = LocalLifecycleOwner.current
+    val activityId = remember(owner) { Integer.toHexString(System.identityHashCode(owner)) }
+    LogLifecycle(activityId)
+    LogSaveState(activityId)
+
+    var resumeCount by rememberSaveable { mutableIntStateOf(0) }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { resumeCount++ }
+
+    var forgetful by remember { mutableIntStateOf(0) }
+    var saved by rememberSaveable { mutableIntStateOf(0) }
+
+    Scaffold(
+        modifier = Modifier.fillMaxSize(),
+        topBar = { TopAppBar(title = { Text("Vòng đời Activity") }) },
+    ) { innerPadding -&gt;
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+                .verticalScroll(rememberScrollState())
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text("Activity hiện tại: @$activityId", style = MaterialTheme.typography.titleMedium)
+            Text("Số lần ON_RESUME (được lưu lại): $resumeCount")
+
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(onClick = { forgetful++ }) { Text("remember: $forgetful") }
+                Button(onClick = { saved++ }) { Text("saveable: $saved") }
+            }
+            Text(
+                "Bấm vài lần rồi xoay máy để so sánh.",
+                style = MaterialTheme.typography.bodySmall,
+            )
+
+            OutlinedButton(onClick = { LifecycleHistory.entries.clear() }) { Text("Xóa lịch sử") }
+
+            Card(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(12.dp)) {
+                    Text("Lịch sử (mới nhất ở trên)", style = MaterialTheme.typography.titleSmall)
+                    LifecycleHistory.entries.asReversed().forEach { line -&gt;
+                        Text(line, fontFamily = FontFamily.Monospace, fontSize = 13.sp)
+                    }
+                }
+            }
+        }
+    }
+}
+</code></pre></div>
+    </li>
+    <li><b>Màn Context &amp; Resources</b> đọc cấu hình hiện tại của máy. Mỗi dòng ứng với một qualifier; <code>LocalConfiguration</code> đổi thì Compose vẽ lại.
+<div class="code" data-src="course/p1/Lesson0103.kt#context-resources-screen"><div class="file">Lesson0103.kt (trích)</div><pre><code>
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ContextResourcesScreen() {
+    val context = LocalContext.current
+    // LocalConfiguration thay đổi → Compose vẽ lại với giá trị mới
+    val configuration = LocalConfiguration.current
+
+    val nightMask = configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK
+    val isNight = nightMask == Configuration.UI_MODE_NIGHT_YES
+    val isLandscape = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+
+    val rows = listOf(
+        "stringResource(R.string.app_name)" to stringResource(R.string.app_name),
+        "context.packageName" to context.packageName,
+        "LocalContext là" to context.javaClass.simpleName,
+        "applicationContext là" to context.applicationContext.javaClass.simpleName,
+        "Ngôn ngữ (values-vi)" to configuration.locales[0].toLanguageTag(),
+        "Giao diện tối (values-night)" to if (isNight) "Đang bật" else "Đang tắt",
+        "Hướng màn hình (values-land)" to if (isLandscape) "Ngang" else "Dọc",
+        "Chiều rộng hiện tại (values-w600dp)" to "${configuration.screenWidthDp} dp",
+        "Cạnh ngắn nhất (values-sw600dp)" to "${configuration.smallestScreenWidthDp} dp",
+        "Mật độ (drawable-xxhdpi)" to "${context.resources.displayMetrics.densityDpi} dpi",
+    )
+
+    Scaffold(
+        modifier = Modifier.fillMaxSize(),
+        topBar = { TopAppBar(title = { Text("Context &amp; Resources") }) },
+    ) { innerPadding -&gt;
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+                .verticalScroll(rememberScrollState())
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            rows.forEach { (label, value) -&gt;
+                Card(Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(12.dp)) {
+                        Text(label, style = MaterialTheme.typography.labelMedium)
+                        Text(value, style = MaterialTheme.typography.titleMedium)
+                    }
+                }
+            }
+        }
+    }
+}
+</code></pre></div>
+    </li>
+    <li><b>Khai báo demo</b>; <code>lesson0103Demos</code> đã nằm trong <code>DemoRegistry.kt</code>:
+<div class="code" data-src="course/p1/Lesson0103.kt#lesson0103-demos"><div class="file">Lesson0103.kt</div><pre><code>
+val lesson0103Demos: List&lt;Demo&gt; = listOf(
+    Demo("0103-lifecycle", "1.3 · Vòng đời Activity") { LifecycleScreen() },
+    Demo("0103-context-resources", "1.3 · Context &amp; Resources") { ContextResourcesScreen() },
+)
+</code></pre></div>
+    </li>
+  </ol>
+
+  <div class="compare">
+    <div class="bad-side"><div class="label">❌ Sai</div>
+<div class="code"><pre><code>
+var count by remember {
+    mutableIntStateOf(0)
+}
+</code></pre></div>
+      <p>Xoay máy là về 0, vì Activity mới có cây composable mới.</p></div>
+    <div class="good-side"><div class="label">✅ Đúng</div>
+<div class="code"><pre><code>
+var count by rememberSaveable {
+    mutableIntStateOf(0)
+}
+</code></pre></div>
+      <p>Sống qua xoay máy và process death.</p></div>
+  </div>
+
+  <h3>Để đọc code cũ: View và XML</h3>
+  <p>Trước Compose, giao diện viết bằng file XML trong <code>res/layout/</code>, rồi code tìm view và sửa trực tiếp. Bạn sẽ gặp ở dự án cũ; dự án mới không cần.</p>
+<div class="code"><div class="file">Kiểu cũ (không cần gõ theo)</div><pre><code>
+// res/layout/activity_main.xml khai báo &lt;TextView android:id="@+id/title" /&gt;
+override fun onCreate(savedInstanceState: Bundle?) {
+    super.onCreate(savedInstanceState)
+    setContentView(R.layout.activity_main)
+    val title = findViewById&lt;TextView&gt;(R.id.title)
+    title.text = "Xin chào"      // tự tay cập nhật UI
+}
+</code></pre></div>
+  <p>Khác biệt cốt lõi: View là <b>sửa</b> giao diện đã có; Compose là <b>mô tả</b> giao diện theo dữ liệu, dữ liệu đổi thì tự vẽ lại. Dự án cũ còn có <code>Fragment</code> và <code>ViewBinding</code>.</p>
+
+  <h2>3. Chạy thử</h2>
+<div class="code terminal"><div class="file">Terminal</div><pre><code>
+./gradlew installDebug
+# mở giống như bấm icon, kèm tên demo
+adb shell am start -S -a android.intent.action.MAIN -c android.intent.category.LAUNCHER \
+  -n com.example.myapplication/.MainActivity --es demo 0103-lifecycle
+# cửa sổ Terminal khác: chỉ xem log của bài này
+adb logcat -c
+adb logcat -s Lifecycle0103
+</code></pre></div>
+  <p>Hai phần <code>-a ... MAIN -c ... LAUNCHER</code> làm intent giống intent của icon, đủ cho các thí nghiệm Home, Recents và xoay máy. Riêng thí nghiệm Back ở màn gốc thì chưa đủ: hệ thống còn xét app được mở <i>từ đâu</i>, và lần mở từ <code>adb</code> vẫn bị Back hủy Activity. Phần đó cần mở app bằng icon thật (xem Thí nghiệm 2).</p>
+  <div class="phones">
+    <figure class="phone-wrap">
+      <div class="phone"><img src="../assets/img/0103-lifecycle.png" alt="Lịch sử vòng đời ngay khi mở"></div>
+      <figcaption>Lịch sử vòng đời ngay khi mở<br><code>--es demo 0103-lifecycle</code></figcaption>
+    </figure>
+    <figure class="phone-wrap">
+      <div class="phone"><img src="../assets/img/0103-context-resources.png" alt="Cấu hình hiện tại của máy"></div>
+      <figcaption>Cấu hình hiện tại của máy<br><code>--es demo 0103-context-resources</code></figcaption>
+    </figure>
+    <figure class="phone-wrap">
+      <div class="phone"><video src="../assets/video/0103-lifecycle.mp4" controls muted loop playsinline></video></div>
+      <figcaption>Bấm hai nút, xoay ngang rồi xoay lại</figcaption>
+    </figure>
+  </div>
+  <p>Ngay khi mở bạn thấy <code>ON_CREATE</code>, <code>ON_START</code>, <code>ON_RESUME</code>, cùng một mã sau dấu <code>@</code>.</p>
+
+  <h3>Thí nghiệm 1: xoay máy</h3>
+  <p>Bấm cả hai nút vài lần, rồi xoay (nút xoay trên thanh công cụ emulator, hoặc dùng lệnh).</p>
+<div class="code terminal"><div class="file">Terminal</div><pre><code>
+adb shell settings put system accelerometer_rotation 0
+adb shell settings put system user_rotation 1    # ngang
+adb shell settings put system user_rotation 0    # dọc
+</code></pre></div>
+  <p>Mỗi lần xoay, thứ tự bạn nên thấy là: mã cũ <code>ON_PAUSE (đổi cấu hình)</code>, <code>ON_STOP</code>, <code>SAVE_STATE</code>, <code>ON_DESTROY (đổi cấu hình)</code>; rồi mã <b>mới</b> <code>ON_CREATE</code>, <code>ON_START</code>, <code>ON_RESUME</code>. Nút <code>remember</code> về 0, nút <code>saveable</code> giữ số cũ, số lần RESUME tăng thêm 1.</p>
+
+  <h3>Thí nghiệm 2: Home, Recents và Back</h3>
+<div class="code terminal"><div class="file">Terminal</div><pre><code>
+adb shell input keyevent KEYCODE_HOME
+adb shell input keyevent KEYCODE_APP_SWITCH   # mở Recents, rồi chạm vào app
+</code></pre></div>
+  <p>Lúc bấm Home: <code>ON_PAUSE</code>, <code>ON_STOP</code>, <code>SAVE_STATE</code>. Lúc quay lại: <code>ON_START</code>, <code>ON_RESUME</code>. Mã giữ nguyên, cả hai bộ đếm còn nguyên. <code>SAVE_STATE</code> xuất hiện cả khi không xoay: hệ thống không biết trước app có bị giết hay không nên luôn lưu.</p>
+  <p>Với Back, demo này chặn bằng <code>BackHandler</code> để quay về danh sách demo: Activity không đổi trạng thái, màn demo bị gỡ nên ngừng ghi log. Muốn thấy Back ở màn gốc, đứng ở danh sách demo, bấm Back lần nữa rồi xem log hệ thống:</p>
+<div class="code terminal"><div class="file">Terminal</div><pre><code>
+adb logcat -b events | grep -E "wm_on_(create|restart|start|resume|paused|stop|destroy)_called"
+</code></pre></div>
+  <p>Lệnh này đọc nhật ký sự kiện của chính Android, ghi mọi callback của mọi Activity mà bạn không cần thêm dòng code nào. Mở app bằng cách chạm icon trong ngăn ứng dụng của emulator (không dùng lệnh <code>am start</code>), rồi bấm Back ở danh sách demo: log cho <code>paused</code> và <code>stop</code> mà không có <code>destroy</code>. Mở bằng <code>am start</code> rồi làm y hệt thì có thêm <code>destroy</code> (đã thử trên emulator API 35), vì Android 12+ chỉ giữ Activity lại khi nó được mở từ launcher. Chạm icon lần nữa sẽ thấy <code>restart</code>, <code>start</code>, <code>resume</code>: đây cũng là cách thấy <code>onRestart</code>.</p>
+
+  <h3>Thí nghiệm 3: hộp thoại và ngăn thông báo</h3>
+  <p>Kéo ngăn thông báo xuống rồi đóng lại, và quan sát lịch sử: kéo ngăn thông báo chỉ lấy mất focus của cửa sổ, không phải một trạng thái lifecycle, nên không có dòng mới. Hộp thoại <code>AlertDialog</code> của Compose cũng nằm trong cùng Activity nên không gây <code>onPause</code>. Hộp thoại xin quyền của hệ thống thì khác: nó là một Activity khác đè lên.</p>
+
+  <h3>Thí nghiệm 4: process death</h3>
+<div class="code terminal"><div class="file">Terminal</div><pre><code>
+adb shell input keyevent KEYCODE_HOME
+sleep 2
+adb shell am kill com.example.myapplication   # chỉ giết được khi app đang ở nền
+adb shell pidof com.example.myapplication     # không in gì: process đã mất
+adb shell input keyevent KEYCODE_APP_SWITCH   # rồi chạm vào app trong Recents
+</code></pre></div>
+  <p>Màn hình quay lại đúng chỗ cũ, nhưng lịch sử (nằm trong <code>object</code>) chỉ còn các dòng mới, mã Activity khác, <code>remember</code> về 0, còn <code>saveable</code> và số lần RESUME vẫn còn (tăng thêm 1). Không hề có <code>ON_DESTROY</code> trước khi chết. Thử lại nhưng vuốt bỏ app khỏi Recents thay vì <code>am kill</code>: mọi thứ về từ đầu.</p>
+  <div class="callout tip"><span class="title">✅ Mẹo</span>Trong Developer options có "Don't keep activities" (không giữ hoạt động): hủy Activity ngay khi bạn rời nó. Bật tạm để lộ lỗi mất trạng thái, nhớ tắt sau đó. Nó chỉ hủy Activity chứ không giết process, nên không thay được <code>am kill</code>.</div>
+
+  <h3>Thí nghiệm 5: dark mode và ngôn ngữ</h3>
+<div class="code terminal"><div class="file">Terminal</div><pre><code>
+adb shell am start -S -n com.example.myapplication/.MainActivity --es demo 0103-context-resources
+adb shell cmd uimode night yes    # tắt: night no
+</code></pre></div>
+  <p>Dòng "Giao diện tối" đổi ngay: Activity được tạo lại với cấu hình mới. Đổi ngôn ngữ trong Settings → System → Languages (tên menu có thể khác tùy phiên bản) và xem dòng "Ngôn ngữ". Trên điện thoại, xoay ngang làm "Chiều rộng hiện tại" tăng mạnh còn "Cạnh ngắn nhất" gần như giữ nguyên: đó là khác biệt giữa <code>w</code> và <code>sw</code>.</p>
+
+  <h2>4. Lỗi thường gặp</h2>
+  <details class="error"><summary>Xoay máy là mất dữ liệu đang nhập</summary><p>Dữ liệu nằm trong <code>remember</code> hoặc biến của Activity. Dùng <code>rememberSaveable</code> cho dữ liệu UI nhỏ, ViewModel cho dữ liệu màn hình (Phần 2). Khóa hướng màn hình chỉ giấu lỗi (và bị bỏ qua trên màn lớn).</p></details>
+  <details class="error"><summary>Để app ở nền lâu, quay lại thì văng hoặc trống trơn</summary><p>Process đã bị giết; code đang dựa vào biến trong <code>object</code> do màn trước gán. Tái hiện bằng <code>am kill</code> như thí nghiệm 4. Sửa: truyền id qua saved state hoặc navigation, đọc lại dữ liệu từ nguồn bền.</p></details>
+  <details class="error"><summary>Việc chạy trong <code>onCreate</code> bị lặp lại mỗi lần xoay</summary><p><code>onCreate</code> chạy cho <i>mỗi Activity mới</i>, không phải mỗi lần mở app. Việc "chỉ lần đầu" kiểm tra <code>savedInstanceState == null</code>; việc tải dữ liệu nên đặt trong ViewModel (Phần 2).</p></details>
+  <details class="error"><summary>Back không còn chạy code trong <code>onBackPressed()</code></summary><p>Với <code>targetSdk</code> 36+ trên Android 16+, hàm này không được gọi nữa. Dùng <code>BackHandler</code> trong Compose.</p></details>
+  <details class="error"><summary>Build lỗi yêu cầu <code>android:exported</code>, hoặc <code>ActivityNotFoundException</code></summary><p>Activity có intent-filter phải ghi rõ <code>exported</code>. <code>ActivityNotFoundException</code> khi mở Activity của mình thường do quên khai báo <code>&lt;activity&gt;</code> trong Manifest.</p></details>
+  <details class="error"><summary><code>Resources$NotFoundException</code> trên máy ngôn ngữ khác</summary><p>Chuỗi chỉ có trong <code>values-vi/</code>, thiếu bản mặc định ở <code>values/</code>. Máy dev đặt tiếng Việt nên không thấy lỗi.</p></details>
+  <details class="error"><summary><code>SuperNotCalledException</code></summary><p>Bạn override một callback mà quên gọi <code>super</code>.</p></details>
+  <details class="error"><summary><code>TransactionTooLargeException</code> khi rời app</summary><p>Saved state quá lớn: nó được chuyển qua một kênh có bộ đệm khoảng 1 MB dùng chung cho cả process. Tài liệu Android khuyên giữ saved state dưới khoảng 50 KB. Đừng đưa danh sách lớn hay ảnh vào <code>rememberSaveable</code>; chỉ lưu id rồi đọc lại.</p></details>
+
+  <h2>5. Bài tập</h2>
+  <div class="exercise"><div class="lv">Dễ</div><p>Ghi log trong <code>MainActivity.onCreate</code>, in thêm <code>savedInstanceState == null</code>. Đoán trước giá trị cho: mở từ icon, xoay máy, sau <code>am kill</code>, sau khi vuốt khỏi Recents. Rồi kiểm tra bằng Logcat.</p>
+    <details><summary>Gợi ý</summary><p>Có <code>Bundle</code> nghĩa là hệ thống đang dựng lại thứ đã có trước đó.</p></details>
+    <details><summary>Lời giải</summary>
+<div class="code"><pre><code>
+super.onCreate(savedInstanceState)
+Log.d("Main", "onCreate, mới tinh = ${savedInstanceState == null}")
+</code></pre></div>
+    <p>Theo thứ tự: <code>true</code>, <code>false</code>, <code>false</code>, <code>true</code>. Kiểm tra bằng <code>adb logcat -s Main</code>. Xong nhớ xóa dòng log.</p></details></div>
+  <div class="exercise"><div class="lv">Trung bình</div><p>Thêm chuỗi <code>hello</code> bản tiếng Anh và tiếng Việt, hiển thị trong màn Context &amp; Resources với tên của bạn. Viết thêm hàm <code>greeting</code> chọn tên bằng <code>?:</code> (bài 1.1) để tên rỗng thì hiện "bạn". Đổi ngôn ngữ máy để kiểm tra.</p>
+    <details><summary>Gợi ý</summary><p>Thêm một cặp vào <code>rows</code> và dùng <code>context.getString(id, tham_số)</code>.</p></details>
+    <details><summary>Lời giải</summary><p>Thêm hai file <code>strings.xml</code> như phần Khái niệm, rồi:</p>
+<div class="code"><pre><code>
+fun greeting(name: String?): String =
+    name?.takeIf { it.isNotBlank() } ?: "bạn"
+
+// thêm vào rows
+"R.string.hello" to context.getString(R.string.hello, greeting("")),
+</code></pre></div>
+    <p>Kết quả: máy tiếng Việt hiện "Xin chào, bạn!", ngôn ngữ khác hiện "Hello, bạn!". Trong UI thật nên dùng <code>stringResource</code>, và từ "bạn" cũng nên là một resource.</p></details></div>
+  <div class="exercise"><div class="lv">Khó</div><p>Viết composable đo tổng thời gian màn hình ở trạng thái RESUMED (không tính lúc ở nền), giữ được khi xoay máy.</p>
+    <details><summary>Gợi ý</summary><p><code>LifecycleResumeEffect</code> chạy khi RESUMED và có <code>onPauseOrDispose</code>. Dùng đồng hồ <code>SystemClock.elapsedRealtime()</code>, không dùng giờ trên tường (người dùng có thể chỉnh).</p></details>
+    <details><summary>Lời giải</summary>
+<div class="code" data-src="course/p1/exercises/Exercises0103.kt#foreground-timer"><div class="file">Exercises0103.kt</div><pre><code>
+@Composable
+fun ForegroundTimer() {
+    var totalMillis by rememberSaveable { mutableLongStateOf(0L) }
+
+    LifecycleResumeEffect(Unit) {
+        val start = SystemClock.elapsedRealtime() // vừa RESUMED
+        onPauseOrDispose {
+            totalMillis += SystemClock.elapsedRealtime() - start
+        }
+    }
+
+    Text("Đã xem: ${totalMillis / 1000} giây")
+}
+</code></pre></div>
+    <p>Con số chỉ cập nhật sau mỗi lần PAUSE (muốn đếm sống phải dùng coroutine, Phần 2). Kiểm tra: gọi <code>ForegroundTimer()</code> trong màn lifecycle, chờ 5 giây, bấm Home, chờ 10 giây, quay lại: con số tăng khoảng 5, không phải 15. Xoay máy không làm mất vì <code>ON_PAUSE</code> chạy trước khi lưu trạng thái.</p></details></div>
+
+  <h2>6. Tự kiểm tra</h2>
+  <ul class="checklist">
+    <li><label><input type="checkbox"> Tôi vẽ lại được sơ đồ vòng đời và nói được callback giữa các trạng thái.</label></li>
+    <li><label><input type="checkbox"> Tôi đoán đúng thứ tự khi mở, xoay, Home, Back, và giải thích được từng trường hợp.</label></li>
+    <li><label><input type="checkbox"> Tôi phân biệt được xoay máy, process death và đóng hẳn app, và tự tái hiện được process death.</label></li>
+    <li><label><input type="checkbox"> Tôi chọn được giữa <code>remember</code>, <code>rememberSaveable</code> và ghi xuống đĩa.</label></li>
+    <li><label><input type="checkbox"> Tôi đọc được intent-filter <code>MAIN/LAUNCHER</code>.</label></li>
+    <li><label><input type="checkbox"> Tôi biết <code>values-vi</code>, <code>values-night</code>, <code>values-sw600dp</code> dùng khi nào và vì sao cần <code>values/</code>.</label></li>
+    <li><label><input type="checkbox"> Tôi biết vì sao không giữ Activity context trong <code>object</code>.</label></li>
+  </ul>
+
+  <div class="pager" id="pager"></div>
+</main>
+<script src="../assets/course.js"></script>
+</body>
+</html>

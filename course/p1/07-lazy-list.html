@@ -1,0 +1,418 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bài 1.7 · Danh sách: LazyColumn & LazyGrid — Khóa học Android</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body data-root="../" data-lesson="0107">
+<nav class="sidebar" id="sidebar"></nav>
+<main>
+<div class="breadcrumb">Phần 1 · Cơ bản › Bài 7</div>
+<h1>Danh sách: LazyColumn &amp; LazyGrid</h1>
+<p class="lead">Hiện hàng nghìn phần tử mà vẫn mượt, có nhóm, lưới, chọn và xóa, và không để trạng thái nhảy sang dòng khác.</p>
+<div class="meta"><span class="tag">Cơ bản</span><span class="tag">⏱ 120 phút</span></div>
+<div class="goals"><h3>🎯 Sau bài này bạn sẽ</h3><ul>
+<li>Giải thích được LazyColumn khác Column cuộn được ở điểm nào khi chạy.</li>
+<li>Đặt <code>key</code> và <code>contentType</code> đúng, và nói được điều gì hỏng nếu thiếu.</li>
+<li>Làm danh sách có sticky header, lưới, lưới so le.</li>
+<li>Đọc và điều khiển vị trí cuộn bằng <code>LazyListState</code>.</li>
+<li>Tránh các bẫy hiệu năng và lỗi đo lường thường gặp.</li>
+</ul></div>
+
+<h2>1. Khái niệm</h2>
+
+<h3>Vấn đề: Column dựng tất cả</h3>
+<p>Ở bài 1.5 bạn hiện danh sách bằng <code>names.forEach { Text(it) }</code> trong một <code>Column</code>. Với năm cái tên thì hoàn hảo. Danh bạ 2000 người thì khác: <code>Column</code> compose, đo và đặt <b>cả 2000 dòng</b> dù màn hình chỉ hiện được khoảng mười. Người dùng chờ lâu khi mở màn, bộ nhớ phình ra, và mỗi lần dữ liệu đổi lại có rất nhiều việc phải làm. Ngoài ra Column không tự cuộn; thêm <code>verticalScroll</code> thì cuộn được nhưng vẫn dựng đủ 2000 dòng.</p>
+<p><code>Column</code> giống đầu bếp nấu sẵn cả 2000 suất trước khi mở quán. <code>LazyColumn</code> (cột “lười”) nấu khi khách gọi: chỉ <b>compose những item đang hiển thị</b> (cộng thêm một ít ở phía sắp cuộn tới).</p>
+<figure class="diagram"><svg viewBox="0 0 600 335" width="600" role="img" aria-label="Khung xanh là viewport (vùng nhìn thấy). LazyColumn bỏ qua item ngoài khung và tái dùng khi cuộn."><text x="130" y="20" text-anchor="middle" font-size="14" fill="currentColor" font-weight="700">Column + verticalScroll</text><text x="440" y="20" text-anchor="middle" font-size="14" fill="currentColor" font-weight="700">LazyColumn</text><rect x="60" y="32" width="140" height="26" rx="4" fill="#fbe9e7" stroke="#c0392b" stroke-width="2"/><text x="130.0" y="49.2" text-anchor="middle" font-size="12" fill="#1d2330" font-weight="700">item 1</text><rect x="370" y="32" width="140" height="26" rx="4" fill="#eceef3" stroke="#5b6475" stroke-width="2" stroke-dasharray="5 4"/><text x="440.0" y="49.2" text-anchor="middle" font-size="12" fill="#1d2330" font-weight="700">item 1</text><rect x="60" y="62" width="140" height="26" rx="4" fill="#fbe9e7" stroke="#c0392b" stroke-width="2"/><text x="130.0" y="79.2" text-anchor="middle" font-size="12" fill="#1d2330" font-weight="700">item 2</text><rect x="370" y="62" width="140" height="26" rx="4" fill="#eceef3" stroke="#5b6475" stroke-width="2" stroke-dasharray="5 4"/><text x="440.0" y="79.2" text-anchor="middle" font-size="12" fill="#1d2330" font-weight="700">item 2</text><rect x="60" y="92" width="140" height="26" rx="4" fill="#fbe9e7" stroke="#c0392b" stroke-width="2"/><text x="130.0" y="109.2" text-anchor="middle" font-size="12" fill="#1d2330" font-weight="700">item 3</text><rect x="370" y="92" width="140" height="26" rx="4" fill="#e3f3ea" stroke="#2e7d5b" stroke-width="2"/><text x="440.0" y="109.2" text-anchor="middle" font-size="12" fill="#1d2330" font-weight="700">item 3</text><rect x="60" y="122" width="140" height="26" rx="4" fill="#fbe9e7" stroke="#c0392b" stroke-width="2"/><text x="130.0" y="139.2" text-anchor="middle" font-size="12" fill="#1d2330" font-weight="700">item 4</text><rect x="370" y="122" width="140" height="26" rx="4" fill="#e3f3ea" stroke="#2e7d5b" stroke-width="2"/><text x="440.0" y="139.2" text-anchor="middle" font-size="12" fill="#1d2330" font-weight="700">item 4</text><rect x="60" y="152" width="140" height="26" rx="4" fill="#fbe9e7" stroke="#c0392b" stroke-width="2"/><text x="130.0" y="169.2" text-anchor="middle" font-size="12" fill="#1d2330" font-weight="700">item 5</text><rect x="370" y="152" width="140" height="26" rx="4" fill="#e3f3ea" stroke="#2e7d5b" stroke-width="2"/><text x="440.0" y="169.2" text-anchor="middle" font-size="12" fill="#1d2330" font-weight="700">item 5</text><rect x="60" y="182" width="140" height="26" rx="4" fill="#fbe9e7" stroke="#c0392b" stroke-width="2"/><text x="130.0" y="199.2" text-anchor="middle" font-size="12" fill="#1d2330" font-weight="700">item 6</text><rect x="370" y="182" width="140" height="26" rx="4" fill="#e3f3ea" stroke="#2e7d5b" stroke-width="2"/><text x="440.0" y="199.2" text-anchor="middle" font-size="12" fill="#1d2330" font-weight="700">item 6</text><rect x="60" y="212" width="140" height="26" rx="4" fill="#fbe9e7" stroke="#c0392b" stroke-width="2"/><text x="130.0" y="229.2" text-anchor="middle" font-size="12" fill="#1d2330" font-weight="700">item 7</text><rect x="370" y="212" width="140" height="26" rx="4" fill="#e3f3ea" stroke="#2e7d5b" stroke-width="2"/><text x="440.0" y="229.2" text-anchor="middle" font-size="12" fill="#1d2330" font-weight="700">item 7</text><rect x="60" y="242" width="140" height="26" rx="4" fill="#fbe9e7" stroke="#c0392b" stroke-width="2"/><text x="130.0" y="259.2" text-anchor="middle" font-size="12" fill="#1d2330" font-weight="700">item 8</text><rect x="370" y="242" width="140" height="26" rx="4" fill="#eceef3" stroke="#5b6475" stroke-width="2" stroke-dasharray="5 4"/><text x="440.0" y="259.2" text-anchor="middle" font-size="12" fill="#1d2330" font-weight="700">item 8</text><rect x="60" y="272" width="140" height="26" rx="4" fill="#fbe9e7" stroke="#c0392b" stroke-width="2"/><text x="130.0" y="289.2" text-anchor="middle" font-size="12" fill="#1d2330" font-weight="700">item 9</text><rect x="370" y="272" width="140" height="26" rx="4" fill="#eceef3" stroke="#5b6475" stroke-width="2" stroke-dasharray="5 4"/><text x="440.0" y="289.2" text-anchor="middle" font-size="12" fill="#1d2330" font-weight="700">item 9</text><rect x="45" y="89" width="170" height="152" rx="10" fill="none" stroke="#2f6fd6" stroke-width="3"/><rect x="355" y="89" width="170" height="152" rx="10" fill="none" stroke="#2f6fd6" stroke-width="3"/><text x="285" y="165" text-anchor="middle" font-size="13" fill="#2f6fd6" font-weight="700">viewport</text><text x="130" y="325" text-anchor="middle" font-size="13" fill="currentColor">Tạo tất cả: chậm, tốn RAM</text><text x="440" y="325" text-anchor="middle" font-size="13" fill="currentColor">Chỉ tạo phần cần thấy</text><line x1="525" y1="45" x2="575" y2="45" stroke="#7b8497" stroke-width="2"/><line x1="575" y1="45" x2="575" y2="285" stroke="#7b8497" stroke-width="2"/><polygon points="575.0,285.0 579.3,276.0 570.7,276.0" fill="#7b8497"/><line x1="575" y1="285" x2="525" y2="285" stroke="#7b8497" stroke-width="2"/><polygon points="525.0,285.0 534.0,289.3 534.0,280.7" fill="#7b8497"/><text x="560" y="305" text-anchor="middle" font-size="12" fill="currentColor">tái dùng</text></svg><figcaption><b>Hình 1.</b> Khung xanh là viewport (vùng nhìn thấy). LazyColumn bỏ qua item ngoài khung và tái dùng khi cuộn.</figcaption></figure>
+
+<h3>Cơ chế: compose ngay trong lúc layout</h3>
+<p>Bình thường composition xong rồi mới layout (bài 1.4). Danh sách lazy đảo một phần thứ tự đó: chỉ khi đo, nó mới biết viewport cao bao nhiêu, rồi compose lần lượt từng item, đo nó, cộng chiều cao, và <b>dừng khi đã lấp đầy</b>. Kỹ thuật này gọi là subcomposition. Khi bạn cuộn, item trượt ra khỏi màn hình bị gỡ khỏi composition, item mới được compose.</p>
+<figure class="diagram"><svg viewBox="0 0 660 270" width="660" role="img" aria-label="Quy trình LazyColumn: biết kích thước viewport rồi compose từng item đến khi đầy"><defs><marker id="m07f1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8a93a6"/></marker></defs><g font-family="sans-serif"><rect x="10" y="40" width="140" height="60" rx="8" fill="#f8e6c4" stroke="#b7791f" stroke-width="2"/><text x="80" y="65" text-anchor="middle" font-size="14" fill="#1d2330" font-weight="700">Đo LazyColumn</text><text x="80" y="85" text-anchor="middle" font-size="12" fill="#1d2330">cao = 800</text><rect x="180" y="40" width="140" height="60" rx="8" fill="#d6e4fb" stroke="#2f6fd6" stroke-width="2"/><text x="250" y="65" text-anchor="middle" font-size="14" fill="#1d2330" font-weight="700">Compose item 0</text><text x="250" y="85" text-anchor="middle" font-size="12" fill="#1d2330">rồi đo: 80</text><rect x="350" y="40" width="140" height="60" rx="8" fill="#d6e4fb" stroke="#2f6fd6" stroke-width="2"/><text x="420" y="65" text-anchor="middle" font-size="14" fill="#1d2330" font-weight="700">Compose item 1…</text><text x="420" y="85" text-anchor="middle" font-size="12" fill="#1d2330">cộng dồn</text><rect x="520" y="40" width="130" height="60" rx="8" fill="#cfe9dc" stroke="#2e7d5b" stroke-width="2"/><text x="585" y="65" text-anchor="middle" font-size="14" fill="#1d2330" font-weight="700">Đầy 800</text><text x="585" y="85" text-anchor="middle" font-size="12" fill="#1d2330">dừng</text><line x1="150" y1="70" x2="178" y2="70" stroke="#8a93a6" stroke-width="2" marker-end="url(#m07f1)"/><line x1="320" y1="70" x2="348" y2="70" stroke="#8a93a6" stroke-width="2" marker-end="url(#m07f1)"/><line x1="490" y1="70" x2="518" y2="70" stroke="#8a93a6" stroke-width="2" marker-end="url(#m07f1)"/><rect x="180" y="170" width="140" height="60" rx="8" fill="#eef0f4" stroke="#8a93a6" stroke-width="2"/><text x="250" y="205" text-anchor="middle" font-size="14" fill="#1d2330" font-weight="700">Cuộn xuống</text><rect x="350" y="170" width="140" height="60" rx="8" fill="#f6d5d0" stroke="#c0392b" stroke-width="2"/><text x="420" y="195" text-anchor="middle" font-size="14" fill="#1d2330" font-weight="700">Item 0 ra ngoài</text><text x="420" y="215" text-anchor="middle" font-size="12" fill="#1d2330">gỡ khỏi composition</text><rect x="520" y="170" width="130" height="60" rx="8" fill="#d6e4fb" stroke="#2f6fd6" stroke-width="2"/><text x="585" y="205" text-anchor="middle" font-size="14" fill="#1d2330" font-weight="700">Compose item kế</text><line x1="320" y1="200" x2="348" y2="200" stroke="#8a93a6" stroke-width="2" marker-end="url(#m07f1)"/><line x1="490" y1="200" x2="518" y2="200" stroke="#8a93a6" stroke-width="2" marker-end="url(#m07f1)"/></g></svg><figcaption><b>Hình 2.</b> Số item được compose phụ thuộc chiều cao màn hình, không phụ thuộc độ dài danh sách.</figcaption></figure>
+<p>Vì vậy khối bên trong <code>LazyColumn { }</code> <b>không phải</b> composable mà là một DSL (ngôn ngữ nhỏ) để <i>khai báo</i> danh sách: <code>item { }</code> cho một phần tử, <code>items(list) { }</code> cho nhiều phần tử. Bạn khai báo “có những gì”; LazyColumn quyết định lúc nào compose cái nào. Gọi thẳng <code>Text()</code> ở đó sẽ bị báo lỗi composable.</p>
+<p>Hệ quả đầu tiên và hay bị bỏ qua: item cuộn ra khỏi màn hình thì <code>remember</code> bên trong nó bị hủy. <code>rememberSaveable</code> thì được danh sách giữ lại theo key và trả về khi item quay lại. Thứ gì quan trọng (đã chọn, đã thích) nên nằm ngoài item, ở state của màn hình, đúng tinh thần hoisting.</p>
+
+<h3>Bốn loại danh sách</h3>
+<table><tr><th>Composable</th><th>Bố cục</th><th>Ví dụ</th></tr>
+<tr><td><code>LazyColumn</code></td><td>Cuộn dọc</td><td>Danh bạ, tin nhắn</td></tr>
+<tr><td><code>LazyRow</code></td><td>Cuộn ngang</td><td>Thanh danh mục</td></tr>
+<tr><td><code>LazyVerticalGrid</code></td><td>Lưới ô đều hàng</td><td>Thư viện ảnh, sản phẩm</td></tr>
+<tr><td><code>LazyVerticalStaggeredGrid</code></td><td>Lưới so le, cao thấp khác nhau</td><td>Ghi chú, ảnh nhiều tỉ lệ</td></tr></table>
+<figure class="diagram"><svg viewBox="0 0 600 178" width="600" role="img" aria-label="Column, Row, Grid và Staggered grid."><rect x="10" y="28" width="130" height="140" rx="8" fill="#eceef3" stroke="#5b6475" stroke-width="2" stroke-dasharray="5 4"/><text x="75" y="18" text-anchor="middle" font-size="14" fill="currentColor" font-weight="700">Column</text><rect x="160" y="28" width="130" height="140" rx="8" fill="#eceef3" stroke="#5b6475" stroke-width="2" stroke-dasharray="5 4"/><text x="225" y="18" text-anchor="middle" font-size="14" fill="currentColor" font-weight="700">Row</text><rect x="310" y="28" width="130" height="140" rx="8" fill="#eceef3" stroke="#5b6475" stroke-width="2" stroke-dasharray="5 4"/><text x="375" y="18" text-anchor="middle" font-size="14" fill="currentColor" font-weight="700">Grid</text><rect x="460" y="28" width="130" height="140" rx="8" fill="#eceef3" stroke="#5b6475" stroke-width="2" stroke-dasharray="5 4"/><text x="525" y="18" text-anchor="middle" font-size="14" fill="currentColor" font-weight="700">Staggered</text><rect x="18" y="36" width="114" height="26" rx="4" fill="#e3f3ea" stroke="#2e7d5b" stroke-width="2"/><rect x="18" y="68" width="114" height="26" rx="4" fill="#e3f3ea" stroke="#2e7d5b" stroke-width="2"/><rect x="18" y="100" width="114" height="26" rx="4" fill="#e3f3ea" stroke="#2e7d5b" stroke-width="2"/><rect x="18" y="132" width="114" height="26" rx="4" fill="#e3f3ea" stroke="#2e7d5b" stroke-width="2"/><rect x="165" y="75" width="36" height="46" rx="4" fill="#e8f0fd" stroke="#2f6fd6" stroke-width="2"/><rect x="207" y="75" width="36" height="46" rx="4" fill="#e8f0fd" stroke="#2f6fd6" stroke-width="2"/><rect x="249" y="75" width="36" height="46" rx="4" fill="#e8f0fd" stroke="#2f6fd6" stroke-width="2"/><rect x="318" y="36" width="34" height="36" rx="4" fill="#fdf3e1" stroke="#b7791f" stroke-width="2"/><rect x="358" y="36" width="34" height="36" rx="4" fill="#fdf3e1" stroke="#b7791f" stroke-width="2"/><rect x="398" y="36" width="34" height="36" rx="4" fill="#fdf3e1" stroke="#b7791f" stroke-width="2"/><rect x="318" y="80" width="34" height="36" rx="4" fill="#fdf3e1" stroke="#b7791f" stroke-width="2"/><rect x="358" y="80" width="34" height="36" rx="4" fill="#fdf3e1" stroke="#b7791f" stroke-width="2"/><rect x="398" y="80" width="34" height="36" rx="4" fill="#fdf3e1" stroke="#b7791f" stroke-width="2"/><rect x="318" y="124" width="34" height="36" rx="4" fill="#fdf3e1" stroke="#b7791f" stroke-width="2"/><rect x="358" y="124" width="34" height="36" rx="4" fill="#fdf3e1" stroke="#b7791f" stroke-width="2"/><rect x="398" y="124" width="34" height="36" rx="4" fill="#fdf3e1" stroke="#b7791f" stroke-width="2"/><rect x="468" y="36" width="55" height="50" rx="4" fill="#fbe9e7" stroke="#c0392b" stroke-width="2"/><rect x="468" y="90" width="55" height="34" rx="4" fill="#fbe9e7" stroke="#c0392b" stroke-width="2"/><rect x="468" y="128" width="55" height="40" rx="4" fill="#fbe9e7" stroke="#c0392b" stroke-width="2"/><rect x="527" y="36" width="55" height="28" rx="4" fill="#fbe9e7" stroke="#c0392b" stroke-width="2"/><rect x="527" y="68" width="55" height="56" rx="4" fill="#fbe9e7" stroke="#c0392b" stroke-width="2"/><rect x="527" y="128" width="55" height="40" rx="4" fill="#fbe9e7" stroke="#c0392b" stroke-width="2"/></svg><figcaption><b>Hình 3.</b> Column, Row, Grid và Staggered grid.</figcaption></figure>
+<p>Lưới cần biết số cột. <code>GridCells.Fixed(3)</code> luôn ba cột; <code>GridCells.Adaptive(minSize = 110.dp)</code> nhét được bao nhiêu cột rộng tối thiểu 110dp thì nhét, nên trên tablet tự có nhiều cột hơn. Chọn Adaptive khi ô có kích thước “vừa mắt” cố định, Fixed khi bố cục đòi đúng số cột.</p>
+
+<h3>key: item này là ai?</h3>
+<p>Danh sách lazy cần nhận ra item qua các lần dữ liệu đổi. Không có <code>key</code>, nó nhận diện theo <b>vị trí</b>: dòng thứ 0, dòng thứ 1… State lưu trong item (đã thích, đã mở rộng, chữ đang gõ) gắn với vị trí. Chèn một dòng lên đầu thì dữ liệu dịch xuống một ô nhưng state đứng yên: “3 lượt thích” của Bình nhảy sang người khác.</p>
+<figure class="diagram"><svg viewBox="0 0 600 180" width="600" role="img" aria-label="Vì sao cần key ổn định và duy nhất."><text x="150" y="18" text-anchor="middle" font-size="14" fill="currentColor" font-weight="700">Không có key (theo vị trí)</text><text x="450" y="18" text-anchor="middle" font-size="14" fill="currentColor" font-weight="700">Có key = id</text><rect x="20" y="30" width="100" height="30" rx="4" fill="#fdf3e1" stroke="#b7791f" stroke-width="2"/><text x="70.0" y="49.55" text-anchor="middle" font-size="13" fill="#1d2330" font-weight="700">An ✔</text><rect x="20" y="68" width="100" height="30" rx="4" fill="#eceef3" stroke="#5b6475" stroke-width="2"/><text x="70.0" y="87.55" text-anchor="middle" font-size="13" fill="#1d2330" font-weight="700">Bình</text><rect x="20" y="106" width="100" height="30" rx="4" fill="#eceef3" stroke="#5b6475" stroke-width="2"/><text x="70.0" y="125.55" text-anchor="middle" font-size="13" fill="#1d2330" font-weight="700">Chi</text><rect x="180" y="30" width="100" height="30" rx="4" fill="#fbe9e7" stroke="#c0392b" stroke-width="2"/><text x="230.0" y="49.55" text-anchor="middle" font-size="13" fill="#1d2330" font-weight="700">Bình ✔</text><rect x="180" y="68" width="100" height="30" rx="4" fill="#eceef3" stroke="#5b6475" stroke-width="2"/><text x="230.0" y="87.55" text-anchor="middle" font-size="13" fill="#1d2330" font-weight="700">Chi</text><line x1="125" y1="85" x2="175" y2="85" stroke="#7b8497" stroke-width="2"/><polygon points="175.0,85.0 166.0,80.7 166.0,89.3" fill="#7b8497"/><text x="150" y="75" text-anchor="middle" font-size="11" fill="currentColor">xóa An</text><rect x="320" y="30" width="100" height="30" rx="4" fill="#fdf3e1" stroke="#b7791f" stroke-width="2"/><text x="370.0" y="49.55" text-anchor="middle" font-size="13" fill="#1d2330" font-weight="700">An ✔</text><rect x="320" y="68" width="100" height="30" rx="4" fill="#eceef3" stroke="#5b6475" stroke-width="2"/><text x="370.0" y="87.55" text-anchor="middle" font-size="13" fill="#1d2330" font-weight="700">Bình</text><rect x="320" y="106" width="100" height="30" rx="4" fill="#eceef3" stroke="#5b6475" stroke-width="2"/><text x="370.0" y="125.55" text-anchor="middle" font-size="13" fill="#1d2330" font-weight="700">Chi</text><rect x="480" y="30" width="100" height="30" rx="4" fill="#e3f3ea" stroke="#2e7d5b" stroke-width="2"/><text x="530.0" y="49.55" text-anchor="middle" font-size="13" fill="#1d2330" font-weight="700">Bình</text><rect x="480" y="68" width="100" height="30" rx="4" fill="#eceef3" stroke="#5b6475" stroke-width="2"/><text x="530.0" y="87.55" text-anchor="middle" font-size="13" fill="#1d2330" font-weight="700">Chi</text><line x1="425" y1="85" x2="475" y2="85" stroke="#7b8497" stroke-width="2"/><polygon points="475.0,85.0 466.0,80.7 466.0,89.3" fill="#7b8497"/><text x="450" y="75" text-anchor="middle" font-size="11" fill="currentColor">xóa An</text><text x="150" y="170" text-anchor="middle" font-size="12" fill="currentColor">Dấu ✔ dính vào vị trí 0 → sang Bình</text><text x="450" y="170" text-anchor="middle" font-size="12" fill="currentColor">Dấu ✔ đi theo An → biến mất đúng</text></svg><figcaption><b>Hình 4.</b> Vì sao cần key ổn định và duy nhất.</figcaption></figure>
+<p>Với <code>key = { it.id }</code>, mỗi item mang theo “số căn cước”: state đi theo dữ liệu, và Compose chỉ cần di chuyển item cũ thay vì dựng lại từng dòng. Vị trí cuộn cũng bám theo key: chèn thêm phía trên item đầu đang thấy thì màn hình không bị giật xuống. Key phải thỏa ba điều: <b>duy nhất</b> trong toàn danh sách (cả header), <b>ổn định</b> (không đổi khi dữ liệu khác đổi, nên đừng dùng chỉ số hay <code>hashCode</code> ngẫu nhiên), và trên Android phải là kiểu cất được vào <code>Bundle</code> (số, chuỗi…).</p>
+
+<h3>contentType: tái dùng đúng khuôn</h3>
+<p>Khi một item cuộn khỏi màn hình, Compose có thể tái sử dụng phần khung đã dựng cho item sắp vào thay vì làm từ số không. Việc tái dùng chỉ hiệu quả khi hai item có cấu trúc giống nhau. <code>contentType</code> cho danh sách biết điều đó: header một loại, dòng liên hệ một loại. Danh sách chỉ có một kiểu dòng thì không cần.</p>
+<figure class="diagram"><svg viewBox="0 0 660 220" width="660" role="img" aria-label="Item ra khỏi màn hình để lại khung cho item cùng contentType"><defs><marker id="m07f2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8a93a6"/></marker></defs><g font-family="sans-serif"><rect x="20" y="20" width="200" height="50" rx="8" fill="#f6d5d0" stroke="#c0392b" stroke-width="2"/><text x="120" y="40" text-anchor="middle" font-size="14" fill="#1d2330" font-weight="700">Dòng An cuộn ra</text><text x="120" y="60" text-anchor="middle" font-size="12" fill="#1d2330">contentType contact</text><rect x="250" y="90" width="180" height="50" rx="8" fill="#eef0f4" stroke="#8a93a6" stroke-width="2"/><text x="340" y="120" text-anchor="middle" font-size="14" fill="#1d2330" font-weight="700">Kho khung cũ</text><rect x="460" y="20" width="180" height="50" rx="8" fill="#cfe9dc" stroke="#2e7d5b" stroke-width="2"/><text x="550" y="40" text-anchor="middle" font-size="14" fill="#1d2330" font-weight="700">Dòng Lan vào</text><text x="550" y="60" text-anchor="middle" font-size="12" fill="#1d2330">contact: dùng lại</text><rect x="460" y="160" width="180" height="50" rx="8" fill="#f8e6c4" stroke="#b7791f" stroke-width="2"/><text x="550" y="180" text-anchor="middle" font-size="14" fill="#1d2330" font-weight="700">Header “M” vào</text><text x="550" y="200" text-anchor="middle" font-size="12" fill="#1d2330">header: dựng mới</text><line x1="180" y1="70" x2="260" y2="93" stroke="#8a93a6" stroke-width="2" marker-end="url(#m07f2)"/><line x1="430" y1="100" x2="500" y2="72" stroke="#8a93a6" stroke-width="2" marker-end="url(#m07f2)"/><line x1="430" y1="130" x2="500" y2="162" stroke="#8a93a6" stroke-width="2" stroke-dasharray="6 4" marker-end="url(#m07f2)"/></g></svg><figcaption><b>Hình 5.</b> Khung của dòng liên hệ được tái dùng cho dòng liên hệ khác, không dùng cho header.</figcaption></figure>
+
+<h3>Khoảng đệm, sticky header và trạng thái cuộn</h3>
+<p><code>contentPadding</code> đệm ở đầu và cuối <b>nội dung cuộn</b>: item vẫn trượt qua vùng đệm (dưới thanh điều hướng chẳng hạn), chỉ vị trí nghỉ đầu và cuối là né ra. Khác với <code>Modifier.padding</code> thu nhỏ cả khung và cắt item ở mép. <code>Arrangement.spacedBy</code> tạo khe giữa các item. <b>Sticky header</b> là tiêu đề nhóm dính ở đỉnh cho tới khi nhóm sau đẩy đi.</p>
+<p><code>rememberLazyListState()</code> trả về một object vừa cho <b>đọc</b> (<code>firstVisibleItemIndex</code>, <code>firstVisibleItemScrollOffset</code>, <code>layoutInfo</code>) vừa cho <b>điều khiển</b> (<code>scrollToItem</code>, <code>animateScrollToItem</code>, đều là hàm suspend). Các giá trị đọc được là state đổi liên tục khi cuộn. Đọc thẳng trong composition làm màn hình recompose theo từng pixel; bọc trong <code>derivedStateOf</code> (bài 1.5) thì chỉ recompose khi câu trả lời đổi.</p>
+
+<h3>Một item nên chứa gì?</h3>
+<p>Đơn vị “lười” là <b>item</b>, không phải composable bên trong nó. Một khối <code>item { }</code> chứa một <code>Column</code> với năm trăm dòng thì cả năm trăm được compose cùng lúc khi item đó thò vào màn hình, và lợi ích của LazyColumn biến mất. Ngược lại, gọi hai composable rời nhau trong cùng một <code>item { }</code> làm chúng được coi là một khối: cuộn tới bằng chỉ số sẽ lệch so với dữ liệu, và divider dính vào dòng trên nên phải tính đến khi đặt key. Quy tắc thực dụng: một phần tử dữ liệu ứng với một item.</p>
+<p>Cũng tránh item cao 0. Ví dụ ảnh tải từ mạng chưa có kích thước: lúc đầu mọi item cao 0, danh sách thấy chưa đầy màn hình nên compose rất nhiều item một lượt, rồi khi ảnh về thì cả màn nhảy. Hãy cho ô ảnh một kích thước đặt trước bằng <code>size</code> hoặc <code>aspectRatio</code>, giống lưới ảnh trong demo.</p>
+
+<h3>Lồng danh sách: cùng chiều thì không</h3>
+<p>Màn hình cửa hàng thường cuộn dọc, bên trong có vài hàng sản phẩm cuộn ngang. Đặt <code>LazyRow</code> trong một item của <code>LazyColumn</code> hoàn toàn ổn, vì hai chiều khác nhau: LazyRow vẫn nhận bề rộng hữu hạn. Cái không được là hai vùng cuộn <b>cùng chiều</b> lồng nhau, vì vùng trong nhận chiều cao vô hạn. Đừng chữa bằng cách đặt đại một chiều cao cố định cho danh sách trong, người dùng sẽ gặp một khung cuộn nhỏ nằm trong khung cuộn lớn. Hãy gộp tất cả thành một LazyColumn: phần đầu là <code>item</code>, mỗi nhóm là một <code>items</code>.</p>
+
+<h3>Vị trí cuộn được giữ ở đâu?</h3>
+<p><code>rememberLazyListState()</code> bên trong đã dùng <code>rememberSaveable</code>, nên xoay máy bạn vẫn ở đúng chỗ. Điều đó chỉ đúng khi dữ liệu còn đủ lúc danh sách được dựng lại. Nếu sau khi xoay màn hình dữ liệu phải tải lại từ đầu và frame đầu tiên rỗng, vị trí đã lưu không còn chỗ để áp vào. Đây là một lý do dữ liệu nên nằm trong ViewModel (bài 2.1). Khi muốn điều khiển cuộn từ bên ngoài, tạo state ở cha rồi truyền xuống qua tham số <code>state</code>, đúng kiểu hoisting ở bài 1.5.</p>
+<p><code>scrollToItem</code> nhảy ngay, còn <code>animateScrollToItem</code> trượt mượt. Cả hai là hàm suspend, bị hủy giữa chừng nếu người dùng chạm vào danh sách, và đó là hành vi mong muốn: ngón tay được ưu tiên hơn code.</p>
+
+<h3>Ranh giới: khi nào không cần lazy</h3>
+<p>Một form hay màn cài đặt mười dòng dùng <code>Column</code> + <code>verticalScroll</code> là đủ, đơn giản hơn và giữ nguyên mọi state. Lazy trả giá bằng subcomposition, nên đáng dùng khi số phần tử lớn hoặc không biết trước. Dữ liệu hàng chục nghìn dòng từ server thì cần tải theo trang (Paging, bài 3.4).</p>
+
+<h2>2. Thực hành từng bước</h2>
+<p>Trong app của bạn, tạo file <code>Lists.kt</code>, chép các khối dưới đây, rồi gọi từ <code>setContent { MyApplicationTheme { ContactsDemo0107() } }</code> (bỏ <code>private</code> ở hàm gọi từ file khác). Chú ý import đúng <code>items</code> cho từng loại: <code>foundation.lazy.items</code>, <code>lazy.grid.items</code>, <code>lazy.staggeredgrid.items</code>.</p>
+<ol class="steps">
+<li><b>Dữ liệu mẫu</b> có <code>id</code> duy nhất để làm key.
+<div class="code" data-src="course/p1/Lesson0107.kt#contact0107"><div class="file">Lesson0107.kt</div><pre><code>
+private data class Contact0107(val id: Int, val name: String)
+
+private val contacts0107: List&lt;Contact0107&gt; = listOf(
+    "An", "Anh", "Bảo", "Bình", "Bích", "Châu", "Chi", "Cường", "Dũng",
+    "Duy", "Dương", "Giang", "Hà", "Hải", "Hạnh", "Khánh", "Khoa", "Lan", "Linh",
+    "Long", "Mai", "Minh", "My", "Nam", "Nga", "Ngọc", "Phúc", "Phương", "Quân", "Quỳnh",
+).mapIndexed { index, name -&gt; Contact0107(index, name) }
+</code></pre></div></li>
+<li><b>Danh bạ có sticky header và nút lên đầu.</b> <code>groupBy</code> (bài 1.2) gom theo chữ cái đầu, bọc <code>remember</code> để không gom lại mỗi lần recompose. Demo mở sẵn ở dòng thứ 5 bằng <code>initialFirstVisibleItemIndex</code>.
+<div class="code" data-src="course/p1/Lesson0107.kt#contacts-demo0107"><div class="file">Lesson0107.kt</div><pre><code>
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ContactsDemo0107() {
+    // Mở sẵn ở giữa danh sách để thấy sticky header và nút "lên đầu"
+    val listState = rememberLazyListState(initialFirstVisibleItemIndex = 5)
+    val scope = rememberCoroutineScope()
+    val showTopButton by remember {
+        derivedStateOf { listState.firstVisibleItemIndex &gt; 0 }
+    }
+    val groups = remember { contacts0107.groupBy { it.name.first() } }
+
+    Scaffold(
+        topBar = { TopAppBar(title = { Text("Danh bạ") }) },
+        floatingActionButton = {
+            if (showTopButton) {
+                SmallFloatingActionButton(onClick = {
+                    scope.launch { listState.animateScrollToItem(0) }
+                }) { Icon(Icons.Default.KeyboardArrowUp, contentDescription = "Lên đầu") }
+            }
+        },
+    ) { innerPadding -&gt;
+        LazyColumn(
+            state = listState,
+            modifier = Modifier.fillMaxSize(),
+            // contentPadding: nội dung cuộn "chui" xuống dưới thanh hệ thống nhưng không bị che
+            contentPadding = innerPadding,
+        ) {
+            groups.forEach { (letter, people) -&gt;
+                stickyHeader(key = "header-$letter", contentType = "header") {
+                    Text(
+                        "$letter",
+                        style = MaterialTheme.typography.titleMedium,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(MaterialTheme.colorScheme.primaryContainer)
+                            .padding(horizontal = 16.dp, vertical = 6.dp),
+                    )
+                }
+                items(people, key = { it.id }, contentType = { "contact" }) { person -&gt;
+                    ListItem(
+                        headlineContent = { Text(person.name) },
+                        supportingContent = { Text("09xx xxx ${100 + person.id}") },
+                    )
+                    HorizontalDivider()
+                }
+            }
+        }
+    }
+}
+</code></pre></div></li>
+<li><b>Thí nghiệm key.</b> Hai cột cùng dữ liệu, chỉ khác tham số <code>key</code>. State “♥” cố ý đặt trong item.
+<div class="code" data-src="course/p1/Lesson0107.kt#keys-demo0107"><div class="file">Lesson0107.kt</div><pre><code>
+@Composable
+private fun CounterRow0107(name: String) {
+    // State nằm TRONG item. "Bình" mở đầu với 3 để dễ theo dõi nó đi đâu.
+    var likes by rememberSaveable { mutableIntStateOf(if (name == "Bình") 3 else 0) }
+    Card(
+        onClick = { likes++ },
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Text("$name: $likes ♥", Modifier.padding(16.dp))
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun KeysDemo0107() {
+    var names by remember { mutableStateOf(listOf("An", "Bình", "Chi")) }
+    var added by remember { mutableIntStateOf(0) }
+
+    Scaffold(topBar = { TopAppBar(title = { Text("key trong danh sách") }) }) { innerPadding -&gt;
+        Column(Modifier.padding(innerPadding).padding(12.dp)) {
+            Button(onClick = { added++; names = listOf("Mới $added") + names }) {
+                Text("Chèn lên đầu")
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    item { Text("Không key") }
+                    items(names) { CounterRow0107(it) }
+                }
+                LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    item { Text("key = tên") }
+                    items(names, key = { it }) { CounterRow0107(it) }
+                }
+            }
+        }
+    }
+}
+</code></pre></div></li>
+<li><b>Lưới ảnh có thanh ngang ở đầu.</b> <code>item(span = …)</code> cho một item chiếm trọn hàng; bên trong đặt <code>LazyRow</code>. Lồng khác chiều cuộn thì được.
+<div class="code" data-src="course/p1/Lesson0107.kt#palette0107"><div class="file">Lesson0107.kt</div><pre><code>
+private val palette0107 = listOf(
+    Color(0xFFEF9A9A), Color(0xFF90CAF9), Color(0xFFA5D6A7),
+    Color(0xFFFFCC80), Color(0xFFCE93D8), Color(0xFF80CBC4),
+)
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun GridDemo0107() {
+    Scaffold(topBar = { TopAppBar(title = { Text("Thư viện ảnh") }) }) { innerPadding -&gt;
+        LazyVerticalGrid(
+            columns = GridCells.Adaptive(minSize = 110.dp), // tự tính số cột theo bề rộng
+            modifier = Modifier.padding(innerPadding).fillMaxSize(),
+            contentPadding = PaddingValues(12.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            // Một item chiếm trọn hàng, bên trong là danh sách ngang
+            item(span = { GridItemSpan(maxLineSpan) }) {
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(listOf("Tất cả", "Du lịch", "Gia đình", "Món ăn", "Thú cưng")) { tag -&gt;
+                        AssistChip(onClick = { }, label = { Text(tag) })
+                    }
+                }
+            }
+            items((1..60).toList(), key = { it }) { number -&gt;
+                Box(
+                    modifier = Modifier
+                        .aspectRatio(1f) // ô vuông
+                        .background(palette0107[number % palette0107.size]),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text("$number", color = Color.Black)
+                }
+            }
+        }
+    }
+}
+</code></pre></div></li>
+<li><b>Lưới so le.</b> Chiều cao khác nhau được tính từ số thứ tự để lần nào chạy cũng giống nhau.
+<div class="code" data-src="course/p1/Lesson0107.kt#staggered-demo0107"><div class="file">Lesson0107.kt</div><pre><code>
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun StaggeredDemo0107() {
+    Scaffold(topBar = { TopAppBar(title = { Text("Ghi chú (staggered)") }) }) { innerPadding -&gt;
+        LazyVerticalStaggeredGrid(
+            columns = StaggeredGridCells.Fixed(2),
+            modifier = Modifier.padding(innerPadding).fillMaxSize(),
+            contentPadding = PaddingValues(12.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalItemSpacing = 8.dp,
+        ) {
+            items((1..40).toList(), key = { it }) { number -&gt;
+                // Chiều cao khác nhau để thấy hiệu ứng so le
+                Card(Modifier.fillMaxWidth().height((80 + (number * 47) % 120).dp)) {
+                    Text("Ghi chú $number", Modifier.padding(12.dp))
+                }
+            }
+        }
+    }
+}
+</code></pre></div></li>
+<li><b>Chọn và xóa.</b> Danh sách và tập đã chọn nằm ở màn hình; item chỉ hiển thị và báo cú bấm. Xóa nghĩa là tạo list mới. <code>animateItem()</code> cho các dòng còn lại trượt lên, và nó cần key để biết dòng nào là dòng nào. Demo dùng <code>remember</code> nên xoay máy sẽ đặt lại; app thật giữ dữ liệu trong ViewModel (bài 2.1).
+<div class="code" data-src="course/p1/Lesson0107.kt#select-delete-demo0107"><div class="file">Lesson0107.kt</div><pre><code>
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun SelectDeleteDemo0107() {
+    var tasks by remember { mutableStateOf((1..20).map { Contact0107(it, "Công việc số $it") }) }
+    var selected by remember { mutableStateOf(setOf(2, 4)) } // chọn sẵn 2 dòng
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text("Đã chọn ${selected.size}") },
+                actions = {
+                    TextButton(onClick = {
+                        tasks = (1..20).map { Contact0107(it, "Công việc số $it") }
+                        selected = emptySet()
+                    }) { Text("Khôi phục") }
+                    IconButton(
+                        enabled = selected.isNotEmpty(),
+                        onClick = {
+                            tasks = tasks.filterNot { it.id in selected } // tạo list MỚI
+                            selected = emptySet()
+                        },
+                    ) { Icon(Icons.Default.Delete, contentDescription = "Xóa mục đã chọn") }
+                },
+            )
+        },
+    ) { innerPadding -&gt;
+        LazyColumn(Modifier.fillMaxSize(), contentPadding = innerPadding) {
+            items(tasks, key = { it.id }) { task -&gt;
+                val isSelected = task.id in selected
+                ListItem(
+                    headlineContent = { Text(task.name) },
+                    leadingContent = { Checkbox(checked = isSelected, onCheckedChange = null) },
+                    colors = ListItemDefaults.colors(
+                        containerColor = if (isSelected) MaterialTheme.colorScheme.secondaryContainer
+                        else MaterialTheme.colorScheme.surface,
+                    ),
+                    modifier = Modifier
+                        .animateItem() // trượt mượt khi phía trên bị xóa
+                        .clickable {
+                            selected = if (isSelected) selected - task.id else selected + task.id
+                        },
+                )
+            }
+        }
+    }
+}
+</code></pre></div></li>
+</ol>
+
+<p>Nhìn lại demo chọn và xóa để thấy các quyết định thiết kế. Thứ nhất, “dòng nào đang chọn” được lưu bằng <b>tập các id</b>, không phải một cờ <code>isChecked</code> trong từng object, cũng không phải chỉ số dòng. Chỉ số đổi ngay khi có dòng bị xóa; id thì không. Thứ hai, <code>Checkbox</code> nhận <code>onCheckedChange = null</code> và cú bấm đặt trên cả dòng: mục tiêu chạm lớn hơn, và trình đọc màn hình không phải dừng hai lần trên cùng một dòng. Thứ ba, tiêu đề “Đã chọn N” và trạng thái nút thùng rác đều tính từ cùng một tập, nên không thể lệch nhau.</p>
+
+<h2>3. Chạy thử</h2>
+<div class="code terminal"><div class="file">Terminal</div><pre><code>
+./gradlew installDebug
+adb shell am start -S -n com.example.myapplication/.MainActivity --es demo 0107-contacts
+# id khác: 0107-keys, 0107-grid, 0107-staggered, 0107-select-delete
+</code></pre></div>
+<div class="phones"><figure class="phone-wrap"><div class="phone"><img src="../assets/img/0107-contacts.png" alt="Mở giữa danh sách: header dính và nút lên đầu."></div><figcaption><b>Hình 6.</b> Mở giữa danh sách: header dính và nút lên đầu.<br><code>0107-contacts</code></figcaption></figure><figure class="phone-wrap"><div class="phone"><video src="../assets/video/0107-contacts.mp4" controls muted loop playsinline></video></div><figcaption><b>Hình 7.</b> Cuộn để thấy header đẩy nhau, rồi bấm nút lên đầu.<br><code>0107-contacts</code></figcaption></figure></div>
+<div class="phones"><figure class="phone-wrap"><div class="phone"><img src="../assets/img/0107-keys.png" alt="Hai cột ban đầu giống nhau, Bình có 3 ♥."></div><figcaption><b>Hình 8.</b> Hai cột ban đầu giống nhau, Bình có 3 ♥.<br><code>0107-keys</code></figcaption></figure><figure class="phone-wrap"><div class="phone"><video src="../assets/video/0107-keys.mp4" controls muted loop playsinline></video></div><figcaption><b>Hình 9.</b> Chèn lên đầu: bên trái ♥ ở lại vị trí cũ, bên phải đi theo Bình.<br><code>0107-keys</code></figcaption></figure></div>
+<p>Sau khi bấm “Chèn lên đầu” một lần, cột trái hiện “An: 3 ♥” còn Bình về 0; cột phải vẫn “Bình: 3 ♥”. Không có dòng code nào sửa số cả: chỉ là cột trái nhớ số theo vị trí.</p>
+<div class="phones"><figure class="phone-wrap"><div class="phone"><img src="../assets/img/0107-grid.png" alt="LazyRow chip và lưới ảnh Adaptive."></div><figcaption><b>Hình 10.</b> LazyRow chip và lưới ảnh Adaptive.<br><code>0107-grid</code></figcaption></figure><figure class="phone-wrap"><div class="phone"><img src="../assets/img/0107-staggered.png" alt="Lưới so le hai cột."></div><figcaption><b>Hình 11.</b> Lưới so le hai cột.<br><code>0107-staggered</code></figcaption></figure></div>
+<div class="phones"><figure class="phone-wrap"><div class="phone"><img src="../assets/img/0107-select-delete.png" alt="Hai mục được chọn sẵn."></div><figcaption><b>Hình 12.</b> Hai mục được chọn sẵn.<br><code>0107-select-delete</code></figcaption></figure><figure class="phone-wrap"><div class="phone"><video src="../assets/video/0107-select-delete.mp4" controls muted loop playsinline></video></div><figcaption><b>Hình 13.</b> Bấm thùng rác: hai dòng biến mất, các dòng dưới trượt lên.<br><code>0107-select-delete</code></figcaption></figure></div>
+<div class="callout tip"><span class="title">✅ Đo xem lazy lười thật không</span>Thêm <code>SideEffect { Log.d("Lists", "compose ${person.name}") }</code> vào item của danh bạ rồi xem Logcat: lúc mở chỉ có chừng một màn hình dòng, cuộn tới đâu log tới đó.</div>
+
+<h2>4. Lỗi thường gặp</h2>
+<details class="error"><summary>IllegalArgumentException: Key "…" was already used. If you are using LazyColumn/Row please make sure you provide a unique key for each item.</summary><p>Hai item trùng key, có thể là header trùng với một dòng, hoặc dùng tên làm key mà có hai người trùng tên. Dùng id duy nhất; thêm tiền tố cho header.</p></details>
+<details class="error"><summary>Vertically scrollable component was measured with an infinity maximum height constraints, which is disallowed</summary><p>Bạn đặt <code>LazyColumn</code> trong <code>Column(Modifier.verticalScroll(…))</code>. Cha cho chiều cao vô hạn (bài 1.4) nên LazyColumn không biết khi nào “đầy”. Bỏ <code>verticalScroll</code> và chuyển phần đầu thành <code>item { }</code> bên trong LazyColumn.</p></details>
+<details class="error"><summary>Unresolved reference / Argument type mismatch khi gọi items(list)</summary><p>Thiếu hoặc nhầm import. Không có import, trình biên dịch chỉ thấy <code>items(count: Int)</code> nên báo sai kiểu. Import đúng <code>items</code> của loại danh sách đang dùng.</p></details>
+<details class="error"><summary>Cuộn đi rồi cuộn lại, checkbox hoặc ô đã mở bị đặt lại</summary><p>State nằm trong <code>remember</code> của item và bị hủy khi item rời màn hình. Đưa state lên màn hình, hoặc dùng <code>rememberSaveable</code> cùng với key.</p></details>
+<details class="error"><summary>Item cuối bị FAB hoặc thanh điều hướng che</summary><p>Truyền <code>innerPadding</code> vào <code>contentPadding</code>, cộng thêm khoảng đệm đáy (khoảng 88dp) nếu có FAB.</p></details>
+<details class="error"><summary>Cuộn bị giật</summary><p>Thử bản <code>release</code> trước, vì bản debug chậm hơn nhiều. Sau đó kiểm tra: thiếu <code>key</code>; sort, filter, định dạng ngay trong item; ảnh lớn chưa thu nhỏ; một item chứa hàng chục phần tử (LazyColumn chỉ lười theo từng item).</p></details>
+<div class="compare"><div class="bad-side"><div class="label">❌ Sai</div>
+<div class="code"><pre><code>
+items(tasks) { task -&gt;
+    // sắp xếp lại MỖI lần item compose
+    val rank = tasks.sortedBy { it.name }
+        .indexOf(task)
+    Text("$rank. ${task.name}")
+}
+</code></pre></div>
+<p>Không key, việc nặng nằm trong item.</p></div><div class="good-side"><div class="label">✅ Đúng</div>
+<div class="code"><pre><code>
+val sorted = remember(tasks) {
+    tasks.sortedBy { it.name }
+}
+LazyColumn {
+    itemsIndexed(sorted, key = { _, t -&gt; t.id }) {
+        rank, task -&gt; Text("$rank. ${task.name}")
+    }
+}
+</code></pre></div>
+<p>Tính một lần, chỉ tính lại khi dữ liệu đổi; có key.</p></div></div>
+
+<h2>5. Bài tập</h2>
+<div class="exercise"><div class="lv">Dễ</div><p>100 dòng “Dòng số N” với <code>HorizontalDivider</code>, khe 4dp, đệm 16dp. Kiểm tra: cuộn tới dòng 100, đệm dưới vẫn còn.</p><details><summary>Gợi ý</summary><p><code>contentPadding = PaddingValues(16.dp)</code>.</p></details><details><summary>Lời giải</summary>
+<div class="code"><pre><code>
+LazyColumn(
+    contentPadding = PaddingValues(16.dp),
+    verticalArrangement = Arrangement.spacedBy(4.dp),
+) {
+    items((1..100).toList(), key = { it }) { n -&gt;
+        Text("Dòng số $n")
+        HorizontalDivider()
+    }
+}
+</code></pre></div>
+</details></div>
+<div class="exercise"><div class="lv">Trung bình</div><p>Danh sách có nút “Thêm” chèn mục mới lên đầu rồi tự cuộn tới đó, và dòng chữ “Đang xem từ mục thứ N” cập nhật khi cuộn mà không recompose theo từng pixel. Kiểm tra: bấm Thêm khi đang ở cuối danh sách, màn hình chạy về mục mới.</p><details><summary>Gợi ý</summary><p>Đổi list và gọi <code>animateScrollToItem(0)</code> trong <code>scope.launch</code>; N là state suy ra.</p></details><details><summary>Lời giải</summary>
+<div class="code"><pre><code>
+@Composable
+fun AddToTop(modifier: Modifier = Modifier) {
+    var list by remember { mutableStateOf((30 downTo 1).toList()) }
+    val state = rememberLazyListState()
+    val scope = rememberCoroutineScope()
+    val first by remember { derivedStateOf { state.firstVisibleItemIndex + 1 } }
+
+    Column(modifier) {
+        Button(onClick = {
+            list = listOf((list.maxOrNull() ?: 0) + 1) + list
+            scope.launch { state.animateScrollToItem(0) }
+        }) { Text("Thêm") }
+        Text("Đang xem từ mục thứ $first")
+        LazyColumn(state = state) {
+            items(list, key = { it }) { Text("Mục $it", Modifier.padding(16.dp)) }
+        }
+    }
+}
+</code></pre></div>
+</details></div>
+<div class="exercise"><div class="lv">Khó</div><p>Danh bạ có ô tìm kiếm: lọc không phân biệt hoa thường, vẫn giữ sticky header theo chữ cái, hiện “Không tìm thấy” khi rỗng. Hai người trùng tên không được làm app crash. Kiểm tra: thêm hai “An” vào dữ liệu và gõ “an”.</p><details><summary>Gợi ý</summary><p>Key phải là id, không phải tên. Kết quả lọc và nhóm là dữ liệu suy ra: <code>remember(people, query)</code>.</p></details><details><summary>Lời giải</summary>
+<div class="code"><pre><code>
+data class Person(val id: Int, val name: String)
+
+@Composable
+fun SearchContacts(people: List&lt;Person&gt;, modifier: Modifier = Modifier) {
+    var query by rememberSaveable { mutableStateOf("") }
+    val groups = remember(people, query) {
+        people.filter { it.name.contains(query, ignoreCase = true) }
+            .sortedBy { it.name }
+            .groupBy { it.name.first() }
+    }
+    Column(modifier.fillMaxSize()) {
+        OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth(), label = { Text("Tìm") })
+        LazyColumn {
+            if (groups.isEmpty()) {
+                item { Text("Không tìm thấy", Modifier.padding(16.dp)) }
+            }
+            groups.forEach { (letter, members) -&gt;
+                stickyHeader(key = "header-$letter") {
+                    Surface(Modifier.fillMaxWidth()) { Text("$letter", Modifier.padding(8.dp)) }
+                }
+                items(members, key = { it.id }) { Text(it.name, Modifier.padding(16.dp)) }
+            }
+        }
+    }
+}
+</code></pre></div>
+</details></div>
+
+<h2>Tổng kết</h2>
+<p>Bốn bài này ghép thành một vòng: composable mô tả giao diện từ dữ liệu (1.4), state làm dữ liệu đổi và giao diện đổi theo (1.5), theme giữ hình thức nhất quán (1.6), danh sách lazy chịu được dữ liệu lớn (1.7). Bài 1.8 nối nhiều màn hình lại với nhau.</p>
+
+<h2>6. Tự kiểm tra</h2>
+<ul class="checklist">
+<li><label><input type="checkbox"> Tôi giải thích được Column khác LazyColumn khi chạy</label></li>
+<li><label><input type="checkbox"> Tôi đặt key ổn định, duy nhất và nói được vì sao</label></li>
+<li><label><input type="checkbox"> Tôi biết state trong item mất khi nào</label></li>
+<li><label><input type="checkbox"> Tôi dùng được contentPadding, spacedBy, stickyHeader</label></li>
+<li><label><input type="checkbox"> Tôi điều khiển cuộn bằng LazyListState mà không gây recompose thừa</label></li>
+<li><label><input type="checkbox"> Tôi nhận ra và sửa được lỗi lồng hai vùng cuộn cùng chiều</label></li>
+</ul>
+
+<div class="pager" id="pager"></div>
+</main>
+<script src="../assets/course.js"></script>
+</body>
+</html>

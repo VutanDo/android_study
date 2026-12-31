@@ -1,0 +1,534 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bài 3.4 · Paging 3 — Khóa học Android</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body data-root="../" data-lesson="0304">
+<nav class="sidebar" id="sidebar"></nav>
+<main>
+<div class="breadcrumb">Phần 3 · Nâng cao › Bài 4</div>
+<h1>Paging 3</h1>
+<p class="lead">Hiển thị danh sách dài tùy ý: tải từng trang đúng lúc, không trùng, không mất chỗ, và nói thật với người dùng khi mạng hỏng.</p>
+<div class="meta"><span class="tag">Nâng cao</span><span class="tag">⏱ 150 phút</span></div>
+
+<div class="goals"><h3>🎯 Sau bài này bạn sẽ</h3><ul>
+<li>Giải thích được Paging 3 giải quyết những việc gì mà tự viết “tải thêm” hay làm sai.</li>
+<li>Viết được <code>PagingSource</code> đúng key, đúng biên, có <code>getRefreshKey</code>.</li>
+<li>Cấu hình <code>Pager</code>, <code>cachedIn</code> và hiển thị bằng <code>collectAsLazyPagingItems</code>.</li>
+<li>Xử lý loading, lỗi, thử lại, hết dữ liệu qua <code>LoadState</code>.</li>
+<li>Test phân trang bằng <code>TestPager</code> và <code>asSnapshot</code>; mô tả được vai trò của <code>RemoteMediator</code>.</li>
+</ul></div>
+
+<h2>1. Khái niệm</h2>
+
+<h3>Vấn đề: danh sách dài hơn thứ bạn nên tải</h3>
+<p>Ở <a href="../p1/07-lazy-list.html">bài 1.7</a>, <code>LazyColumn</code> chỉ <i>dựng giao diện</i> cho những dòng đang thấy. Nhưng nó không giúp gì cho phần <i>dữ liệu</i>: nếu bạn đưa cho nó một <code>List</code> 100.000 phần tử, cả 100.000 đã nằm trong bộ nhớ, và trước đó đã phải tải hết qua mạng hay đọc hết từ database. Một bảng tin, lịch sử giao dịch hay kết quả tìm kiếm không có kích thước biết trước, nên phải lấy từng <b>trang</b> (page): một đoạn nhỏ liên tiếp.</p>
+<figure class="diagram"><svg viewBox="0 0 720 285" width="720" role="img" aria-label="So sánh tải cả 1000 dòng một lần với tải dần từng trang"><defs><marker id="g1-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8a93a6"/></marker></defs><g font-family="sans-serif">
+<text x="180" y="24" text-anchor="middle" font-size="15" fill="currentColor" font-weight="700">Tải tất cả một lần</text><text x="540" y="24" text-anchor="middle" font-size="15" fill="currentColor" font-weight="700">Phân trang</text><rect x="100" y="40" width="160" height="20" rx="9" fill="#f6d5d0" stroke="#c0392b" stroke-width="2"/><text x="180.0" y="55.0" text-anchor="middle" font-size="14" font-weight="700" fill="#1d2330"></text><rect x="460" y="40" width="160" height="20" rx="9" fill="#cfe9dc" stroke="#2e7d5b" stroke-width="2"/><text x="540.0" y="55.0" text-anchor="middle" font-size="14" font-weight="700" fill="#1d2330"></text><rect x="100" y="64" width="160" height="20" rx="9" fill="#f6d5d0" stroke="#c0392b" stroke-width="2"/><text x="180.0" y="79.0" text-anchor="middle" font-size="14" font-weight="700" fill="#1d2330"></text><rect x="460" y="64" width="160" height="20" rx="9" fill="#cfe9dc" stroke="#2e7d5b" stroke-width="2"/><text x="540.0" y="79.0" text-anchor="middle" font-size="14" font-weight="700" fill="#1d2330"></text><rect x="100" y="88" width="160" height="20" rx="9" fill="#f6d5d0" stroke="#c0392b" stroke-width="2"/><text x="180.0" y="103.0" text-anchor="middle" font-size="14" font-weight="700" fill="#1d2330"></text><rect x="460" y="88" width="160" height="20" rx="9" fill="#eef0f4" stroke="#8a93a6" stroke-width="2"/><text x="540.0" y="103.0" text-anchor="middle" font-size="14" font-weight="700" fill="#1d2330"></text><rect x="100" y="112" width="160" height="20" rx="9" fill="#f6d5d0" stroke="#c0392b" stroke-width="2"/><text x="180.0" y="127.0" text-anchor="middle" font-size="14" font-weight="700" fill="#1d2330"></text><rect x="460" y="112" width="160" height="20" rx="9" fill="#eef0f4" stroke="#8a93a6" stroke-width="2"/><text x="540.0" y="127.0" text-anchor="middle" font-size="14" font-weight="700" fill="#1d2330"></text><rect x="100" y="136" width="160" height="20" rx="9" fill="#f6d5d0" stroke="#c0392b" stroke-width="2"/><text x="180.0" y="151.0" text-anchor="middle" font-size="14" font-weight="700" fill="#1d2330"></text><rect x="460" y="136" width="160" height="20" rx="9" fill="#eef0f4" stroke="#8a93a6" stroke-width="2"/><text x="540.0" y="151.0" text-anchor="middle" font-size="14" font-weight="700" fill="#1d2330"></text><rect x="100" y="160" width="160" height="20" rx="9" fill="#f6d5d0" stroke="#c0392b" stroke-width="2"/><text x="180.0" y="175.0" text-anchor="middle" font-size="14" font-weight="700" fill="#1d2330"></text><rect x="460" y="160" width="160" height="20" rx="9" fill="#eef0f4" stroke="#8a93a6" stroke-width="2"/><text x="540.0" y="175.0" text-anchor="middle" font-size="14" font-weight="700" fill="#1d2330"></text><rect x="100" y="184" width="160" height="20" rx="9" fill="#f6d5d0" stroke="#c0392b" stroke-width="2"/><text x="180.0" y="199.0" text-anchor="middle" font-size="14" font-weight="700" fill="#1d2330"></text><rect x="460" y="184" width="160" height="20" rx="9" fill="#eef0f4" stroke="#8a93a6" stroke-width="2"/><text x="540.0" y="199.0" text-anchor="middle" font-size="14" font-weight="700" fill="#1d2330"></text><rect x="100" y="208" width="160" height="20" rx="9" fill="#f6d5d0" stroke="#c0392b" stroke-width="2"/><text x="180.0" y="223.0" text-anchor="middle" font-size="14" font-weight="700" fill="#1d2330"></text><rect x="460" y="208" width="160" height="20" rx="9" fill="#eef0f4" stroke="#8a93a6" stroke-width="2"/><text x="540.0" y="223.0" text-anchor="middle" font-size="14" font-weight="700" fill="#1d2330"></text><text x="180" y="250" text-anchor="middle" font-size="12" fill="currentColor">1000 dòng: tải lâu, tốn RAM,</text><text x="180" y="270" text-anchor="middle" font-size="12" fill="currentColor">phần lớn không ai xem</text><text x="540" y="250" text-anchor="middle" font-size="12" fill="currentColor">chỉ tải phần đang xem và sắp xem;</text><text x="540" y="270" text-anchor="middle" font-size="12" fill="currentColor">cuộn tới đâu nạp tới đó</text><text x="640" y="74" text-anchor="start" font-size="12" fill="currentColor">đã tải</text><text x="640" y="170" text-anchor="start" font-size="12" fill="currentColor">chưa tải</text>
+</g></svg><figcaption><b>Hình 1.</b> Phân trang đổi một lần chờ dài lấy nhiều lần chờ ngắn, và phần lớn các lần đó người dùng không kịp nhận ra.</figcaption></figure>
+<p>Ý tưởng “cuộn tới đáy thì tải thêm” nghe đơn giản, và bạn có thể viết nó bằng một <code>StateFlow&lt;List&lt;T&gt;&gt;</code> cộng một <code>LaunchedEffect</code>. Rồi các chi tiết lần lượt xuất hiện. Cuộn nhanh thì hàm tải bị gọi hai lần, danh sách có bài trùng. Trang thứ năm lỗi thì hiển thị gì, thử lại đúng trang đó ra sao, mà không xóa bốn trang đang đọc? Làm sao biết đã hết dữ liệu để thôi gọi? Kéo làm mới trong lúc đang tải thêm thì kết quả cũ có đè lên kết quả mới? Xoay máy có tải lại từ đầu không? Mỗi câu đều trả lời được, nhưng tổng lại là một đống cờ <code>Boolean</code> khó test. <b>Paging 3</b> là thư viện Jetpack đã giải sẵn nhóm việc này: gộp yêu cầu trùng, tải trước, giữ trạng thái tải và lỗi theo từng hướng, thử lại, làm mới, cache trong ViewModel.</p>
+<p>Cái giá của nó: thêm một lớp trừu tượng, và dữ liệu không còn là một <code>List</code> thường để bạn tùy ý sắp xếp hay sửa. Danh sách vài chục mục, hoặc dữ liệu vốn đã nằm cả trong bộ nhớ, thì <code>LazyColumn</code> với <code>List</code> là đủ.</p>
+
+<h3>Bốn mảnh ghép</h3>
+<figure class="diagram"><svg viewBox="0 0 740 275" width="740" role="img" aria-label="Đường đi của dữ liệu trong Paging 3 và tín hiệu đi ngược từ danh sách"><defs><marker id="g2-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8a93a6"/></marker></defs><g font-family="sans-serif">
+<rect x="10" y="40" width="160" height="70" rx="9" fill="#eef0f4" stroke="#8a93a6" stroke-width="2"/><text x="90.0" y="80.0" text-anchor="middle" font-size="14" font-weight="700" fill="#1d2330">Server / DB</text><rect x="200" y="40" width="160" height="70" rx="9" fill="#f8e6c4" stroke="#b7791f" stroke-width="2"/><text x="280.0" y="70.0" text-anchor="middle" font-size="14" font-weight="700" fill="#1d2330">PagingSource</text><text x="280.0" y="90.0" text-anchor="middle" font-size="12" font-weight="400" fill="#1d2330">load(key)</text><rect x="390" y="40" width="160" height="70" rx="9" fill="#d6e4fb" stroke="#2f6fd6" stroke-width="2"/><text x="470.0" y="70.0" text-anchor="middle" font-size="14" font-weight="700" fill="#1d2330">Pager</text><text x="470.0" y="90.0" text-anchor="middle" font-size="12" font-weight="400" fill="#1d2330">+ PagingConfig</text><rect x="580" y="40" width="150" height="70" rx="9" fill="#cfe9dc" stroke="#2e7d5b" stroke-width="2"/><text x="655.0" y="70.0" text-anchor="middle" font-size="14" font-weight="700" fill="#1d2330">ViewModel</text><text x="655.0" y="90.0" text-anchor="middle" font-size="12" font-weight="400" fill="#1d2330">cachedIn</text><rect x="580" y="190" width="150" height="70" rx="9" fill="#cfe9dc" stroke="#2e7d5b" stroke-width="2"/><text x="655.0" y="220.0" text-anchor="middle" font-size="14" font-weight="700" fill="#1d2330">LazyPagingItems</text><text x="655.0" y="240.0" text-anchor="middle" font-size="12" font-weight="400" fill="#1d2330">giữ item + LoadState</text><rect x="390" y="190" width="160" height="70" rx="9" fill="#cfe9dc" stroke="#2e7d5b" stroke-width="2"/><text x="470.0" y="220.0" text-anchor="middle" font-size="14" font-weight="700" fill="#1d2330">LazyColumn</text><text x="470.0" y="240.0" text-anchor="middle" font-size="12" font-weight="400" fill="#1d2330">items[index]</text><line x1="170" y1="75" x2="198" y2="75" stroke="#8a93a6" stroke-width="2" marker-end="url(#g2-a)"/><line x1="360" y1="75" x2="388" y2="75" stroke="#8a93a6" stroke-width="2" marker-end="url(#g2-a)"/><line x1="550" y1="75" x2="578" y2="75" stroke="#8a93a6" stroke-width="2" marker-end="url(#g2-a)"/><line x1="655" y1="110" x2="655" y2="188" stroke="#8a93a6" stroke-width="2" marker-end="url(#g2-a)"/><line x1="580" y1="225" x2="552" y2="225" stroke="#8a93a6" stroke-width="2" marker-end="url(#g2-a)"/><text x="665" y="150" text-anchor="end" font-size="12" fill="currentColor">Flow&lt;PagingData&gt;</text><path d="M470,190 L470,114" fill="none" stroke="#8a93a6" stroke-width="2" stroke-dasharray="6 4" marker-end="url(#g2-a)"/><text x="460" y="150" text-anchor="end" font-size="12" fill="currentColor">“đang xem tới vị trí i”</text><text x="460" y="168" text-anchor="end" font-size="12" fill="currentColor">retry(), refresh()</text>
+</g></svg><figcaption><b>Hình 2.</b> Dữ liệu đi xuôi theo mũi tên liền; vị trí đang xem đi ngược lại và chính nó quyết định khi nào gọi <code>load</code> tiếp.</figcaption></figure>
+<p><b><code>PagingSource&lt;Key, Value&gt;</code></b> biết cách lấy <i>một</i> trang. <b><code>Pager</code></b> cầm cấu hình và một hàm tạo <code>PagingSource</code>, phát ra <code>Flow&lt;PagingData&lt;Value&gt;&gt;</code> (Flow ở bài 2.3). <b><code>PagingData</code></b> không phải một danh sách: nó là một dòng sự kiện “vừa thêm trang”, “vừa bỏ trang”, “đang tải”. <b><code>LazyPagingItems</code></b> ở phía giao diện đọc dòng đó, dựng lại danh sách và báo ngược cho Pager biết người dùng đang xem tới đâu.</p>
+<p>Điểm khác lớn nhất so với những gì bạn từng viết: <b>không ai gọi “tải thêm”</b>. Việc đọc <code>articles[index]</code> khi vẽ một dòng chính là tín hiệu. Paging so vị trí đó với phần đã nạp và tự quyết định.</p>
+
+<h3>PagingSource: load và ba kết quả</h3>
+<p>Bạn phải trả lời một câu: “cho tôi <code>loadSize</code> phần tử bắt đầu từ <code>key</code>”. <code>Key</code> là bất cứ thứ gì server dùng để định vị: offset (bỏ qua N dòng), số trang, hoặc <b>cursor</b> (chuỗi server trả về, trỏ tới đoạn kế). Cursor bền nhất khi dữ liệu thay đổi liên tục: với offset, một bài mới chèn lên đầu làm mọi thứ lệch một chỗ và trang sau lặp lại bài cuối của trang trước.</p>
+<p><code>load(params)</code> là hàm <code>suspend</code> và trả về một trong ba <code>LoadResult</code>:</p>
+<table><tr><th>Kết quả</th><th>Ý nghĩa</th></tr>
+<tr><td><code>Page(data, prevKey, nextKey)</code></td><td>Thành công. <code>nextKey = null</code> nghĩa là hết ở phía cuối, <code>prevKey = null</code> là hết ở phía đầu.</td></tr>
+<tr><td><code>Error(throwable)</code></td><td>Tải hỏng. Paging ghi nhận trạng thái lỗi và chờ được yêu cầu thử lại.</td></tr>
+<tr><td><code>Invalid()</code></td><td>Nguồn này đã cũ; hãy bỏ nó và tạo nguồn mới.</td></tr></table>
+<p><code>params</code> có ba dạng: <code>Refresh</code> (lần tải đầu của nguồn, key có thể null), <code>Append</code> (thêm vào cuối) và <code>Prepend</code> (thêm vào đầu). Paging <b>không</b> bắt exception thay bạn: exception thoát khỏi <code>load</code> sẽ làm Flow thất bại và thường là crash app. Hãy bắt đúng loại lỗi dự kiến được (<code>IOException</code>, lỗi HTTP) và đổi thành <code>LoadResult.Error</code>. Đừng <code>catch (e: Exception)</code> cho gọn: nó nuốt cả <code>CancellationException</code> (bài 2.2) lẫn bug của bạn.</p>
+
+<h3>Invalidate và getRefreshKey</h3>
+<p>Một <code>PagingSource</code> là một bức ảnh chụp dữ liệu tại một thời điểm. Khi dữ liệu nền đổi, hoặc người dùng kéo làm mới, Paging không sửa nguồn cũ mà <b>invalidate</b> (vô hiệu) nó rồi gọi hàm tạo để có nguồn mới. Vì thế <code>pagingSourceFactory</code> phải trả đối tượng mới ở mỗi lần gọi.</p>
+<p>Nguồn mới nên bắt đầu tải từ đâu? Nếu từ đầu, người đang đọc bài 500 bị ném về bài 1. <code>getRefreshKey(state)</code> trả lời: từ <code>state.anchorPosition</code> (vị trí được truy cập gần nhất), bạn suy ra một key sao cho trang tải lại bao quanh chỗ đang xem. Trả <code>null</code> nghĩa là “bắt đầu từ đầu”. Một chỗ dễ sai: khi tắt placeholder, <code>anchorPosition</code> là chỉ số trong phần <i>đã nạp</i>, không phải offset tuyệt đối. Vì vậy demo lấy phần tử ở vị trí đó và đọc offset thật từ chính nó.</p>
+
+<h3>PagingConfig: tải bao nhiêu, khi nào</h3>
+<ul>
+<li><code>pageSize</code>: số phần tử mỗi lần append hoặc prepend. Nên lớn hơn vài màn hình để không gọi vụn vặt.</li>
+<li><code>prefetchDistance</code>: còn cách mép phần đã nạp chừng này thì tải trước. Mặc định bằng <code>pageSize</code>. Đặt 0 nghĩa là không tải trước, và chỉ hợp lệ khi bật placeholder.</li>
+<li><code>initialLoadSize</code>: cỡ lần tải đầu, mặc định <code>pageSize * 3</code>.</li>
+<li><code>enablePlaceholders</code>: mặc định <code>true</code>. Nếu nguồn báo được tổng số (<code>itemsBefore</code>, <code>itemsAfter</code>), danh sách có ngay đủ chiều dài và phần chưa tải là <code>null</code> để bạn vẽ khung xám. Ta tắt cho đơn giản.</li>
+<li><code>maxSize</code>: trần số phần tử giữ trong bộ nhớ; vượt thì bỏ trang ở đầu kia. Mặc định không giới hạn. Muốn dùng thì <code>maxSize</code> phải ít nhất <code>pageSize + 2 × prefetchDistance</code>, và nguồn phải hỗ trợ <code>prevKey</code> để tải lại trang đã bỏ.</li>
+</ul>
+<figure class="diagram"><svg viewBox="0 0 700 285" width="700" role="img" aria-label="Cửa sổ đang xem tiến gần cuối phần đã nạp thì Paging gọi trang kế tiếp"><defs><marker id="g3-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8a93a6"/></marker></defs><g font-family="sans-serif">
+<rect x="20" y="60" width="400" height="46" rx="9" fill="#cfe9dc" stroke="#2e7d5b" stroke-width="2"/><text x="220.0" y="88.0" text-anchor="middle" font-size="14" font-weight="700" fill="#1d2330">Đã nạp: vị trí 0 – 39</text><rect x="422" y="60" width="200" height="46" rx="9" fill="#eef0f4" stroke="#8a93a6" stroke-width="2"/><text x="522.0" y="88.0" text-anchor="middle" font-size="14" font-weight="700" fill="#1d2330">Trang kế: 40 – 59</text><rect x="240" y="50" width="100" height="66" fill="none" stroke="#2f6fd6" stroke-width="3"/><text x="290" y="40" text-anchor="middle" font-size="12" fill="currentColor">đang thấy</text><text x="350" y="140" text-anchor="middle" font-size="13" fill="currentColor">còn nhiều hơn prefetchDistance (5) item phía sau → chưa tải</text><rect x="20" y="190" width="400" height="46" rx="9" fill="#cfe9dc" stroke="#2e7d5b" stroke-width="2"/><text x="220.0" y="218.0" text-anchor="middle" font-size="14" font-weight="700" fill="#1d2330">Đã nạp: vị trí 0 – 39</text><rect x="422" y="190" width="200" height="46" rx="9" fill="#f8e6c4" stroke="#b7791f" stroke-width="2"/><text x="522.0" y="218.0" text-anchor="middle" font-size="14" font-weight="700" fill="#1d2330">load(key = 40)</text><rect x="315" y="180" width="100" height="66" fill="none" stroke="#2f6fd6" stroke-width="3"/><text x="365" y="170" text-anchor="middle" font-size="12" fill="currentColor">đang thấy</text><text x="350" y="270" text-anchor="middle" font-size="13" fill="currentColor">chạm vào 5 item cuối → gọi trang kế trước khi người dùng tới đáy</text>
+</g></svg><figcaption><b>Hình 3.</b> <code>prefetchDistance</code> là khoảng đệm: đủ lớn thì người dùng không thấy vòng xoay, quá lớn thì tải thừa.</figcaption></figure>
+<p>Chú ý <code>loadSize</code> <b>không cố định</b>: lần đầu là 40, các lần sau là 20. Nếu key của bạn là số trang và bạn tính <code>offset = page * params.loadSize</code>, hoặc đơn giản đặt <code>nextKey = page + 1</code> sau lần đầu đã lấy gấp đôi, bạn sẽ tải lặp hoặc bỏ sót. Dùng offset (cộng đúng số phần tử nhận được) hoặc cursor thì không gặp.</p>
+
+<h3>cachedIn: sống sót qua xoay máy</h3>
+<p><code>pager.flow.cachedIn(viewModelScope)</code> giữ lại các trang đã tải trong phạm vi ViewModel (bài 2.1) và cho phép thu thập lại nhiều lần. Không có nó, khi Activity được tạo lại và giao diện collect lần nữa, bạn hoặc phải tải từ đầu, hoặc gặp lỗi vì một <code>PagingData</code> chỉ được thu thập một lần. Quy tắc: <code>cachedIn</code> đứng <b>trước</b> mọi <code>combine</code> với state khác, để khi state đổi, ta biến đổi lại cùng dữ liệu đã cache chứ không collect lại một <code>PagingData</code> đã dùng. Vì <code>PagingData</code> là dòng sự kiện chứ không phải giá trị, đừng nhét nó vào <code>data class UiState</code> rồi phát bằng <code>StateFlow</code>; để nó là một Flow riêng.</p>
+
+<h3>Biến đổi: map, filter, chèn tiêu đề</h3>
+<p>Muốn đổi model hay lọc ở phía client, dùng <code>map</code>, <code>filter</code>, <code>insertSeparators</code> <i>của PagingData</i> (đừng nhầm với toán tử cùng tên của Flow): chúng áp dụng lên từng trang khi trang đi qua.</p>
+<div class="code"><div class="file">Kotlin</div><pre><code>
+import androidx.paging.map
+import androidx.paging.insertSeparators
+
+pages.map { pagingData -&gt;                 // map của Flow: mỗi PagingData
+    pagingData
+        .map { article -&gt; article.copy(title = article.title.uppercase()) } // mỗi phần tử
+        .insertSeparators { before, after -&gt;  // chèn giữa hai phần tử kề nhau
+            if (after != null &amp;&amp; before?.topic != after.topic) Article(-1 - after.id, after.topic, "") else null
+        }
+}
+</code></pre></div>
+<p>Lọc ở client có một cái bẫy: nếu bộ lọc bỏ gần hết, Paging phải tải rất nhiều trang mới đủ lấp màn hình. Lọc nhiều thì hãy để server hoặc database làm, rồi tạo <code>Pager</code> mới theo từ khóa bằng <code>flatMapLatest</code> (bài 2.3).</p>
+
+<h3>LoadState: tải, lỗi, hết</h3>
+<p><code>LazyPagingItems.loadState</code> có ba thuộc tính <code>refresh</code>, <code>append</code>, <code>prepend</code>, mỗi cái là một <code>LoadState</code>: <code>Loading</code>, <code>Error(error)</code> hoặc <code>NotLoading(endOfPaginationReached)</code>.</p>
+<figure class="diagram"><svg viewBox="0 0 720 245" width="720" role="img" aria-label="Ba loại LoadState và chỗ hiển thị tương ứng trên màn hình"><defs><marker id="g4-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8a93a6"/></marker></defs><g font-family="sans-serif">
+<text x="130" y="22" text-anchor="middle" font-size="14" fill="currentColor" font-weight="700">loadState.refresh</text><text x="130" y="42" text-anchor="middle" font-size="12" fill="currentColor">Lần đầu, hoặc làm mới</text><rect x="40" y="55" width="180" height="180" rx="18" fill="none" stroke="#8a93a6" stroke-width="2"/><rect x="60" y="115" width="140" height="60" rx="9" fill="#d6e4fb" stroke="#2f6fd6" stroke-width="2"/><text x="130.0" y="140.0" text-anchor="middle" font-size="14" font-weight="700" fill="#1d2330">vòng xoay</text><text x="130.0" y="160.0" text-anchor="middle" font-size="12" font-weight="400" fill="#1d2330">hoặc lỗi + Thử lại</text><text x="370" y="22" text-anchor="middle" font-size="14" fill="currentColor" font-weight="700">loadState.append</text><text x="370" y="42" text-anchor="middle" font-size="12" fill="currentColor">Thêm vào cuối</text><rect x="280" y="55" width="180" height="180" rx="18" fill="none" stroke="#8a93a6" stroke-width="2"/><rect x="295" y="70" width="150" height="44" rx="9" fill="#eef0f4" stroke="#8a93a6" stroke-width="2"/><text x="370.0" y="97.0" text-anchor="middle" font-size="14" font-weight="700" fill="#1d2330">bài viết</text><rect x="295" y="122" width="150" height="44" rx="9" fill="#eef0f4" stroke="#8a93a6" stroke-width="2"/><text x="370.0" y="149.0" text-anchor="middle" font-size="14" font-weight="700" fill="#1d2330">bài viết</text><rect x="295" y="174" width="150" height="44" rx="9" fill="#d6e4fb" stroke="#2f6fd6" stroke-width="2"/><text x="370.0" y="201.0" text-anchor="middle" font-size="14" font-weight="700" fill="#1d2330">vòng xoay / lỗi</text><text x="610" y="22" text-anchor="middle" font-size="14" fill="currentColor" font-weight="700">loadState.prepend</text><text x="610" y="42" text-anchor="middle" font-size="12" fill="currentColor">Thêm vào đầu</text><rect x="520" y="55" width="180" height="180" rx="18" fill="none" stroke="#8a93a6" stroke-width="2"/><rect x="535" y="70" width="150" height="44" rx="9" fill="#d6e4fb" stroke="#2f6fd6" stroke-width="2"/><text x="610.0" y="97.0" text-anchor="middle" font-size="14" font-weight="700" fill="#1d2330">vòng xoay / lỗi</text><rect x="535" y="122" width="150" height="44" rx="9" fill="#eef0f4" stroke="#8a93a6" stroke-width="2"/><text x="610.0" y="149.0" text-anchor="middle" font-size="14" font-weight="700" fill="#1d2330">bài viết</text><rect x="535" y="174" width="150" height="44" rx="9" fill="#eef0f4" stroke="#8a93a6" stroke-width="2"/><text x="610.0" y="201.0" text-anchor="middle" font-size="14" font-weight="700" fill="#1d2330">bài viết</text>
+</g></svg><figcaption><b>Hình 4.</b> Mỗi hướng tải có trạng thái riêng, nên lỗi ở cuối danh sách không làm mất những gì đang đọc.</figcaption></figure>
+<p>Phân biệt theo việc trên màn đã có gì chưa. <code>refresh</code> lỗi khi chưa có bài nào: màn lỗi toàn trang. <code>refresh</code> lỗi khi đã có dữ liệu cũ: giữ danh sách, báo nhỏ phía trên. <code>append</code> lỗi: một dòng cuối danh sách có nút thử lại. <code>retry()</code> chỉ chạy lại những lần tải đã hỏng, đúng key đó, giữ nguyên phần đã nạp; <code>refresh()</code> thì tạo thế hệ dữ liệu mới. Sau khi lỗi, Paging <b>không tự thử lại</b> dù bạn cuộn tiếp: phải có ai gọi <code>retry()</code>. Điều này tránh việc mất mạng thì app bắn request liên tục.</p>
+
+<h3>RemoteMediator: danh sách đọc được khi mất mạng</h3>
+<p><code>PagingSource</code> gọi mạng trực tiếp thì đóng app là mất hết. Muốn offline, áp dụng ý “database là nguồn sự thật” của <a href="../p2/09-du-an-tin-tuc-1.html">dự án Tin tức</a>: giao diện chỉ phân trang trên Room, còn một <code>RemoteMediator</code> lo đổ thêm dữ liệu từ mạng vào Room khi cần.</p>
+<figure class="diagram"><svg viewBox="0 0 750 235" width="750" role="img" aria-label="RemoteMediator tải từ server vào Room, giao diện chỉ đọc từ Room"><defs><marker id="g5-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8a93a6"/></marker></defs><g font-family="sans-serif">
+<rect x="20" y="110" width="130" height="60" rx="9" fill="#eef0f4" stroke="#8a93a6" stroke-width="2"/><text x="85.0" y="145.0" text-anchor="middle" font-size="14" font-weight="700" fill="#1d2330">Server</text><rect x="220" y="110" width="170" height="60" rx="9" fill="#f8e6c4" stroke="#b7791f" stroke-width="2"/><text x="305.0" y="135.0" text-anchor="middle" font-size="14" font-weight="700" fill="#1d2330">RemoteMediator</text><text x="305.0" y="155.0" text-anchor="middle" font-size="12" font-weight="400" fill="#1d2330">ghi vào DB</text><rect x="460" y="110" width="120" height="60" rx="9" fill="#d6e4fb" stroke="#2f6fd6" stroke-width="2"/><text x="520.0" y="135.0" text-anchor="middle" font-size="14" font-weight="700" fill="#1d2330">Room</text><text x="520.0" y="155.0" text-anchor="middle" font-size="12" font-weight="400" fill="#1d2330">nguồn sự thật</text><rect x="620" y="110" width="110" height="60" rx="9" fill="#cfe9dc" stroke="#2e7d5b" stroke-width="2"/><text x="675.0" y="145.0" text-anchor="middle" font-size="14" font-weight="700" fill="#1d2330">Giao diện</text><line x1="150" y1="140" x2="218" y2="140" stroke="#8a93a6" stroke-width="2" marker-end="url(#g5-a)"/><line x1="390" y1="140" x2="458" y2="140" stroke="#8a93a6" stroke-width="2" marker-end="url(#g5-a)"/><line x1="580" y1="140" x2="618" y2="140" stroke="#8a93a6" stroke-width="2" marker-end="url(#g5-a)"/><path d="M660,108 C640,30 340,30 305,108" fill="none" stroke="#8a93a6" stroke-width="2" stroke-dasharray="6 4" marker-end="url(#g5-a)"/><text x="480" y="36" text-anchor="middle" font-size="12" fill="currentColor">hết dữ liệu trong DB → gọi mediator.load(APPEND)</text><text x="520" y="200" text-anchor="middle" font-size="12" fill="currentColor">PagingSource do Room sinh;</text><text x="520" y="220" text-anchor="middle" font-size="12" fill="currentColor">bảng đổi thì tự invalidate</text><text x="150" y="200" text-anchor="middle" font-size="12" fill="currentColor">mất mạng: mediator báo lỗi,</text><text x="150" y="220" text-anchor="middle" font-size="12" fill="currentColor">danh sách vẫn đọc từ DB</text>
+</g></svg><figcaption><b>Hình 5.</b> Giao diện không bao giờ đọc thẳng từ mạng, nên mở app lúc mất mạng vẫn thấy dữ liệu đã lưu.</figcaption></figure>
+<p>Room biết tự sinh <code>PagingSource</code>: hàm DAO trả <code>PagingSource&lt;Int, Entity&gt;</code> (cần <code>room-paging</code>), và khi bảng đổi nó tự invalidate. <code>RemoteMediator.load(loadType, state)</code> không trả dữ liệu; nó chỉ ghi vào database và báo <code>Success(endOfPaginationReached)</code> hoặc <code>Error</code>. Vì dữ liệu đến từ database, nó không biết key của server, nên bạn phải <b>tự lưu key kế tiếp</b> (bảng <code>next_offset</code> dưới đây), và ghi bài cùng key trong một transaction để không bao giờ lệch nhau.</p>
+<div class="code" data-src="course/p3/paging/OfflineArticles.kt#db"><div class="file">OfflineArticles.kt</div><pre><code>
+@Entity(tableName = "articles")
+data class ArticleEntity(@PrimaryKey val id: Int, val title: String, val topic: String)
+
+/** Một dòng duy nhất: lần APPEND tới phải xin server từ offset nào. */
+@Entity(tableName = "next_offset")
+data class NextOffset(@PrimaryKey val id: Int = 0, val offset: Int?)
+
+/** Phần mediator cần ở database; tách thành interface để test bằng bản giả. */
+interface ArticleStore {
+    suspend fun nextOffset(): Int?
+    suspend fun save(articles: List&lt;ArticleEntity&gt;, nextOffset: Int?, clear: Boolean)
+}
+
+@Dao
+abstract class ArticleDao : ArticleStore {
+    @Query("SELECT * FROM articles ORDER BY id")
+    abstract fun pagingSource(): PagingSource&lt;Int, ArticleEntity&gt; // Room tự sinh PagingSource
+
+    @Query("SELECT `offset` FROM next_offset WHERE id = 0")
+    abstract override suspend fun nextOffset(): Int?
+
+    @Upsert
+    protected abstract suspend fun upsert(articles: List&lt;ArticleEntity&gt;)
+
+    @Upsert
+    protected abstract suspend fun upsert(next: NextOffset)
+
+    @Query("DELETE FROM articles")
+    protected abstract suspend fun deleteAll()
+
+    @Transaction // xóa, ghi bài và ghi key: được cả hoặc không gì cả
+    override suspend fun save(articles: List&lt;ArticleEntity&gt;, nextOffset: Int?, clear: Boolean) {
+        if (clear) deleteAll()
+        upsert(articles)
+        upsert(NextOffset(offset = nextOffset))
+    }
+}
+
+@Database(entities = [ArticleEntity::class, NextOffset::class], version = 1, exportSchema = false)
+abstract class Lesson0304Database : RoomDatabase() {
+    abstract fun articleDao(): ArticleDao
+}
+</code></pre></div>
+<div class="code" data-src="course/p3/paging/OfflineArticles.kt#mediator"><div class="file">OfflineArticles.kt</div><pre><code>
+@OptIn(ExperimentalPagingApi::class)
+class ArticleRemoteMediator(
+    private val server: FakeArticleServer,
+    private val store: ArticleStore,
+) : RemoteMediator&lt;Int, ArticleEntity&gt;() {
+
+    override suspend fun load(
+        loadType: LoadType,
+        state: PagingState&lt;Int, ArticleEntity&gt;,
+    ): MediatorResult {
+        val offset = when (loadType) {
+            LoadType.REFRESH -&gt; 0
+            LoadType.PREPEND -&gt; return MediatorResult.Success(endOfPaginationReached = true)
+            LoadType.APPEND -&gt; store.nextOffset()
+                ?: return MediatorResult.Success(endOfPaginationReached = true)
+        }
+        val limit = if (loadType == LoadType.REFRESH) state.config.initialLoadSize else state.config.pageSize
+        return try {
+            val articles = server.fetch(offset, limit)
+            val next = (offset + articles.size).takeIf { articles.isNotEmpty() &amp;&amp; it &lt; server.total }
+            store.save(
+                articles.map { ArticleEntity(it.id, it.title, it.topic) },
+                nextOffset = next,
+                clear = loadType == LoadType.REFRESH, // chỉ xóa cache SAU KHI đã tải được bản mới
+            )
+            MediatorResult.Success(endOfPaginationReached = next == null)
+        } catch (e: IOException) {
+            MediatorResult.Error(e)
+        }
+    }
+}
+
+@OptIn(ExperimentalPagingApi::class)
+fun offlineArticlePager(server: FakeArticleServer, dao: ArticleDao): Pager&lt;Int, ArticleEntity&gt; = Pager(
+    config = articlePagingConfig,
+    remoteMediator = ArticleRemoteMediator(server, dao), // mạng -&gt; database
+    pagingSourceFactory = { dao.pagingSource() }, // database -&gt; giao diện
+)
+</code></pre></div>
+<p>Để ý thứ tự khi <code>REFRESH</code>: tải xong rồi mới xóa cache. Làm ngược lại thì một lần làm mới lúc mất mạng sẽ xóa sạch thứ người dùng đang đọc. <code>RemoteMediator</code> còn gắn <code>@ExperimentalPagingApi</code> và có hàm <code>initialize()</code> để quyết định mở app có làm mới ngay không (<code>SKIP_INITIAL_REFRESH</code> nếu cache còn mới). Đoạn này được biên dịch và test trong dự án nhưng demo không dùng; làm nó thành app chạy được là một bài lớn hơn khuôn khổ ở đây.</p>
+
+<h2>2. Thực hành từng bước</h2>
+<p>Ta dựng màn 1000 bài viết từ một server giả trả lời chậm 700 ms, có công tắc làm hỏng trang đầu hoặc trang sau, lọc theo chủ đề và nút làm mới. Dependency <code>paging-compose</code> và <code>paging-testing</code> đã khai báo sẵn trong version catalog (bản 3.5.3).</p>
+<ol class="steps">
+<li><b>Server giả.</b> Đếm số lần gọi để bạn nhìn thấy khi nào Paging thật sự tải. Bài thứ <code>i</code> có <code>id = i</code>, tức id cũng là offset.
+<div class="code" data-src="course/p3/paging/ArticleSource.kt#server"><div class="file">ArticleSource.kt</div><pre><code>
+data class Article(val id: Int, val title: String, val topic: String)
+
+private val topics = listOf("Kotlin", "Compose", "Android")
+
+/** "Server" giả: [total] bài viết, trả lời chậm [delayMillis], bật lỗi được. Bài thứ i có id = i. */
+class FakeArticleServer(val total: Int = 1000, private val delayMillis: Long = 700) {
+    var failFirstPage = false
+    var failNextPages = false
+
+    private val _requests = MutableStateFlow(0)
+    val requests: StateFlow&lt;Int&gt; = _requests.asStateFlow()
+
+    suspend fun fetch(offset: Int, limit: Int): List&lt;Article&gt; {
+        _requests.update { it + 1 }
+        delay(delayMillis)
+        if (if (offset == 0) failFirstPage else failNextPages) {
+            throw IOException("Mất kết nối (giả lập)")
+        }
+        return (offset until minOf(offset + limit, total)).map { i -&gt;
+            val topic = topics[i % topics.size]
+            Article(id = i, title = "Bài ${i + 1}: mẹo $topic", topic = topic)
+        }
+    }
+}
+</code></pre></div></li>
+<li><b>PagingSource.</b> Đọc kỹ cách tính <code>start</code> và <code>count</code> cho <code>Prepend</code>: gần đầu danh sách, lấy đủ <code>loadSize</code> sẽ đè lên những bài đã có.
+<div class="code" data-src="course/p3/paging/ArticleSource.kt#source"><div class="file">ArticleSource.kt</div><pre><code>
+/** Key là offset. Với Prepend, key là vị trí NGAY SAU đoạn cần tải (không bao gồm). */
+class ArticlePagingSource(private val server: FakeArticleServer) : PagingSource&lt;Int, Article&gt;() {
+
+    override suspend fun load(params: LoadParams&lt;Int&gt;): LoadResult&lt;Int, Article&gt; {
+        val start: Int
+        val count: Int
+        if (params is LoadParams.Prepend) {
+            start = maxOf(0, params.key - params.loadSize)
+            count = params.key - start // gần đầu danh sách thì ít hơn loadSize, tránh trùng
+        } else {
+            start = params.key ?: 0 // lần đầu key = null
+            count = params.loadSize
+        }
+        return try {
+            val items = server.fetch(start, count)
+            val end = start + items.size
+            LoadResult.Page(
+                data = items,
+                prevKey = start.takeIf { it &gt; 0 }, // null = đã tới đầu
+                nextKey = end.takeIf { items.isNotEmpty() &amp;&amp; it &lt; server.total }, // null = đã tới cuối
+            )
+        } catch (e: IOException) {
+            LoadResult.Error(e) // chỉ bắt lỗi dự kiến được; bug thì cứ để nổ
+        }
+    }
+
+    // Sau refresh: tải lại quanh bài người dùng đang xem, không nhảy về đầu.
+    override fun getRefreshKey(state: PagingState&lt;Int, Article&gt;): Int? {
+        val anchor = state.anchorPosition ?: return null
+        val article = state.closestItemToPosition(anchor) ?: return null
+        return (article.id - state.config.initialLoadSize / 2).coerceAtLeast(0)
+    }
+}
+</code></pre></div></li>
+<li><b>Cấu hình.</b> Tải đầu 40, sau đó mỗi trang 20, tải trước khi còn 5 bài.
+<div class="code" data-src="course/p3/paging/PagingViewModel.kt#config"><div class="file">PagingViewModel.kt</div><pre><code>
+val articlePagingConfig = PagingConfig(
+    pageSize = 20,
+    prefetchDistance = 5,
+    initialLoadSize = 40,
+    enablePlaceholders = false,
+)
+</code></pre></div></li>
+<li><b>ViewModel.</b> Hai lần <code>cachedIn</code> có vai trò khác nhau: cái đầu cache dữ liệu gốc (bắt buộc), cái sau cache kết quả đã lọc.
+<div class="code" data-src="course/p3/paging/PagingViewModel.kt#pager"><div class="file">PagingViewModel.kt</div><pre><code>
+private val pages: Flow&lt;PagingData&lt;Article&gt;&gt; = Pager(
+    config = articlePagingConfig,
+    pagingSourceFactory = { ArticlePagingSource(server) }, // mỗi lần gọi phải trả đối tượng MỚI
+).flow.cachedIn(viewModelScope) // bắt buộc đặt TRƯỚC combine
+
+val articles: Flow&lt;PagingData&lt;Article&gt;&gt; =
+    combine(pages, _onlyKotlin) { pagingData, only -&gt;
+        if (only) pagingData.filter { it.topic == "Kotlin" } else pagingData
+    }.cachedIn(viewModelScope)
+</code></pre></div></li>
+<li><b>Thu thập.</b> Một dòng thay cho <code>collectAsStateWithLifecycle</code>, vì <code>PagingData</code> cần bộ thu riêng.
+<div class="code" data-src="course/p3/paging/PagingScreen.kt#collect"><div class="file">PagingScreen.kt</div><pre><code>
+val articles = viewModel.articles.collectAsLazyPagingItems()
+</code></pre></div></li>
+<li><b>Vẽ danh sách và trạng thái.</b> <code>items(count = …)</code> nhận số lượng; <code>itemKey</code> cho mỗi dòng một key ổn định (bài 1.7) kể cả khi có placeholder. Đọc <code>articles[index]</code> là báo vị trí cho Paging; <code>articles.peek(index)</code> đọc mà không báo.
+<div class="code" data-src="course/p3/paging/PagingScreen.kt#list"><div class="file">PagingScreen.kt</div><pre><code>
+@Composable
+private fun ArticleList(articles: LazyPagingItems&lt;Article&gt;) {
+    val refresh = articles.loadState.refresh
+    // Chưa có gì để xem: trạng thái chiếm cả màn hình.
+    if (articles.itemCount == 0 &amp;&amp; refresh is LoadState.Loading) {
+        Centered(Modifier.fillMaxSize()) { CircularProgressIndicator() }
+        return
+    }
+    if (articles.itemCount == 0 &amp;&amp; refresh is LoadState.Error) {
+        Centered(Modifier.fillMaxSize()) { ErrorRow(refresh.error, onRetry = articles::retry) }
+        return
+    }
+    // Làm mới thất bại nhưng còn dữ liệu cũ: báo phía trên, đừng xóa danh sách.
+    // (Đặt ngoài LazyColumn: item chèn lên đầu dễ nằm khuất phía trên vùng nhìn.)
+    if (refresh is LoadState.Error) ErrorRow(refresh.error, onRetry = articles::retry)
+    LazyColumn(Modifier.fillMaxSize()) {
+        items(count = articles.itemCount, key = articles.itemKey { it.id }) { index -&gt;
+            val article = articles[index] ?: return@items // articles[i] báo Paging "đã xem tới i"
+            ListItem(
+                headlineContent = { Text(article.title) },
+                supportingContent = { Text(article.topic) },
+            )
+        }
+        item(key = "append-state") {
+            when (val append = articles.loadState.append) {
+                is LoadState.Loading -&gt; Centered(Modifier.fillMaxWidth()) { CircularProgressIndicator() }
+                is LoadState.Error -&gt; ErrorRow(append.error, onRetry = articles::retry)
+                is LoadState.NotLoading -&gt;
+                    if (append.endOfPaginationReached) {
+                        Centered(Modifier.fillMaxWidth()) { Text("Đã hết bài") }
+                    }
+            }
+        }
+    }
+}
+</code></pre></div></li>
+<li><b>Test PagingSource.</b> <code>TestPager</code> (trong <code>paging-testing</code>) gọi <code>load</code> đúng như Paging sẽ gọi: <code>refresh()</code> dùng <code>initialLoadSize</code>, <code>append()</code>/<code>prepend()</code> lấy key từ trang trước và dùng <code>pageSize</code>. Không cần dispatcher hay giao diện.
+<div class="code" data-src="/app/src/test/java/com/example/myapplication/course/p3/ArticlePagingSourceTest.kt#pager-test"><div class="file">ArticlePagingSourceTest.kt</div><pre><code>
+@Test
+fun `trang dau dung initialLoadSize, trang sau dung pageSize`() = runTest {
+    val pager = pager()
+
+    val first = pager.refresh().page()
+    assertEquals((0..39).toList(), first.data.map { it.id })
+    assertNull(first.prevKey)
+    assertEquals(40, first.nextKey)
+
+    val second = pager.append().page()
+    assertEquals((40..59).toList(), second.data.map { it.id })
+    assertEquals(60, second.nextKey)
+}
+
+@Test
+fun `het du lieu thi nextKey la null va append tra ve null`() = runTest {
+    val pager = pager()
+    val last = pager.refresh(initialKey = 90).page()
+    assertEquals(10, last.data.size)
+    assertNull(last.nextKey)
+    assertNull(pager.append())
+}
+
+@Test
+fun `prepend gan dau danh sach khong tai trung`() = runTest {
+    val pager = pager()
+    pager.refresh(initialKey = 10)
+
+    val before = pager.prepend().page()
+
+    assertEquals((0..9).toList(), before.data.map { it.id }) // 10 bài, không phải 20
+    assertNull(before.prevKey)
+}
+</code></pre></div>
+<div class="code" data-src="/app/src/test/java/com/example/myapplication/course/p3/ArticlePagingSourceTest.kt#error-test"><div class="file">ArticlePagingSourceTest.kt</div><pre><code>
+@Test
+fun `loi mang thanh LoadResult Error, lan sau goi lai duoc`() = runTest {
+    val pager = pager()
+    pager.refresh()
+
+    server.failNextPages = true
+    val failed = pager.append()
+    assertTrue(failed is LoadResult.Error &amp;&amp; failed.throwable is IOException)
+
+    server.failNextPages = false
+    assertEquals(40, pager.append().page().data.first().id) // đúng trang bị hỏng
+}
+</code></pre></div>
+<div class="code" data-src="/app/src/test/java/com/example/myapplication/course/p3/ArticlePagingSourceTest.kt#refresh-key-test"><div class="file">ArticlePagingSourceTest.kt</div><pre><code>
+@Test
+fun `refresh key nam quanh vi tri dang xem`() = runTest {
+    val source = ArticlePagingSource(server)
+    val pager = TestPager(articlePagingConfig, source)
+    pager.refresh()
+    pager.append()
+
+    val state = pager.getPagingState(anchorPosition = 50)
+
+    assertEquals(30, source.getRefreshKey(state)) // 50 - initialLoadSize / 2
+}
+</code></pre></div></li>
+<li><b>Test cả đường ống của ViewModel.</b> <code>asSnapshot { }</code> thu thập Flow, giả lập cuộn bằng <code>scrollTo</code>, rồi trả về danh sách đã nạp. <code>MainDispatcherRule</code> là của bài 2.1, cần vì <code>viewModelScope</code>.
+<div class="code" data-src="/app/src/test/java/com/example/myapplication/course/p3/PagingViewModelTest.kt#snapshot-test"><div class="file">PagingViewModelTest.kt</div><pre><code>
+@Test
+fun `cuon toi bai 100 thi cac trang truoc do da duoc nap`() = runTest(mainRule.dispatcher) {
+    val viewModel = PagingViewModel(FakeArticleServer())
+
+    val items = viewModel.articles.asSnapshot { scrollTo(index = 100) }
+
+    assertTrue(items.size &gt; 100)
+    assertEquals(List(items.size) { it }, items.map { it.id }) // không trùng, không sót
+}
+
+@Test
+fun `loc chi Kotlin`() = runTest(mainRule.dispatcher) {
+    val viewModel = PagingViewModel(FakeArticleServer(total = 90))
+    viewModel.setOnlyKotlin(true)
+
+    val items = viewModel.articles.asSnapshot()
+
+    assertTrue(items.isNotEmpty())
+    assertTrue(items.all { it.topic == "Kotlin" })
+}
+</code></pre></div></li>
+<li><b>Test mediator bằng kho giả.</b> Nhờ interface <code>ArticleStore</code>, không cần Room thật.
+<div class="code" data-src="/app/src/test/java/com/example/myapplication/course/p3/ArticleRemoteMediatorTest.kt#mediator-test"><div class="file">ArticleRemoteMediatorTest.kt</div><pre><code>
+@Test
+fun `refresh roi append ghi noi tiep vao kho`() = runTest {
+    mediator.load(LoadType.REFRESH, state)
+    val result = mediator.load(LoadType.APPEND, state)
+
+    assertFalse((result as MediatorResult.Success).endOfPaginationReached)
+    assertEquals((0..59).toList(), store.saved.map { it.id })
+    assertEquals(60, store.next)
+}
+
+@Test
+fun `refresh that bai thi cache cu con nguyen`() = runTest {
+    mediator.load(LoadType.REFRESH, state)
+    server.failFirstPage = true
+
+    val result = mediator.load(LoadType.REFRESH, state)
+
+    assertTrue(result is MediatorResult.Error)
+    assertEquals(40, store.saved.size)
+}
+</code></pre></div></li>
+</ol>
+<div class="code terminal"><div class="file">Terminal</div><pre><code>
+./gradlew :app:testDebugUnitTest --tests "com.example.myapplication.course.p3.*"
+</code></pre></div>
+<p>Test trên JVM kiểm được logic phân trang. Phần nó không kiểm: <code>@Query</code> và <code>@Transaction</code> của DAO, vốn cần instrumented test với Room thật (bài 2.4).</p>
+
+<h2>3. Chạy thử</h2>
+<div class="phones"><figure class="phone-wrap"><div class="phone"><img src="../assets/img/0304-paging.png" alt="Danh sách bài viết với dòng đếm 40 bài đã nạp, một lần gọi server và các chip lỗi, lọc"></div><figcaption><b>Hình 6.</b> Mở màn: một lần gọi, 40 bài.<br><code>0304-paging</code></figcaption></figure><figure class="phone-wrap"><div class="phone"><video src="../assets/video/0304-paging.mp4" controls muted loop playsinline></video></div><figcaption><b>Hình 7.</b> Bật lỗi trang sau, cuộn xuống, tắt lỗi, bấm Thử lại.<br><code>0304-paging</code></figcaption></figure></div>
+<p>Lúc mở, dòng trên cùng ghi 40 bài và 1 lần gọi. Cuộn từ từ: khi còn cách đáy vài bài, số đã nạp nhảy lên 60 trong khi bạn chưa chạm đáy. Cuộn nhanh hơn server thì gặp vòng xoay cuối danh sách.</p>
+<p>Bật “Lỗi trang sau” rồi cuộn xuống: cuối danh sách hiện thông báo và nút “Thử lại”, các bài phía trên còn nguyên. Cuộn lên xuống vài lần và để ý số lần gọi đứng yên: không có tự thử lại. Tắt chip, bấm “Thử lại”: đúng trang đó được tải. Bật “Lỗi trang đầu” rồi bấm “Làm mới” khi đang ở đầu danh sách: dữ liệu cũ vẫn còn, lỗi hiện phía trên. Thí nghiệm: đổi <code>prefetchDistance</code> thành 40, mở lại và xem số lần gọi ngay khi chưa cuộn.</p>
+<p>Lăn xuống giữa danh sách rồi xoay máy: các bài vẫn đó và số lần gọi không tăng, nhờ <code>cachedIn</code>. Cũng ở giữa danh sách bấm “Làm mới” (chip lỗi tắt): bạn vẫn ở quanh chỗ cũ nhờ <code>getRefreshKey</code>; thử cho hàm này trả <code>null</code> để so.</p>
+
+<h2>4. Lỗi thường gặp</h2>
+<details class="error"><summary><code>IllegalStateException: Attempt to collect twice from pageEventFlow, which is an illegal operation. Did you forget to call Flow&lt;PagingData&lt;*&gt;&gt;.cachedIn(coroutineScope)?</code></summary><p>Cùng một <code>PagingData</code> bị thu thập lần hai: thường là sau xoay máy, hoặc <code>combine</code> đứng trước <code>cachedIn</code>. Đặt <code>cachedIn(viewModelScope)</code> ngay sau <code>pager.flow</code>.</p></details>
+<details class="error"><summary><code>IllegalStateException: The same value, …, was passed as the nextKey in two sequential Pages loaded from a PagingSource</code></summary><p><code>nextKey</code> bằng đúng key vừa tải, Paging sẽ lặp mãi nên nó chặn lại. Hay gặp khi quên cộng offset, hoặc server trả trang rỗng mà bạn vẫn đặt <code>nextKey</code>. Trang rỗng hoặc hết dữ liệu thì trả <code>null</code>.</p></details>
+<details class="error"><summary><code>IllegalStateException: An instance of PagingSource was re-used when Pager expected to create a new instance</code></summary><p>Bạn viết <code>val source = ArticlePagingSource(api)</code> rồi <code>Pager(config) { source }</code>. Lỗi nổ ở lần làm mới đầu tiên. Tạo đối tượng ngay trong lambda.</p></details>
+<details class="error"><summary><code>IllegalArgumentException: Key "…" was already used</code> khi cuộn</summary><p>Hai trang chứa cùng một phần tử: do tính key theo số trang trong khi <code>loadSize</code> lần đầu khác các lần sau, do prepend lấy đè, hoặc do server chèn dữ liệu làm lệch offset. Sửa phép tính key; với dữ liệu đổi liên tục, dùng cursor.</p></details>
+<details class="error"><summary>Chỉ thấy trang đầu, cuộn tới đáy không tải thêm</summary><p>Giao diện đọc <code>articles.itemSnapshotList</code> hoặc <code>peek()</code> thay vì <code>articles[index]</code>, nên Paging không biết bạn đã xem tới đâu. Cũng kiểm tra <code>nextKey</code> có bị <code>null</code> ngay từ trang đầu không.</p></details>
+<details class="error"><summary>Mất mạng là app crash thay vì hiện nút “Thử lại”</summary><p><code>load</code> để exception thoát ra ngoài. Bắt lỗi mạng và trả <code>LoadResult.Error</code>.</p></details>
+<details class="error"><summary>Danh sách giật về đầu, hoặc tải lại liên tục mỗi lần recomposition</summary><p><code>Pager(…).flow</code> được tạo trong composable, hoặc ViewModel khai báo bằng <code>val articles get() = …</code>. Mỗi lần đọc sinh một Flow mới. Tạo một lần trong ViewModel.</p></details>
+
+<h2>5. Bài tập</h2>
+<div class="exercise"><div class="lv">Dễ</div><p>Khi bộ lọc không còn mục nào và đã hết dữ liệu, hiện dòng “Không có bài nào” thay vì màn trắng. Kiểm tra bằng cách tạm đổi điều kiện lọc thành một chủ đề không tồn tại và cho server 100 bài.</p>
+<details><summary>Gợi ý</summary><p>Ba điều kiện cùng lúc: <code>itemCount == 0</code>, <code>refresh</code> là <code>NotLoading</code>, <code>append.endOfPaginationReached</code>.</p></details>
+<details><summary>Lời giải</summary><div class="code"><div class="file">Kotlin</div><pre><code>
+val append = articles.loadState.append
+if (articles.itemCount == 0 &amp;&amp; refresh is LoadState.NotLoading &amp;&amp; append.endOfPaginationReached) {
+    Centered(Modifier.fillMaxSize()) { Text("Không có bài nào") }
+    return
+}
+</code></pre></div><p>Thiếu điều kiện cuối thì dòng này nháy lên trong lúc Paging còn đang đi tìm ở các trang sau.</p></details></div>
+<div class="exercise"><div class="lv">Trung bình</div><p>Thêm ô tìm kiếm: mỗi từ khóa tạo một <code>Pager</code> mới, có <code>debounce</code> như bài 2.3. Server giả lọc theo tiêu đề. Kiểm tra bằng <code>asSnapshot</code>.</p>
+<details><summary>Gợi ý</summary><p><code>flatMapLatest</code> trên flow từ khóa, mỗi nhánh là một <code>Pager(…).flow</code>, <code>cachedIn</code> đặt sau cùng. Khi server lọc, id không còn là offset: <code>getRefreshKey</code> đơn giản nhất là trả <code>null</code>.</p></details>
+<details><summary>Lời giải</summary><div class="code"><div class="file">Kotlin</div><pre><code>
+// FakeArticleServer.fetch nhận thêm query: lọc danh sách rồi mới drop(offset).take(limit).
+// PagingSource nhận query, truyền xuống fetch, và đặt nextKey = null khi
+// số bài nhận được ít hơn count. getRefreshKey trả null.
+
+private val query = MutableStateFlow("")
+fun onQueryChange(text: String) { query.value = text }
+
+@OptIn(FlowPreview::class, ExperimentalCoroutinesApi::class)
+val results: Flow&lt;PagingData&lt;Article&gt;&gt; = query
+    .debounce(300)
+    .distinctUntilChanged()
+    .flatMapLatest { q -&gt;
+        Pager(articlePagingConfig) { ArticlePagingSource(server, q) }.flow
+    }
+    .cachedIn(viewModelScope)
+
+@Test
+fun `tim Compose chi ra bai Compose`() = runTest(mainRule.dispatcher) {
+    val vm = PagingViewModel(FakeArticleServer(total = 90))
+    vm.onQueryChange("Compose")
+    val items = vm.results.asSnapshot()
+    assertTrue(items.isNotEmpty() &amp;&amp; items.all { "Compose" in it.title })
+}
+</code></pre></div><p><code>flatMapLatest</code> hủy Pager của từ khóa cũ, nên kết quả cũ không chen vào được.</p></details></div>
+<div class="exercise"><div class="lv">Khó</div><p>Đổi server sang kiểu cursor: trả <code>(items, nextCursor: String?)</code>. Viết <code>PagingSource&lt;String, Article&gt;</code> và test rằng duyệt hết 100 bài không trùng, không sót. Trả lời: <code>getRefreshKey</code> nên làm gì, và vì sao <code>maxSize</code> trở nên khó dùng?</p>
+<details><summary>Gợi ý</summary><p>Cursor chỉ cho bạn đi tới. Nghĩ xem lấy đâu ra <code>prevKey</code>.</p></details>
+<details><summary>Lời giải</summary><div class="code"><div class="file">Kotlin</div><pre><code>
+data class CursorPage(val items: List&lt;Article&gt;, val nextCursor: String?)
+
+fun interface CursorApi {
+    suspend fun fetch(cursor: String?, limit: Int): CursorPage
+}
+
+class CursorPagingSource(private val api: CursorApi) : PagingSource&lt;String, Article&gt;() {
+    override suspend fun load(params: LoadParams&lt;String&gt;): LoadResult&lt;String, Article&gt; = try {
+        val page = api.fetch(params.key, params.loadSize)
+        LoadResult.Page(page.items, prevKey = null, nextKey = page.nextCursor)
+    } catch (e: IOException) {
+        LoadResult.Error(e)
+    }
+
+    override fun getRefreshKey(state: PagingState&lt;String, Article&gt;): String? = null
+}
+
+@Test
+fun `duyet het khong trung khong sot`() = runTest {
+    val api = CursorApi { cursor, limit -&gt;
+        val start = cursor?.removePrefix("c")?.toInt() ?: 0
+        val end = minOf(start + limit, 100)
+        CursorPage(
+            (start until end).map { Article(it, "Bài $it", "Kotlin") },
+            if (end &lt; 100) "c$end" else null,
+        )
+    }
+    val pager = TestPager(articlePagingConfig, CursorPagingSource(api))
+    pager.refresh()
+    while (pager.append() != null) Unit
+    assertEquals((0..99).toList(), pager.getPages().flatMap { it.data }.map { it.id })
+}
+</code></pre></div><p>Cursor thường chỉ đi một chiều và không nhảy tới giữa được, nên refresh quay về đầu. Vì <code>prevKey = null</code>, trang bị <code>maxSize</code> bỏ ở đầu sẽ không tải lại được. Muốn cả hai, API phải trả cursor cho chiều ngược, hoặc dùng Room làm nguồn sự thật.</p></details></div>
+
+<h2>6. Tự kiểm tra</h2>
+<ul class="checklist">
+<li><label><input type="checkbox"> Tôi kể được những việc Paging làm hộ, và khi nào không cần nó.</label></li>
+<li><label><input type="checkbox"> Tôi viết được <code>load</code> với <code>prevKey</code>/<code>nextKey</code> đúng ở hai biên và đổi lỗi mạng thành <code>LoadResult.Error</code>.</label></li>
+<li><label><input type="checkbox"> Tôi giải thích được <code>getRefreshKey</code> được gọi khi nào.</label></li>
+<li><label><input type="checkbox"> Tôi biết vì sao <code>cachedIn</code> đứng trước <code>combine</code>.</label></li>
+<li><label><input type="checkbox"> Tôi hiển thị đúng ba loại <code>LoadState</code> và biết khác nhau giữa <code>retry</code> và <code>refresh</code>.</label></li>
+<li><label><input type="checkbox"> Tôi test được nguồn bằng <code>TestPager</code> và ViewModel bằng <code>asSnapshot</code>.</label></li>
+<li><label><input type="checkbox"> Tôi vẽ lại được sơ đồ RemoteMediator + Room và nói vì sao phải lưu key.</label></li>
+</ul>
+
+<div class="pager" id="pager"></div>
+</main>
+<script src="../assets/course.js"></script>
+</body>
+</html>

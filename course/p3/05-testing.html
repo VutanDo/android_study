@@ -1,0 +1,912 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bài 3.5 · Testing chuyên sâu — Khóa học Android</title>
+<link rel="stylesheet" href="../assets/style.css">
+<style>
+figure.diagram svg text { font-family: var(--font); }
+.code .file { padding-right: 90px; }
+</style>
+</head>
+<body data-root="../" data-lesson="0305">
+<nav class="sidebar" id="sidebar"></nav>
+<main>
+<div class="breadcrumb">Phần 3 · Nâng cao › Bài 5</div>
+<h1>Testing chuyên sâu</h1>
+<p class="lead">Chọn đúng tầng để test, điều khiển được thời gian trong coroutine, bấm và đọc giao diện Compose bằng code, và hiểu vì sao một test lúc xanh lúc đỏ.</p>
+<div class="meta"><span class="tag">Nâng cao</span><span class="tag">⏱ 180 phút</span></div>
+
+<div class="goals"><h3>🎯 Sau bài này bạn sẽ</h3><ul>
+<li>Chọn được tầng test và loại test double cho một đoạn code, và nói được vì sao.</li>
+<li>Test ViewModel có debounce và <code>stateIn</code> bằng đồng hồ ảo, hiểu <code>StandardTestDispatcher</code>, <code>UnconfinedTestDispatcher</code> và <code>backgroundScope</code>.</li>
+<li>Viết UI test Compose: tìm node qua semantics, hành động, kiểm tra, chờ đúng cách.</li>
+<li>Thay binding Hilt bằng fake trong test chạy trên máy.</li>
+<li>Nhận ra nguyên nhân của flaky test và biết coverage, screenshot test đo được gì.</li>
+</ul></div>
+
+<h2>1. Khái niệm</h2>
+
+<h3>Vấn đề: bộ test có thể trở thành gánh nặng</h3>
+<p>Ở <a href="../p1/11-test-dau-tien.html">bài 1.11</a> bạn đã viết test cho các hàm thuần, và ở <a href="../p2/01-viewmodel-udf.html">bài 2.1</a> bạn test một ViewModel. Khi app lớn lên, câu hỏi không còn là "viết test thế nào" mà là "viết test nào". Một bộ test dở có ba triệu chứng. Nó <b>chậm</b>, nên người ta chỉ chạy trước khi phát hành. Nó <b>giòn</b>: đổi tên một hàm private làm đỏ mười test dù app vẫn chạy đúng. Nó <b>flaky</b> (lúc xanh lúc đỏ dù code không đổi), nên người ta bấm chạy lại cho tới khi xanh, và đến ngày nó báo lỗi thật thì không ai tin.</p>
+<p>Cả ba đều đến từ quyết định thiết kế test, không đến từ cú pháp. Bài này dùng một màn hình nhỏ làm vật thí nghiệm: ô tìm thành phố, chờ người dùng ngừng gõ rồi mới tìm, có trạng thái đang tải, rỗng, lỗi và thử lại, và nút tim để đánh dấu yêu thích. Màn hình nhỏ nhưng có đủ những thứ khó test: thời gian, bất đồng bộ, Flow, giao diện và dependency injection.</p>
+
+<h3>Ba tầng, nhìn theo "cắt ở đâu"</h3>
+<p>Bài 1.11 giới thiệu kim tự tháp: unit, integration, UI. Cách nhìn hữu dụng hơn khi thiết kế là hỏi: <b>test này thay thế cái gì bằng đồ giả?</b> Mỗi lần thay là một đường cắt. Cắt càng gần code đang test thì test càng nhanh và chỉ lỗi càng chính xác, nhưng càng ít biết các mảnh có khớp nhau không.</p>
+<figure class="diagram">
+<svg viewBox="0 0 740 290" width="740" role="img" aria-label="Bốn loại test trên cùng chuỗi Screen, ViewModel, Repository: mỗi loại dùng phần thật khác nhau và thay phần còn lại bằng fake">
+<g font-family="sans-serif" font-size="13" text-anchor="middle">
+<text x="250" y="25" fill="currentColor" font-weight="700">Screen</text>
+<text x="430" y="25" fill="currentColor" font-weight="700">ViewModel</text>
+<text x="610" y="25" fill="currentColor" font-weight="700">Repository + Hilt</text>
+<g text-anchor="start" fill="currentColor"><text x="10" y="65">Unit ViewModel</text><text x="10" y="120">UI test screen</text><text x="10" y="175">Tích hợp</text><text x="10" y="230">Đầu cuối</text></g>
+<g stroke-width="2">
+<rect x="170" y="42" width="160" height="38" rx="8" fill="#eef0f4" stroke="#8a93a6" stroke-dasharray="5 4"/>
+<rect x="350" y="42" width="160" height="38" rx="8" fill="#cfe9dc" stroke="#2e7d5b"/>
+<rect x="530" y="42" width="160" height="38" rx="8" fill="#f8e6c4" stroke="#b7791f"/>
+<rect x="170" y="97" width="160" height="38" rx="8" fill="#cfe9dc" stroke="#2e7d5b"/>
+<rect x="350" y="97" width="160" height="38" rx="8" fill="#eef0f4" stroke="#8a93a6" stroke-dasharray="5 4"/>
+<rect x="530" y="97" width="160" height="38" rx="8" fill="#eef0f4" stroke="#8a93a6" stroke-dasharray="5 4"/>
+<rect x="170" y="152" width="160" height="38" rx="8" fill="#cfe9dc" stroke="#2e7d5b"/>
+<rect x="350" y="152" width="160" height="38" rx="8" fill="#cfe9dc" stroke="#2e7d5b"/>
+<rect x="530" y="152" width="160" height="38" rx="8" fill="#f8e6c4" stroke="#b7791f"/>
+<rect x="170" y="207" width="160" height="38" rx="8" fill="#cfe9dc" stroke="#2e7d5b"/>
+<rect x="350" y="207" width="160" height="38" rx="8" fill="#cfe9dc" stroke="#2e7d5b"/>
+<rect x="530" y="207" width="160" height="38" rx="8" fill="#cfe9dc" stroke="#2e7d5b"/>
+</g>
+<g fill="#1d2330">
+<text x="250" y="66">không có</text><text x="430" y="66">thật</text><text x="610" y="66">fake / mock</text>
+<text x="250" y="121">thật</text><text x="430" y="121">đưa state tay</text><text x="610" y="121">không có</text>
+<text x="250" y="176">thật</text><text x="430" y="176">thật</text><text x="610" y="176">fake</text>
+<text x="250" y="231">thật</text><text x="430" y="231">thật</text><text x="610" y="231">thật</text>
+</g>
+<text x="370" y="275" fill="#8a93a6" font-size="12">xanh: code thật · vàng: đồ thay thế · nét đứt: không tham gia</text>
+</g>
+</svg>
+<figcaption><b>Hình 1.</b> Mỗi loại test trả lời một câu hỏi khác nhau; phần bị thay thế là phần test đó không nói được gì.</figcaption>
+</figure>
+<p>Đường cắt chỉ đặt được ở chỗ thiết kế cho phép. Màn hình của chúng ta tách thành <code>CitySearchRoute</code> (biết ViewModel) và <code>CitySearchScreen</code> (chỉ nhận state và callback), nên UI test đưa thẳng trạng thái "lỗi" vào mà không phải làm cho mạng hỏng. ViewModel nhận <code>CityRepository</code> là một interface, nên unit test đưa bản giả vào. Nếu ViewModel tự tạo repository bên trong, không tầng nào ở giữa tồn tại và bạn chỉ còn test đầu cuối.</p>
+<p>Tỷ lệ thực tế cho một màn hình như thế này: nhiều unit test cho ViewModel (mọi nhánh trạng thái, mọi luật thời gian), vài UI test cho screen (mỗi trạng thái vẽ đúng, mỗi nút gọi đúng callback), một hai test tích hợp, và rất ít test đầu cuối cho những đường đi mà hỏng là mất người dùng: đăng nhập, thanh toán.</p>
+
+<h3>Test double: dummy, stub, fake, mock</h3>
+<p><b>Test double</b> (diễn viên đóng thế) là tên chung cho mọi object đứng thay object thật trong test. Bốn loại hay gặp:</p>
+<table>
+<tr><th>Loại</th><th>Làm gì</th><th>Câu nó trả lời</th></tr>
+<tr><td><b>Dummy</b></td><td>Chỉ để lấp tham số, không ai dùng tới</td><td>—</td></tr>
+<tr><td><b>Stub</b></td><td>Trả về câu trả lời soạn sẵn</td><td>"Nếu server trả X thì sao?"</td></tr>
+<tr><td><b>Fake</b></td><td>Cài đặt chạy được thật, đơn giản hóa (lưu trong RAM)</td><td>"Sau chuỗi thao tác này, trạng thái là gì?"</td></tr>
+<tr><td><b>Mock</b></td><td>Ghi lại mọi cuộc gọi để kiểm tra</td><td>"Code có gọi đúng hàm, đúng tham số, đúng số lần?"</td></tr>
+</table>
+<p>Mặc định hãy chọn <b>fake</b>. Lý do: fake giữ được hành vi. Gọi <code>toggleFavorite(4)</code> thì <code>favorites</code> phát ra tập mới, đúng như bản thật, nên test chỉ cần nhìn vào state cuối. Với mock, bạn phải tự lập trình hành vi đó trong từng test bằng <code>every { … }</code>, và test biến thành bản chép lại cách ViewModel gọi repository. Đổi cách gọi (gộp hai lần đọc thành một) là test đỏ dù màn hình vẫn đúng. Một fake viết một lần, dùng cho mọi test của mọi màn hình cần repository đó.</p>
+<p><b>Mock</b> đáng dùng khi thứ cần kiểm tra chính là <i>cuộc gọi</i>, vì không có state nào để nhìn: gửi sự kiện analytics, ghi log kiểm toán, gọi "đăng xuất" trên SDK bên thứ ba. Cũng hợp khi interface quá rộng mà bạn chỉ cần một hàm, hoặc khi muốn ép một lỗi hiếm mà fake không tạo được. Trong Kotlin, thư viện phổ biến là <b>MockK</b>: <code>mockk&lt;T&gt;()</code> tạo mock "nghiêm khắc" (gọi hàm chưa khai báo là ném lỗi), <code>relaxUnitFun = true</code> cho phép các hàm trả <code>Unit</code> chạy im lặng, <code>relaxed = true</code> trả giá trị mặc định cho mọi hàm, <code>coEvery</code>/<code>coVerify</code> dành cho hàm <code>suspend</code>.</p>
+<div class="callout warn"><span class="title">⚠️ Chú ý</span>Đừng mock kiểu mà bạn không sở hữu (<code>OkHttpClient</code>, <code>Context</code>, DAO do Room sinh ra). Bạn đang mô tả hành vi theo trí nhớ, và test vẫn xanh khi trí nhớ sai. Bọc nó sau một interface của mình rồi fake interface đó, hoặc dùng công cụ thay thế chính chủ: MockWebServer (bài 2.6), database trong RAM (bài 2.4).</div>
+
+<h3>Thời gian ảo: vì sao test không phải chờ</h3>
+<p>Debounce 300 ms, mạng 600 ms, hết hạn sau 30 giây: nếu test phải chờ thật, bộ test chậm và flaky. <code>kotlinx-coroutines-test</code> giải quyết bằng <b>TestCoroutineScheduler</b>: một hàng đợi việc kèm một đồng hồ chỉ là con số. <code>delay(300)</code> trên một <b>TestDispatcher</b> không ngủ, nó ghi "việc này đến hạn ở mốc hiện tại + 300" rồi nhường. Khi bạn bảo tua, scheduler lấy việc sớm nhất, chỉnh đồng hồ tới mốc đó và chạy.</p>
+<p>Ba lệnh tua: <code>runCurrent()</code> chạy những việc đã đến hạn ở mốc hiện tại, không tua. <code>advanceTimeBy(300)</code> tua 300 ms và chạy các việc đến hạn <i>trước</i> mốc mới; việc đến hạn đúng mốc đó còn nằm chờ, vì vậy thường đi kèm <code>runCurrent()</code>. <code>advanceUntilIdle()</code> tua cho tới khi không còn việc nào đang chờ.</p>
+<figure class="diagram">
+<svg viewBox="0 0 740 230" width="740" role="img" aria-label="Trục thời gian ảo: gõ H ở 0, Hu ở 100, Huế ở 200; debounce chỉ cho Huế đi qua ở mốc 500; kết quả về ở mốc 600">
+<defs><marker id="f2-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8a93a6"/></marker></defs>
+<g font-family="sans-serif" font-size="13" text-anchor="middle">
+<line x1="40" y1="120" x2="710" y2="120" stroke="#8a93a6" stroke-width="2" marker-end="url(#f2-a)"/>
+<g fill="currentColor"><text x="60" y="145">0</text><text x="160" y="145">100</text><text x="260" y="145">200</text><text x="560" y="145">500</text><text x="660" y="145">600 ms</text></g>
+<g stroke="#8a93a6" stroke-width="2"><line x1="60" y1="113" x2="60" y2="127"/><line x1="160" y1="113" x2="160" y2="127"/><line x1="260" y1="113" x2="260" y2="127"/><line x1="560" y1="113" x2="560" y2="127"/><line x1="660" y1="113" x2="660" y2="127"/></g>
+<g stroke-width="2"><rect x="35" y="65" width="50" height="34" rx="8" fill="#eef0f4" stroke="#8a93a6"/><rect x="135" y="65" width="50" height="34" rx="8" fill="#eef0f4" stroke="#8a93a6"/><rect x="230" y="65" width="60" height="34" rx="8" fill="#d6e4fb" stroke="#2f6fd6"/><rect x="495" y="35" width="130" height="34" rx="8" fill="#f8e6c4" stroke="#b7791f"/><rect x="600" y="170" width="120" height="34" rx="8" fill="#cfe9dc" stroke="#2e7d5b"/></g>
+<g fill="#1d2330"><text x="60" y="87">"H"</text><text x="160" y="87">"Hu"</text><text x="260" y="87">"Huế"</text><text x="560" y="57">search("Huế")</text><text x="660" y="192">Content</text></g>
+<path d="M260,155 C330,185 480,185 555,152" fill="none" stroke="#8a93a6" stroke-width="2" stroke-dasharray="6 4" marker-end="url(#f2-a)"/>
+<text x="405" y="200" fill="currentColor" font-size="12">debounce: 300 ms yên lặng kể từ phím cuối</text>
+<text x="160" y="35" fill="#8a93a6" font-size="12">"H", "Hu" bị phím sau đè, không tìm</text>
+</g>
+</svg>
+<figcaption><b>Hình 2.</b> <code>FakeCityRepository</code> trong test trả lời sau 100 ms (bản trong app chờ 600 ms), nên kết quả về ở mốc 600. Trên đồng hồ ảo, 600 ms này chạy xong trong tích tắc, và test biết chắc mỗi việc xảy ra ở mốc nào.</figcaption>
+</figure>
+
+<h3>StandardTestDispatcher và UnconfinedTestDispatcher</h3>
+<p>Hai dispatcher khác nhau ở đúng một điểm: chuyện gì xảy ra khi có coroutine mới. <code>StandardTestDispatcher</code> <b>xếp hàng</b>: coroutine chưa chạy dòng nào cho tới khi code test nhường luồng (bằng một trong ba lệnh trên, hoặc khi chính nó treo). <code>UnconfinedTestDispatcher</code> <b>chạy ngay</b> tại chỗ gọi, cho tới điểm treo đầu tiên. "Chạy ngay" không có nghĩa là "chạy xong". Đoạn dưới không test app, nó test chính thư viện để bạn thấy tận mắt:</p>
+<div class="code" data-src="/app/src/test/java/com/example/myapplication/course/p3/testing05/DispatcherBehaviorTest.kt#standard-unconfined"><div class="file">DispatcherBehaviorTest.kt</div><pre><code>
+@Test
+fun standard_queuesNewCoroutine() = runTest {
+    val log = mutableListOf&lt;String&gt;()
+    launch { log += "con" }
+    log += "cha"
+
+    assertEquals(listOf("cha"), log) // coroutine con mới chỉ xếp hàng
+    runCurrent()
+    assertEquals(listOf("cha", "con"), log)
+}
+
+@Test
+fun unconfined_startsEagerly_butStopsAtSuspension() = runTest(UnconfinedTestDispatcher()) {
+    val log = mutableListOf&lt;String&gt;()
+    launch {
+        log += "trước delay"
+        delay(10)
+        log += "sau delay"
+    }
+
+    assertEquals(listOf("trước delay"), log) // chạy ngay, nhưng chỉ tới chỗ treo
+    advanceUntilIdle()
+    assertEquals(listOf("trước delay", "sau delay"), log)
+}
+</code></pre></div>
+<p>Chọn cái nào? Standard giống thật hơn và cho bạn đứng được ở giữa chừng ("đang tải" trước khi có kết quả), nên dùng làm mặc định cho dispatcher thay <code>Dispatchers.Main</code>. Unconfined tiện cho coroutine chỉ làm nhiệm vụ <i>đứng nghe</i>: bạn muốn nó bắt đầu collect ngay để không lỡ giá trị nào. Một ràng buộc: mọi TestDispatcher trong một test phải dùng chung một scheduler, nếu không sẽ có hai đồng hồ. Sau <code>Dispatchers.setMain(testDispatcher)</code>, <code>runTest</code> và các TestDispatcher tạo sau đó tự dùng scheduler của nó.</p>
+
+<h3>WhileSubscribed và backgroundScope</h3>
+<p><code>uiState</code> của ViewModel được tạo bằng <code>stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), Loading)</code> (bài 2.3). Nghĩa là pipeline <b>chỉ chạy khi có người collect</b>. Trong app, người đó là <code>collectAsStateWithLifecycle</code>. Trong test chẳng có ai, nên đọc <code>uiState.value</code> mãi vẫn thấy <code>Loading</code>. Test phải đóng vai người nghe.</p>
+<p>Nhưng collect một <code>StateFlow</code> không bao giờ kết thúc. Nếu bạn <code>launch</code> nó trong scope của <code>runTest</code>, <code>runTest</code> chờ mọi coroutine con xong rồi mới kết thúc, chờ mãi, và sau 60 giây mặc định ném <code>UncompletedCoroutinesError</code>. <code>TestScope.backgroundScope</code> sinh ra cho việc này: coroutine trong đó được chạy như bình thường nhưng bị <b>hủy tự động</b> khi thân test xong. Kèm một tính chất dễ gây bối rối: <code>advanceUntilIdle()</code> dừng khi hết việc "tiền cảnh", nó không tua đồng hồ chỉ để phục vụ việc nằm trong <code>backgroundScope</code>.</p>
+<div class="code" data-src="/app/src/test/java/com/example/myapplication/course/p3/testing05/DispatcherBehaviorTest.kt#background"><div class="file">DispatcherBehaviorTest.kt</div><pre><code>
+@Test
+fun advanceUntilIdle_doesNotChaseBackgroundWork() = runTest {
+    var ticks = 0
+    backgroundScope.launch {
+        while (true) {
+            delay(1_000)
+            ticks++
+        }
+    }
+
+    advanceUntilIdle() // không còn việc "tiền cảnh" nên dừng ngay
+    assertEquals(0, ticks)
+    assertEquals(0, currentTime)
+
+    advanceTimeBy(3_000) // muốn việc nền chạy thì tự tua đồng hồ
+    runCurrent()
+    assertEquals(3, ticks)
+} // hết test, backgroundScope bị hủy: vòng lặp vô tận không làm test treo
+</code></pre></div>
+<p>Trong test ViewModel của bài, coroutine <i>collect</i> nằm ở background, còn các <code>delay</code> của debounce và của repository thuộc pipeline trong <code>viewModelScope</code>, tức là việc tiền cảnh trên Main giả, nên <code>advanceUntilIdle()</code> vẫn tua qua chúng.</p>
+
+<h3>UI test Compose: nói chuyện qua cây semantics</h3>
+<p>Composable không trả về object View nào để test cầm lấy. Test nhìn giao diện qua <b>semantics tree</b> (cây ngữ nghĩa): một cây song song mô tả mỗi phần tử <i>là gì</i> (chữ, nút, đang bật hay tắt, làm được hành động gì). Đây cũng chính là cây TalkBack đọc, nên giao diện dễ test thường cũng dễ truy cập.</p>
+<p>Mọi dòng test đều theo ba phần: <b>finder</b> tìm node (<code>onNodeWithText</code>, <code>onNodeWithContentDescription</code>, <code>onNodeWithTag</code>, hoặc <code>onNode(matcher)</code>), rồi <b>action</b> (<code>performClick</code>, <code>performTextInput</code>, <code>performScrollToNode</code>) hoặc <b>assertion</b> (<code>assertIsDisplayed</code>, <code>assertDoesNotExist</code>, <code>assertIsOff</code>, <code>assertTextContains</code>). <code>onNode…</code> đòi đúng một node; muốn nhiều thì dùng <code>onAllNodes…</code>. Phân biệt hai assertion hay nhầm: <code>assertDoesNotExist</code> nghĩa là node không có trong cây; <code>assertIsNotDisplayed</code> áp dụng cả cho node tồn tại nhưng không nhìn thấy.</p>
+<p>Ưu tiên tìm theo thứ người dùng cảm nhận được: chữ và <code>contentDescription</code>. Chỉ dùng <code>Modifier.testTag</code> khi không có gì như vậy (một vùng chứa, một ô nhập mà nhãn trùng chỗ khác). Tag không hiện ra cho người dùng, nên nó không chứng minh giao diện đúng, chỉ giúp bạn tìm.</p>
+<h4>Cây merged và unmerged</h4>
+<p>Để TalkBack đọc một dòng danh sách một lần thay vì ba lần, nhiều thành phần <b>gộp</b> semantics của con vào mình: <code>Button</code>, mọi thứ có <code>clickable</code>, hoặc bạn tự khai <code>semantics(mergeDescendants = true)</code>. Finder mặc định nhìn cây <b>merged</b>: các node con đã gộp không còn là node riêng, chữ của chúng dồn lên cha, còn tag của chúng biến mất. Con nào tự bấm được (nút tim) thì không bị gộp. Thêm <code>useUnmergedTree = true</code> để nhìn cây gốc.</p>
+<figure class="diagram">
+<svg viewBox="0 0 740 250" width="740" role="img" aria-label="Cây unmerged có node dòng với hai node Text con và nút tim; cây merged gộp hai Text vào node dòng, nút tim vẫn riêng">
+<defs><marker id="f3-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8a93a6"/></marker></defs>
+<g font-family="sans-serif" font-size="13" text-anchor="middle">
+<text x="190" y="22" fill="currentColor" font-weight="700">useUnmergedTree = true</text>
+<text x="560" y="22" fill="currentColor" font-weight="700">mặc định (merged)</text>
+<g stroke-width="2"><rect x="110" y="40" width="160" height="44" rx="9" fill="#d6e4fb" stroke="#2f6fd6"/><rect x="10" y="150" width="115" height="60" rx="9" fill="#eef0f4" stroke="#8a93a6"/><rect x="135" y="150" width="115" height="60" rx="9" fill="#eef0f4" stroke="#8a93a6"/><rect x="260" y="150" width="110" height="60" rx="9" fill="#cfe9dc" stroke="#2e7d5b"/>
+<rect x="440" y="40" width="240" height="65" rx="9" fill="#d6e4fb" stroke="#2f6fd6"/><rect x="505" y="150" width="110" height="60" rx="9" fill="#cfe9dc" stroke="#2e7d5b"/></g>
+<g fill="#1d2330"><text x="190" y="67">tag city-row-4</text><text x="67" y="175">Text "Huế"</text><text x="67" y="195" font-size="12">tag city-name</text><text x="192" y="185">Text "Việt Nam"</text><text x="315" y="175">Toggle</text><text x="315" y="195" font-size="12">tim, tắt</text>
+<text x="560" y="65">tag city-row-4</text><text x="560" y="89">Text ["Huế", "Việt Nam"]</text><text x="560" y="175">Toggle</text><text x="560" y="195" font-size="12">tim, tắt</text></g>
+<g stroke="#8a93a6" stroke-width="2" fill="none"><path d="M165,84 L75,147" marker-end="url(#f3-a)"/><path d="M190,84 L192,147" marker-end="url(#f3-a)"/><path d="M220,84 L305,147" marker-end="url(#f3-a)"/><path d="M560,105 L560,147" marker-end="url(#f3-a)"/></g>
+<text x="370" y="238" fill="#8a93a6" font-size="12">tag city-name không còn trong cây merged; nút tim vẫn là node riêng</text>
+</g>
+</svg>
+<figcaption><b>Hình 3.</b> "Không tìm thấy node" mà nhìn màn hình vẫn thấy chữ thường là chuyện gộp cây.</figcaption>
+</figure>
+
+<h3>Đồng bộ: test chờ ai, và không chờ ai</h3>
+<p>Test chạy trên một thread khác với giao diện. Vì sao không cần <code>sleep</code>? Trước mỗi finder, action và assertion, rule <b>đồng bộ</b>: chạy hết recomposition, layout đang chờ và tua đồng hồ khung hình (<code>mainClock</code>) cho tới khi Compose "rảnh". Animation hữu hạn được tua qua, không phải chờ thật.</p>
+<p>Nhưng "rảnh" chỉ nói về những gì Compose biết. Một <code>delay</code> trong <code>viewModelScope</code>, một request trên thread của OkHttp, một truy vấn Room: Compose không thấy chúng. Màn hình đang hiện vòng quay, Compose không còn gì để vẽ lại theo yêu cầu của test, test đọc ngay và thấy chưa có dữ liệu. Công cụ đúng là <b>chờ một điều kiện</b>: <code>waitUntil { … }</code> hoặc các bản viết sẵn <code>waitUntilExactlyOneExists</code>, <code>waitUntilDoesNotExist</code>, <code>waitUntilNodeCount</code>. Chúng hỏi lại liên tục, đi tiếp ngay khi điều kiện đúng, và ném <code>ComposeTimeoutException</code> khi quá hạn (mặc định 1 giây).</p>
+<figure class="diagram">
+<svg viewBox="0 0 740 240" width="740" role="img" aria-label="Test thread tự đồng bộ với recomposition và animation nhưng không thấy công việc trên thread khác; phải dùng waitUntil">
+<defs><marker id="f4-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8a93a6"/></marker></defs>
+<g font-family="sans-serif" font-size="13" text-anchor="middle">
+<g stroke-width="2"><rect x="20" y="85" width="170" height="60" rx="9" fill="#d6e4fb" stroke="#2f6fd6"/><rect x="290" y="30" width="200" height="60" rx="9" fill="#cfe9dc" stroke="#2e7d5b"/><rect x="290" y="150" width="200" height="60" rx="9" fill="#f6d5d0" stroke="#c0392b"/></g>
+<g fill="#1d2330"><text x="105" y="120">Test thread</text><text x="390" y="55">recomposition, layout,</text><text x="390" y="75">animation</text><text x="390" y="175">delay trong viewModelScope,</text><text x="390" y="195">mạng, đĩa</text></g>
+<g stroke="#8a93a6" stroke-width="2" fill="none"><path d="M190,100 L287,65" marker-end="url(#f4-a)"/><path d="M190,130 L287,175" stroke-dasharray="6 4" marker-end="url(#f4-a)"/></g>
+<text x="615" y="55" fill="currentColor">Compose biết:</text><text x="615" y="75" fill="currentColor">tự chờ</text>
+<text x="615" y="175" fill="currentColor">Compose không biết:</text><text x="615" y="195" fill="currentColor">bạn phải waitUntil</text>
+</g>
+</svg>
+<figcaption><b>Hình 4.</b> Đồng bộ tự động dừng ở ranh giới của Compose; qua ranh giới đó, chờ điều kiện chứ đừng ngủ.</figcaption>
+</figure>
+<p><b>Hai rule và hai phiên bản.</b> <code>createComposeRule()</code> dựng một Activity trống (<code>ComponentActivity</code>, cần <code>ui-test-manifest</code>) để bạn <code>setContent</code> bất cứ composable nào. <code>createAndroidComposeRule&lt;MainActivity&gt;()</code> mở Activity thật của app, nội dung do Activity tự đặt, và bạn dùng được <code>composeRule.activity</code>. Project này dùng Compose 1.13, nơi hai hàm trong gói <code>androidx.compose.ui.test.junit4</code> đã deprecated; import từ <code>…junit4.v2</code>. Bản v2 chạy composition trên <code>StandardTestDispatcher</code> thay vì Unconfined, nên <code>LaunchedEffect</code> được xếp hàng giống thật; bài viết cũ trên mạng phần lớn dùng bản cũ.</p>
+
+<h2>2. Thực hành từng bước</h2>
+<p>Code app nằm ở <code>course/p3/testing05/</code>, demo <code>0305-city-search</code>. Các dependency cần cho bước 1–6 đã có sẵn trong project: <code>kotlinx-coroutines-test</code>, <code>turbine</code>, <code>mockk</code> (<code>testImplementation</code>), <code>ui-test-junit4</code> (<code>androidTestImplementation</code>) và <code>ui-test-manifest</code> (<code>debugImplementation</code>).</p>
+<ol class="steps">
+<li><b>Đường cắt: hai interface.</b> Mọi thứ chậm hoặc khó điều khiển nằm sau chúng.
+<div class="code" data-src="course/p3/testing05/CityData.kt#contracts"><div class="file">CityData.kt</div><pre><code>
+data class City(val id: Int, val name: String, val country: String)
+
+/** Ranh giới của màn hình: test thay được mọi thứ nằm sau interface này. */
+interface CityRepository {
+    /** Id các thành phố đã đánh dấu, phát lại mỗi khi đổi. */
+    val favorites: Flow&lt;Set&lt;Int&gt;&gt;
+
+    /** Ném [IOException] khi "mạng" lỗi. */
+    suspend fun search(query: String): List&lt;City&gt;
+
+    /** Trả về true nếu sau thao tác thành phố đang được đánh dấu. */
+    suspend fun toggleFavorite(id: Int): Boolean
+}
+
+/** Gọi đi rồi thôi: không có dữ liệu trả về để kiểm tra, chỉ kiểm tra được là "đã gọi". */
+fun interface SearchAnalytics {
+    fun favoriteChanged(cityId: Int, favorite: Boolean)
+}
+</code></pre></div></li>
+<li><b>ViewModel.</b> Chữ đang gõ giữ bằng Compose state (bài 2.1), bản sao đi vào <code>queryFlow</code> để debounce. <code>flatMapLatest</code> hủy lần tìm cũ khi có từ khóa mới (bài 2.3). <code>retryCount</code> là cách "chạy lại cùng từ khóa".
+<div class="code" data-src="course/p3/testing05/CitySearchViewModel.kt#view-model"><div class="file">CitySearchViewModel.kt</div><pre><code>
+@OptIn(FlowPreview::class, ExperimentalCoroutinesApi::class)
+@HiltViewModel
+class CitySearchViewModel @Inject constructor(
+    private val repository: CityRepository,
+    private val analytics: SearchAnalytics,
+) : ViewModel() {
+
+    // Chữ trong ô nhập giữ bằng Compose state (bài 2.1); queryFlow là bản sao cho pipeline.
+    var query by mutableStateOf("")
+        private set
+    private val queryFlow = MutableStateFlow("")
+    private val retryCount = MutableStateFlow(0)
+
+    private val results = combine(
+        // Ô trống (lúc mở màn hình) thì tìm ngay; đang gõ thì chờ người dùng ngừng tay.
+        queryFlow.debounce { if (it.isEmpty()) 0L else SEARCH_DEBOUNCE_MILLIS },
+        retryCount,
+    ) { text, _ -&gt; text }
+        .flatMapLatest { text -&gt;
+            flow {
+                emit(SearchResult.Loading)
+                emit(
+                    try {
+                        SearchResult.Found(text, repository.search(text))
+                    } catch (e: IOException) {
+                        SearchResult.Failed
+                    },
+                )
+            }
+        }
+
+    val uiState: StateFlow&lt;CitySearchUiState&gt; =
+        combine(results, repository.favorites) { result, favorites -&gt;
+            when (result) {
+                SearchResult.Loading -&gt; CitySearchUiState.Loading
+                SearchResult.Failed -&gt; CitySearchUiState.Error
+                is SearchResult.Found -&gt;
+                    if (result.cities.isEmpty()) {
+                        CitySearchUiState.Empty(result.query)
+                    } else {
+                        CitySearchUiState.Content(result.cities.map { CityRow(it, it.id in favorites) })
+                    }
+            }
+        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), CitySearchUiState.Loading)
+
+    fun onQueryChange(text: String) {
+        query = text
+        queryFlow.value = text
+    }
+
+    fun onRetry() = retryCount.update { it + 1 }
+
+    fun onToggleFavorite(cityId: Int) {
+        viewModelScope.launch {
+            val favorite = repository.toggleFavorite(cityId)
+            analytics.favoriteChanged(cityId, favorite)
+        }
+    }
+
+    private sealed interface SearchResult {
+        data object Loading : SearchResult
+        data object Failed : SearchResult
+        data class Found(val query: String, val cities: List&lt;City&gt;) : SearchResult
+    }
+}
+</code></pre></div></li>
+<li><b>Screen.</b> Để ý các tag khai báo một chỗ. <code>ListItem</code> của Material 3 đã tự khai <code>semantics(mergeDescendants = true)</code>, nên mỗi dòng là một node gộp.
+<div class="code" data-src="course/p3/testing05/CitySearchScreen.kt#screen"><div class="file">CitySearchScreen.kt</div><pre><code>
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun CitySearchScreen(
+    query: String,
+    state: CitySearchUiState,
+    onQueryChange: (String) -&gt; Unit,
+    onToggleFavorite: (Int) -&gt; Unit,
+    onRetry: () -&gt; Unit,
+) {
+    Scaffold(topBar = { TopAppBar(title = { Text("Tìm thành phố") }) }) { padding -&gt;
+        Column(Modifier.fillMaxSize().padding(padding)) {
+            OutlinedTextField(
+                value = query,
+                onValueChange = onQueryChange,
+                label = { Text("Tên thành phố") },
+                singleLine = true,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp)
+                    .testTag(CitySearchTags.FIELD),
+            )
+            when (state) {
+                CitySearchUiState.Loading -&gt; Centered {
+                    CircularProgressIndicator(
+                        Modifier
+                            .testTag(CitySearchTags.LOADING)
+                            .semantics { contentDescription = "Đang tìm" },
+                    )
+                }
+
+                is CitySearchUiState.Empty -&gt; Centered { Text("Không có thành phố nào khớp “${state.query}”") }
+
+                CitySearchUiState.Error -&gt; Centered {
+                    Text("Không tải được danh sách")
+                    Button(onClick = onRetry) { Text("Thử lại") }
+                }
+
+                is CitySearchUiState.Content -&gt; LazyColumn(Modifier.testTag(CitySearchTags.LIST)) {
+                    items(state.rows, key = { it.city.id }) { row -&gt;
+                        CityItem(row, onToggleFavorite)
+                        HorizontalDivider()
+                    }
+                }
+            }
+        }
+    }
+}
+</code></pre></div>
+<div class="code" data-src="course/p3/testing05/CitySearchScreen.kt#item"><div class="file">CitySearchScreen.kt</div><pre><code>
+@Composable
+private fun CityItem(row: CityRow, onToggleFavorite: (Int) -&gt; Unit) {
+    ListItem(
+        headlineContent = { Text(row.city.name, Modifier.testTag(CitySearchTags.NAME)) },
+        supportingContent = { Text(row.city.country) },
+        trailingContent = {
+            IconToggleButton(checked = row.favorite, onCheckedChange = { onToggleFavorite(row.city.id) }) {
+                Icon(
+                    if (row.favorite) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
+                    contentDescription = "Yêu thích ${row.city.name}",
+                )
+            }
+        },
+        // ListItem đã tự gộp tên và quốc gia thành một node để TalkBack đọc một lượt.
+        // Nút tim bấm được nên vẫn là node riêng.
+        modifier = Modifier.testTag(CitySearchTags.row(row.city.id)),
+    )
+}
+</code></pre></div></li>
+<li><b>Fake và rule.</b> Trong <code>app/src/test/…/course/p3/testing05/</code>. Fake có hai núm vặn (<code>failing</code>, <code>latencyMillis</code>) và một sổ ghi từ khóa đã tìm.
+<div class="code" data-src="/app/src/test/java/com/example/myapplication/course/p3/testing05/FakeCityRepository.kt#fake"><div class="file">FakeCityRepository.kt</div><pre><code>
+/** Fake: cài đặt thật sự chạy được, gọn hơn bản thật, kèm vài "núm vặn" cho test. */
+class FakeCityRepository(
+    private val cities: List&lt;City&gt; = sampleCities,
+) : CityRepository {
+    private val favoriteIds = MutableStateFlow(emptySet&lt;Int&gt;())
+    override val favorites: Flow&lt;Set&lt;Int&gt;&gt; = favoriteIds
+
+    var failing = false
+    var latencyMillis = 100L
+    val searchedQueries = mutableListOf&lt;String&gt;()
+
+    override suspend fun search(query: String): List&lt;City&gt; {
+        searchedQueries += query
+        delay(latencyMillis) // đồng hồ ảo tua qua, test không phải chờ thật
+        if (failing) throw IOException("fake")
+        return cities.filter { it.name.contains(query, ignoreCase = true) }
+    }
+
+    override suspend fun toggleFavorite(id: Int): Boolean {
+        favoriteIds.update { if (id in it) it - id else it + id }
+        return id in favoriteIds.value
+    }
+}
+</code></pre></div>
+<div class="code" data-src="/app/src/test/java/com/example/myapplication/course/p3/testing05/MainDispatcherRule.kt#rule"><div class="file">MainDispatcherRule.kt</div><pre><code>
+@OptIn(ExperimentalCoroutinesApi::class)
+class MainDispatcherRule(
+    val dispatcher: TestDispatcher = StandardTestDispatcher(),
+) : TestWatcher() {
+    override fun starting(description: Description) = Dispatchers.setMain(dispatcher)
+    override fun finished(description: Description) = Dispatchers.resetMain()
+}
+</code></pre></div></li>
+<li><b>Test ViewModel.</b> Phần dựng chung: mock cho analytics, fake cho repository, và một hàm "đóng vai người nghe".
+<div class="code" data-src="/app/src/test/java/com/example/myapplication/course/p3/testing05/CitySearchViewModelTest.kt#setup"><div class="file">CitySearchViewModelTest.kt</div><pre><code>
+@OptIn(ExperimentalCoroutinesApi::class)
+class CitySearchViewModelTest {
+    @get:Rule
+    val mainRule = MainDispatcherRule()
+
+    private val repository = FakeCityRepository()
+    private val analytics = mockk&lt;SearchAnalytics&gt;(relaxUnitFun = true)
+
+    private fun createViewModel() = CitySearchViewModel(repository, analytics)
+
+    /** uiState dùng WhileSubscribed: không ai collect thì pipeline không chạy. */
+    private fun TestScope.collectState(viewModel: CitySearchViewModel) {
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            viewModel.uiState.collect()
+        }
+    }
+
+    private fun CitySearchViewModel.names() =
+        (uiState.value as CitySearchUiState.Content).rows.map { it.city.name }
+</code></pre></div>
+Debounce được kiểm tra bằng hai câu: repository bị gọi với <i>những từ khóa nào</i>, và ở giữa chừng màn hình đang ở trạng thái nào.
+<div class="code" data-src="/app/src/test/java/com/example/myapplication/course/p3/testing05/CitySearchViewModelTest.kt#debounce-test"><div class="file">CitySearchViewModelTest.kt</div><pre><code>
+@Test
+fun typing_searchesOnlyAfterUserPauses() = runTest {
+    val viewModel = createViewModel()
+    collectState(viewModel)
+    advanceUntilIdle() // lần tìm đầu tiên với ô trống
+
+    viewModel.onQueryChange("H")
+    advanceTimeBy(100)
+    viewModel.onQueryChange("Hu")
+    advanceTimeBy(100)
+    viewModel.onQueryChange("Huế")
+    advanceTimeBy(SEARCH_DEBOUNCE_MILLIS)
+    runCurrent() // chạy nốt việc đến hạn đúng tại mốc này
+
+    assertEquals(listOf("", "Huế"), repository.searchedQueries)
+    assertEquals(CitySearchUiState.Loading, viewModel.uiState.value)
+
+    advanceTimeBy(repository.latencyMillis)
+    runCurrent()
+    assertEquals(listOf("Huế"), viewModel.names())
+}
+</code></pre></div>
+<div class="code" data-src="/app/src/test/java/com/example/myapplication/course/p3/testing05/CitySearchViewModelTest.kt#error-test"><div class="file">CitySearchViewModelTest.kt</div><pre><code>
+@Test
+fun failure_showsError_thenRetrySucceeds() = runTest {
+    repository.failing = true
+    val viewModel = createViewModel()
+    collectState(viewModel)
+    advanceUntilIdle()
+    assertEquals(CitySearchUiState.Error, viewModel.uiState.value)
+
+    repository.failing = false
+    viewModel.onRetry()
+    advanceUntilIdle()
+
+    assertEquals(sampleCities.size, viewModel.names().size)
+}
+</code></pre></div>
+Khi thứ cần kiểm tra là <i>trình tự</i> trạng thái, Turbine (bài 2.3) rõ hơn đọc <code>.value</code>: nó là người nghe, nên không cần <code>backgroundScope</code>, và <code>awaitItem()</code> tự tua đồng hồ ảo. Nhớ rằng <code>StateFlow</code> gộp giá trị: nếu hai trạng thái đổi liền nhau mà người nghe chưa kịp chạy, giá trị ở giữa bị bỏ.
+<div class="code" data-src="/app/src/test/java/com/example/myapplication/course/p3/testing05/CitySearchViewModelTest.kt#turbine-test"><div class="file">CitySearchViewModelTest.kt</div><pre><code>
+@Test
+fun uiState_goesFromLoadingToContentToEmpty() = runTest {
+    val viewModel = createViewModel()
+
+    viewModel.uiState.test {
+        assertEquals(CitySearchUiState.Loading, awaitItem())
+        assertTrue(awaitItem() is CitySearchUiState.Content)
+
+        viewModel.onQueryChange("zzz")
+        assertEquals(CitySearchUiState.Loading, awaitItem())
+        assertEquals(CitySearchUiState.Empty("zzz"), awaitItem())
+    }
+}
+</code></pre></div>
+Và một test dùng cả hai loại đóng thế đúng chỗ: state hỏi fake, tương tác hỏi mock. <code>confirmVerified</code> đỏ nếu còn cuộc gọi nào chưa được kiểm.
+<div class="code" data-src="/app/src/test/java/com/example/myapplication/course/p3/testing05/CitySearchViewModelTest.kt#mock-test"><div class="file">CitySearchViewModelTest.kt</div><pre><code>
+@Test
+fun toggleFavorite_updatesRow_andReportsOnce() = runTest {
+    val viewModel = createViewModel()
+    collectState(viewModel)
+    advanceUntilIdle()
+
+    viewModel.onToggleFavorite(4)
+    advanceUntilIdle()
+
+    val rows = (viewModel.uiState.value as CitySearchUiState.Content).rows
+    assertTrue(rows.single { it.city.id == 4 }.favorite) // state: hỏi fake
+    verify(exactly = 1) { analytics.favoriteChanged(4, true) } // tương tác: hỏi mock
+    confirmVerified(analytics)
+}
+</code></pre></div>
+<div class="code terminal"><div class="file">Terminal</div><pre><code>
+./gradlew :app:testDebugUnitTest --tests "com.example.myapplication.course.p3.testing05.*"
+</code></pre></div></li>
+<li><b>UI test cho screen.</b> File này nằm ở <code>app/src/androidTest/…/course/p3/</code>. Không có ViewModel: state đưa vào bằng tay, callback được ghi lại.
+<div class="code" data-src="/app/src/androidTest/java/com/example/myapplication/course/p3/CitySearchScreenTest.kt#imports"><div class="file">CitySearchScreenTest.kt — import</div><pre><code>
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.printToLog
+import com.example.myapplication.course.p3.testing05.City
+import com.example.myapplication.course.p3.testing05.CityRow
+import com.example.myapplication.course.p3.testing05.CitySearchScreen
+import com.example.myapplication.course.p3.testing05.CitySearchTags
+import com.example.myapplication.course.p3.testing05.CitySearchUiState
+import org.junit.Assert.assertEquals
+import org.junit.Rule
+import org.junit.Test
+</code></pre></div>
+<div class="code" data-src="/app/src/androidTest/java/com/example/myapplication/course/p3/CitySearchScreenTest.kt#setup"><div class="file">CitySearchScreenTest.kt</div><pre><code>
+class CitySearchScreenTest {
+    @get:Rule
+    val composeRule = createComposeRule() // bản junit4.v2
+
+    private val hue = CityRow(City(4, "Huế", "Việt Nam"), favorite = false)
+
+    private var typed = ""
+    private val toggled = mutableListOf&lt;Int&gt;()
+    private var retries = 0
+
+    /** Screen là stateless: đưa thẳng state muốn xem, ghi lại callback được gọi. */
+    private fun show(state: CitySearchUiState) {
+        composeRule.setContent {
+            CitySearchScreen(
+                query = "",
+                state = state,
+                onQueryChange = { typed = it },
+                onToggleFavorite = { toggled += it },
+                onRetry = { retries++ },
+            )
+        }
+    }
+</code></pre></div>
+<div class="code" data-src="/app/src/androidTest/java/com/example/myapplication/course/p3/CitySearchScreenTest.kt#actions"><div class="file">CitySearchScreenTest.kt — hành động</div><pre><code>
+@Test
+fun tappingHeart_reportsCityId() {
+    show(CitySearchUiState.Content(listOf(hue)))
+
+    composeRule.onNodeWithContentDescription("Yêu thích Huế")
+        .assertIsOff()
+        .performClick()
+
+    assertEquals(listOf(4), toggled)
+}
+
+@Test
+fun typing_reportsText() {
+    show(CitySearchUiState.Content(listOf(hue)))
+
+    composeRule.onNodeWithTag(CitySearchTags.FIELD).performTextInput("Hu")
+
+    assertEquals("Hu", typed)
+}
+
+@Test
+fun error_offersRetry() {
+    show(CitySearchUiState.Error)
+
+    composeRule.onNodeWithText("Không tải được danh sách").assertIsDisplayed()
+    composeRule.onNodeWithText("Thử lại").performClick()
+
+    assertEquals(1, retries)
+}
+</code></pre></div>
+<div class="code" data-src="/app/src/androidTest/java/com/example/myapplication/course/p3/CitySearchScreenTest.kt#semantics"><div class="file">CitySearchScreenTest.kt — semantics</div><pre><code>
+@Test
+fun row_mergesTexts_butUnmergedTreeKeepsThem() {
+    show(CitySearchUiState.Content(listOf(hue)))
+
+    // Cây merged: một node mang cả hai dòng chữ.
+    composeRule.onNodeWithTag(CitySearchTags.row(4))
+        .assertTextContains("Huế")
+        .assertTextContains("Việt Nam")
+
+    // Tag nằm trên Text bên trong đã bị gộp mất, chỉ cây unmerged còn thấy.
+    composeRule.onAllNodesWithTag(CitySearchTags.NAME).assertCountEquals(0)
+    composeRule.onNode(hasTestTag(CitySearchTags.NAME), useUnmergedTree = true)
+        .assertTextContains("Huế")
+
+    composeRule.onNodeWithTag(CitySearchTags.row(4)).printToLog("Lesson0305Tree")
+}
+</code></pre></div>
+<p><code>printToLog</code> in cả cây con ra Logcat với tag bạn chọn. Khi một finder không tìm thấy gì, in <code>composeRule.onRoot(useUnmergedTree = true)</code> là cách nhanh nhất để biết cây thực sự có gì.</p></li>
+<li><b>Tích hợp và đầu cuối.</b> Test thứ nhất nối screen với ViewModel thật; repository trong RAM chờ 600 ms thật, nên phải <code>waitUntil</code>. Các hàm <code>waitUntil…Exists</code> ở bài viết cũ còn đòi <code>@OptIn(ExperimentalTestApi::class)</code>; với Compose 1.13 của dự án thì không cần nữa.
+<div class="code" data-src="/app/src/androidTest/java/com/example/myapplication/course/p3/CitySearchFlowTest.kt#wait"><div class="file">CitySearchFlowTest.kt</div><pre><code>
+@Test
+fun typing_filtersList() {
+    val viewModel = CitySearchViewModel(InMemoryCityRepository()) { _, _ -&gt; }
+    composeRule.setContent { CitySearchRoute(viewModel) }
+
+    // delay() trong viewModelScope chạy giờ thật, Compose không biết để mà chờ.
+    composeRule.waitUntilExactlyOneExists(hasTestTag(CitySearchTags.LIST), timeoutMillis = 5_000)
+
+    composeRule.onNodeWithTag(CitySearchTags.FIELD).performTextInput("Tok")
+
+    composeRule.waitUntilDoesNotExist(hasText("Hà Nội"), timeoutMillis = 5_000)
+    composeRule.waitUntilExactlyOneExists(hasText("Tokyo"), timeoutMillis = 5_000)
+    composeRule.onNodeWithText("Nhật Bản", substring = true).assertIsDisplayed()
+}
+</code></pre></div>
+Test thứ hai mở <code>MainActivity</code> thật. Danh sách demo là <code>LazyColumn</code>: item chưa cuộn tới thì chưa được compose, nên chưa có trong cây semantics.
+<div class="code" data-src="/app/src/androidTest/java/com/example/myapplication/course/p3/LauncherFlowTest.kt#e2e"><div class="file">LauncherFlowTest.kt</div><pre><code>
+@get:Rule
+val composeRule = createAndroidComposeRule&lt;MainActivity&gt;() // không gọi setContent nữa
+
+@Test
+fun openCitySearchFromLauncher() {
+    // Item ngoài màn hình của LazyColumn chưa tồn tại: phải cuộn tới trước.
+    composeRule.onNode(hasScrollToNodeAction())
+        .performScrollToNode(hasText("0305-city-search"))
+    composeRule.onNodeWithText("0305-city-search").performClick()
+
+    composeRule.onNodeWithText("Tìm thành phố").assertIsDisplayed()
+}
+</code></pre></div>
+<div class="code terminal"><div class="file">Terminal (cần emulator đang chạy)</div><pre><code>
+./gradlew :app:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=com.example.myapplication.course.p3.CitySearchScreenTest,com.example.myapplication.course.p3.CitySearchFlowTest,com.example.myapplication.course.p3.LauncherFlowTest,com.example.myapplication.course.p3.FlakyLabRestorationTest
+</code></pre></div>
+<p>Kết quả nằm ở <code>app/build/reports/androidTests/connected/</code>.</p></li>
+<li><b>Test khôi phục state.</b> <code>StateRestorationTester</code> (bản v2 rule vẫn dùng được, import từ <code>androidx.compose.ui.test.junit4</code>) giả lập việc lưu rồi dựng lại composition. Nó bắt lỗi "quên <code>rememberSaveable</code>" mà không phải xoay máy thật.
+<div class="code" data-src="/app/src/androidTest/java/com/example/myapplication/course/p3/FlakyLabRestorationTest.kt#restoration"><div class="file">FlakyLabRestorationTest.kt</div><pre><code>
+@Test
+fun selectedSleep_survivesRecreation() {
+    val tester = StateRestorationTester(composeRule)
+    tester.setContent { FlakyLabScreen() }
+    composeRule.onNodeWithText("sleep 1000").performClick()
+
+    tester.emulateSavedInstanceStateRestore() // giả lập lưu rồi khôi phục instance state
+
+    composeRule.onNodeWithText("sleep 1000").assertIsSelected()
+}
+</code></pre></div></li>
+</ol>
+
+<h3>Hilt trong test trên máy</h3>
+<p>Unit test không cần Hilt: gọi constructor và đưa fake vào, như bạn đã làm. Hilt chỉ cần khi test chạy <b>cả app</b> mà vẫn muốn thay một mảnh ở sâu bên trong, ví dụ repository mạng. Ý tưởng: giữ nguyên đồ thị, rút một module ra và cắm module giả vào. Demo của bài khai binding trong một module riêng để rút được:</p>
+<div class="code" data-src="course/p3/testing05/CityData.kt#hilt-module"><div class="file">CityData.kt</div><pre><code>
+@Module
+@InstallIn(SingletonComponent::class)
+abstract class CityModule {
+    @Binds
+    abstract fun cityRepository(impl: InMemoryCityRepository): CityRepository
+
+    @Binds
+    abstract fun searchAnalytics(impl: LogSearchAnalytics): SearchAnalytics
+}
+</code></pre></div>
+<div class="callout warn"><span class="title">⚠️ Project khóa học chưa khai dependency <code>hilt-android-testing</code></span>Các khối code trong mục này viết tay, chưa nằm trong project. Chúng đã được biên dịch thử (không chạy trên thiết bị) trong một bản sao của project. Muốn chạy, bạn thêm cấu hình ở bước 1 và 2.</div>
+<ol class="steps">
+<li><b>Dependency.</b> Test APK có đồ thị Hilt riêng được sinh lúc biên dịch, nên cần cả compiler. Dòng <code>kotlin-metadata-jvm</code> là cùng cách ghim phiên bản mà <code>app/build.gradle.kts</code> đã làm cho <code>ksp</code>.
+<div class="code"><div class="file">gradle/libs.versions.toml</div><pre><code>
+hilt-android-testing = { group = "com.google.dagger", name = "hilt-android-testing", version.ref = "hilt" }
+</code></pre></div>
+<div class="code"><div class="file">app/build.gradle.kts</div><pre><code>
+androidTestImplementation(libs.hilt.android.testing)
+kspAndroidTest(libs.hilt.compiler)
+kspAndroidTest(libs.kotlin.metadata.jvm)
+</code></pre></div></li>
+<li><b>Test runner.</b> Test cần chạy trong <code>HiltTestApplication</code> thay vì <code>CourseApplication</code>.
+<div class="code"><div class="file">app/src/androidTest/…/HiltRunner.kt</div><pre><code>
+class HiltRunner : AndroidJUnitRunner() {
+    override fun newApplication(cl: ClassLoader?, className: String?, context: Context?): Application =
+        super.newApplication(cl, HiltTestApplication::class.java.name, context)
+}
+</code></pre></div>
+<div class="code"><div class="file">app/build.gradle.kts — trong defaultConfig</div><pre><code>
+testInstrumentationRunner = "com.example.myapplication.HiltRunner"
+</code></pre></div>
+<p>Đổi runner ảnh hưởng <i>mọi</i> instrumented test: test nào mở Activity <code>@AndroidEntryPoint</code> (như <code>LauncherFlowTest</code>) phải thêm <code>@HiltAndroidTest</code> và <code>HiltAndroidRule</code>. Ngoài ra, những gì <code>CourseApplication</code> làm (cấu hình WorkManager ở bài 2.8) không còn trong test.</p></li>
+<li><b>Module giả.</b> <code>@TestInstallIn</code> nói: trong mọi test, dùng module này <i>thay cho</i> <code>CityModule</code>.
+<div class="code"><div class="file">app/src/androidTest/…/CitySearchHiltTest.kt</div><pre><code>
+@Module
+@TestInstallIn(components = [SingletonComponent::class], replaces = [CityModule::class])
+object FakeCityModule {
+    @Provides
+    @Singleton
+    fun repository(): CityRepository = object : CityRepository {
+        override val favorites = flowOf(emptySet&lt;Int&gt;())
+        override suspend fun search(query: String) = listOf(City(99, "Thành phố thử", "Test"))
+        override suspend fun toggleFavorite(id: Int) = true
+    }
+
+    @Provides
+    fun analytics(): SearchAnalytics = SearchAnalytics { _, _ -> }
+}
+</code></pre></div></li>
+<li><b>Test.</b> <code>HiltAndroidRule</code> phải chạy trước compose rule (<code>order = 0</code>): đồ thị phải sẵn sàng trước khi Activity mở. Cần lấy một object trong đồ thị ra test thì khai <code>@Inject lateinit var</code> rồi gọi <code>hiltRule.inject()</code>.
+<div class="code"><div class="file">app/src/androidTest/…/CitySearchHiltTest.kt</div><pre><code>
+@HiltAndroidTest
+class CitySearchHiltTest {
+    @get:Rule(order = 0)
+    val hiltRule = HiltAndroidRule(this)
+
+    @get:Rule(order = 1)
+    val composeRule = createAndroidComposeRule&lt;MainActivity&gt;()
+
+    @Test
+    fun screenUsesFakeRepository() {
+        composeRule.onNode(hasScrollToNodeAction())
+            .performScrollToNode(hasText("0305-city-search"))
+        composeRule.onNodeWithText("0305-city-search").performClick()
+
+        composeRule.waitUntilExactlyOneExists(hasText("Thành phố thử"), timeoutMillis = 5_000)
+    }
+}
+</code></pre></div></li>
+</ol>
+<p>Ngoài <code>@TestInstallIn</code> còn có <code>@UninstallModules</code> (thay cho riêng một class test) và <code>@BindValue</code> (đưa một field của test vào đồ thị). Tài liệu Hilt khuyên ưu tiên <code>@TestInstallIn</code>, vì mỗi class dùng <code>@UninstallModules</code> phải sinh đồ thị riêng, build lâu hơn. Để <code>setContent</code> composable tùy ý dưới Hilt, bạn cần thêm một Activity trống có <code>@AndroidEntryPoint</code>.</p>
+
+<h3>Screenshot test: kiểm tra thứ assertion không thấy</h3>
+<p>Mọi test ở trên vẫn xanh khi chữ bị cắt mất, nút đè lên nhau hay màu chữ trùng màu nền. <b>Screenshot test</b> (test chụp ảnh) render giao diện thành ảnh, so từng điểm ảnh với ảnh mẫu đã được người duyệt, khác thì đỏ và cho xem phần khác. Nó trả lời "trông có đổi không", không trả lời "có đúng không": người duyệt ảnh mẫu mới là người quyết định đúng.</p>
+<p>Các lựa chọn: <b>Compose Preview Screenshot Testing</b> của Google (biến hàm <code>@Preview</code> thành test, chạy trên máy tính), và hai thư viện cộng đồng <b>Roborazzi</b>, <b>Paparazzi</b>. Công cụ của Google đang chuyển đổi: tài liệu chính thức ghi rằng plugin rời <code>com.android.compose.screenshot</code> không còn được bảo trì và khuyên dùng "AGP test suites" (cần AGP 9.5 trở lên). Vì vậy bài này chỉ cho bạn hình dạng, không cài vào project; trước khi dùng hãy đọc <a href="https://developer.android.com/studio/preview/compose-screenshot-testing">trang hướng dẫn hiện hành</a>. Ý tưởng cốt lõi không đổi:</p>
+<div class="code"><div class="file">Hình dạng một screenshot test (chưa cài trong project)</div><pre><code>
+@PreviewTest
+@Preview(showBackground = true, fontScale = 1.5f)
+@Composable
+fun CitySearchErrorPreview() {
+    MyApplicationTheme {
+        CitySearchScreen("", CitySearchUiState.Error, {}, {}, {})
+    }
+}
+</code></pre></div>
+<p>Quy trình hai lệnh: một task tạo ảnh mẫu (bạn xem và commit), một task so ảnh trong CI. Ảnh phụ thuộc bộ render và font, nên hãy tạo và so trên cùng một môi trường, và giữ số lượng ít: vài trạng thái quan trọng, chữ to, giao diện tối.</p>
+
+<h3>Coverage: đo phần chưa được chạy tới</h3>
+<p><b>Coverage</b> (độ phủ) cho biết dòng và nhánh nào đã được thực thi khi chạy test. Công cụ phổ biến: <b>JaCoCo</b> (AGP hỗ trợ sẵn) và <b>Kover</b> của JetBrains (hiểu cấu trúc Kotlin tốt hơn). Android Studio cũng có "Run with Coverage". Với AGP, bật cho local test bằng một cờ (đoạn này chưa có trong build file của project; lệnh dưới đã chạy thử trên một bản sao):</p>
+<div class="code"><div class="file">app/build.gradle.kts</div><pre><code>
+android {
+    buildTypes {
+        debug {
+            enableUnitTestCoverage = true      // instrumented test: enableAndroidTestCoverage
+        }
+    }
+}
+</code></pre></div>
+<div class="code terminal"><div class="file">Terminal</div><pre><code>
+./gradlew :app:createDebugUnitTestCoverageReport   # HTML: app/build/reports/coverage/test/debug/index.html
+</code></pre></div>
+<p>Đọc con số cho đúng: dòng <i>chưa</i> phủ là thông tin chắc chắn (chưa test nào chạy tới), dòng đã phủ thì không (chạy tới chưa chắc đã được assert). Dùng report để tìm nhánh <code>catch</code>, nhánh rỗng bị quên. Đặt chỉ tiêu "90%" thường sinh ra test không có assert. Loại code sinh tự động (Hilt, Room) và code giao diện thuần khỏi phép đo để con số có nghĩa.</p>
+
+<h3>Flaky test: nguyên nhân và cách tránh</h3>
+<p>Test flaky là test có đầu vào ẩn: thời gian, thứ tự chạy, mạng, dữ liệu còn sót, tốc độ máy. Nguyên nhân số một là chờ bằng thời gian cố định. <code>Thread.sleep(600)</code> là một lời đoán; máy bạn đoán đúng, máy CI đang bận thì sai. Ngủ lâu hơn chỉ đổi đỏ thường xuyên thành đỏ hiếm và bộ test chậm. Demo <code>0305-flaky-lab</code> mô phỏng mười lần chạy với seed cố định để bạn thấy điều đó bằng số.</p>
+<figure class="diagram">
+<svg viewBox="0 0 740 230" width="740" role="img" aria-label="Ngủ cố định: kiểm tra ở một mốc, công việc xong muộn hơn thì đỏ. Chờ điều kiện: hỏi nhiều lần tới khi xong hoặc quá hạn">
+<defs><marker id="f5-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8a93a6"/></marker></defs>
+<g font-family="sans-serif" font-size="13">
+<text x="10" y="25" fill="currentColor" font-weight="700">Ngủ cố định</text>
+<rect x="30" y="40" width="340" height="28" rx="6" fill="#eef0f4" stroke="#8a93a6" stroke-width="2"/>
+<text x="200" y="59" text-anchor="middle" fill="#1d2330">sleep</text>
+<rect x="30" y="75" width="470" height="28" rx="6" fill="#f6d5d0" stroke="#c0392b" stroke-width="2"/>
+<text x="265" y="94" text-anchor="middle" fill="#1d2330">công việc (máy chậm)</text>
+<line x1="370" y1="30" x2="370" y2="110" stroke="#c0392b" stroke-width="2" stroke-dasharray="5 4"/>
+<text x="380" y="35" fill="currentColor">assert ở đây: đỏ</text>
+<text x="10" y="140" fill="currentColor" font-weight="700">Chờ điều kiện</text>
+<rect x="30" y="155" width="470" height="28" rx="6" fill="#cfe9dc" stroke="#2e7d5b" stroke-width="2"/>
+<text x="265" y="174" text-anchor="middle" fill="#1d2330">công việc (máy chậm)</text>
+<g stroke="#8a93a6" stroke-width="2"><path d="M90,212 L90,188" marker-end="url(#f5-a)"/><path d="M190,212 L190,188" marker-end="url(#f5-a)"/><path d="M290,212 L290,188" marker-end="url(#f5-a)"/><path d="M390,212 L390,188" marker-end="url(#f5-a)"/><path d="M505,212 L505,188" marker-end="url(#f5-a)"/></g>
+<text x="520" y="174" fill="currentColor">xong → assert ngay: xanh</text>
+<text x="520" y="208" fill="currentColor">hỏi: xong chưa?</text>
+<line x1="700" y1="150" x2="700" y2="190" stroke="#b7791f" stroke-width="3"/>
+<text x="700" y="140" text-anchor="middle" fill="currentColor">timeout</text>
+</g>
+</svg>
+<figcaption><b>Hình 5.</b> Chờ điều kiện vừa nhanh trên máy nhanh vừa đúng trên máy chậm; timeout chỉ để test không treo.</figcaption>
+</figure>
+<table>
+<tr><th>Đầu vào ẩn</th><th>Cách loại</th></tr>
+<tr><td>Thời gian, <code>sleep</code></td><td>Đồng hồ ảo; <code>waitUntil</code>; đưa <code>Clock</code> vào qua constructor</td></tr>
+<tr><td>Dispatcher thật (<code>Dispatchers.IO</code>)</td><td>Tiêm dispatcher, test đưa TestDispatcher (bài 2.2)</td></tr>
+<tr><td>Mạng thật</td><td>Fake hoặc MockWebServer</td></tr>
+<tr><td>Dữ liệu test trước để lại (database, DataStore, singleton)</td><td>Database trong RAM, file tạm, tạo mới trong <code>@Before</code></td></tr>
+<tr><td>Ngẫu nhiên, ngày giờ, locale</td><td>Seed cố định, truyền vào làm tham số</td></tr>
+<tr><td>Animation hệ thống trên thiết bị (ảnh hưởng Espresso)</td><td>Tắt trong Developer options, hoặc <code>testOptions { animationsDisabled = true }</code></td></tr>
+</table>
+<p>Khi gặp test flaky, đừng thêm retry vào CI như giải pháp cuối. Chạy nó lặp lại để tái hiện, tìm đầu vào ẩn. Nếu chưa sửa được ngay, đánh dấu <code>@Ignore</code> kèm lý do và ticket còn hơn để nó dạy cả nhóm rằng đỏ là chuyện bình thường. Đôi khi flaky là lỗi thật của app: race condition mà người dùng cũng gặp.</p>
+
+<h2>3. Chạy thử</h2>
+<div class="phones">
+<figure class="phone-wrap"><div class="phone"><img src="../assets/img/0305-city-search.png" alt="Màn hình tìm thành phố với ô nhập và danh sách sáu thành phố, Đà Nẵng đã được đánh dấu yêu thích"></div><figcaption><b>Hình 6.</b> <code>0305-city-search</code>: màn hình được test trong bài.</figcaption></figure>
+<figure class="phone-wrap"><div class="phone"><img src="../assets/img/0305-flaky-lab.png" alt="Màn hình mô phỏng mười lần chạy test, so số lần xanh của cách ngủ cố định và chờ điều kiện"></div><figcaption><b>Hình 7.</b> <code>0305-flaky-lab</code>: cùng code, sleep 600 ms, không phải lần nào cũng xanh.</figcaption></figure>
+</div>
+<figure class="phone-wrap"><div class="phone"><video src="../assets/video/0305-city-search.mp4" controls muted loop playsinline></video></div><figcaption><b>Hình 8.</b> Gõ, chờ, có kết quả; đánh dấu yêu thích; gõ "loi" để xem nhánh lỗi và nút thử lại.</figcaption></figure>
+<p>Mở <code>0305-city-search</code> và gõ nhanh "Hue": vòng quay chỉ xuất hiện sau khi bạn ngừng tay. Đó là debounce mà <code>typing_searchesOnlyAfterUserPauses</code> kiểm tra trong vài mili-giây.</p>
+<p><b>Thí nghiệm 1: phá debounce.</b> Đổi <code>SEARCH_DEBOUNCE_MILLIS</code> trong vế <code>debounce</code> thành <code>0L</code> rồi chạy unit test. Test debounce đỏ vì sổ <code>searchedQueries</code> có thêm "H" và "Hu". Trên emulator bạn khó nhận ra khác biệt, test thì thấy ngay.</p>
+<p><b>Thí nghiệm 2: bỏ người nghe.</b> Xóa dòng <code>collectState(viewModel)</code> trong <code>failure_showsError_thenRetrySucceeds</code>: test đỏ với <code>expected:&lt;Error&gt; but was:&lt;Loading&gt;</code>. Không ai collect nên không có gì chạy.</p>
+<p><b>Thí nghiệm 3: flaky lab.</b> Mở <code>0305-flaky-lab</code>, chọn lần lượt <i>sleep 300</i>, <i>sleep 1000</i> và bật <i>Máy CI chậm gấp đôi</i>. Để ý không có con số sleep nào vừa nhanh vừa an toàn trên cả hai máy, còn cột chờ điều kiện không đổi.</p>
+<p>Chạy <code>CitySearchScreenTest</code> rồi xem cây semantics đã in: <code>adb logcat -d -s Lesson0305Tree</code>. Bạn sẽ thấy node có <code>Tag: 'city-row-4'</code>, dòng <code>Text = '[Huế, Việt Nam]'</code> và ghi chú rằng node đã gộp con.</p>
+
+<h2>4. Lỗi thường gặp</h2>
+<details class="error"><summary><code>ClassCastException</code> hoặc <code>expected:&lt;Empty(query=)&gt; but was:&lt;Loading&gt;</code> dù đã <code>advanceUntilIdle()</code></summary>
+<p><code>stateIn(WhileSubscribed)</code> và không ai collect. Collect trong <code>backgroundScope</code> (hoặc dùng Turbine) trước khi đọc <code>.value</code>.</p></details>
+<details class="error"><summary><code>UncompletedCoroutinesError: After waiting for 1m, the test body did not run to completion</code></summary>
+<p>Một coroutine không bao giờ kết thúc (thường là <code>collect</code> một <code>StateFlow</code>) được <code>launch</code> thẳng trong scope của <code>runTest</code>. Chuyển sang <code>backgroundScope.launch</code>.</p></details>
+<details class="error"><summary><code>IllegalStateException: Detected use of different schedulers</code></summary>
+<p>Bạn tạo <code>StandardTestDispatcher(TestCoroutineScheduler())</code> hoặc một dispatcher thành property khởi tạo <i>trước</i> khi rule đặt Main. Dùng <code>StandardTestDispatcher(testScheduler)</code> bên trong <code>runTest</code>, hoặc khai rule trước các property khác.</p></details>
+<details class="error"><summary><code>TurbineAssertionError: Unconsumed events found: - Item(…)</code></summary>
+<p>Flow phát nhiều giá trị hơn số lần bạn <code>awaitItem()</code>. Turbine cố ý đỏ để bạn không bỏ sót. Đọc nốt, hoặc nếu phần còn lại không quan trọng thì gọi <code>cancelAndIgnoreRemainingEvents()</code> một cách có chủ ý.</p></details>
+<details class="error"><summary><code>MockKException: no answer found for …favoriteChanged(1, true)</code></summary>
+<p>Mock nghiêm khắc bị gọi hàm chưa khai báo. Khai <code>every { … } just Runs</code> (hoặc <code>coEvery</code> cho <code>suspend</code>), hay tạo mock với <code>relaxUnitFun = true</code>.</p></details>
+<details class="error"><summary><code>Reason: Expected exactly '1' node but could not find any … However, the unmerged tree contains '1' node that matches</code></summary>
+<p>Node đã bị gộp vào cha. Tìm ở cha, hoặc thêm <code>useUnmergedTree = true</code>. Biến thể <code>but found '2' nodes</code> là finder chưa đủ riêng: kết hợp matcher (<code>hasText("Huế") and hasClickAction()</code>) hoặc dùng tag.</p></details>
+<details class="error"><summary><code>No compose hierarchies found in the app</code></summary>
+<p>Chưa gọi <code>setContent</code>; hoặc dùng <code>createAndroidComposeRule</code> cho Activity không đặt nội dung Compose; hoặc Activity không hiện lên được (màn hình thiết bị đang khóa). Cũng gặp khi thiếu <code>ui-test-manifest</code> (khi đó thông báo là không tìm được Activity).</p></details>
+<details class="error"><summary><code>ComposeTimeoutException: … still not satisfied after 5000 ms</code></summary>
+<p>Điều kiện không bao giờ đúng. In cây (<code>onRoot().printToLog("T")</code>) để xem màn hình đang ở trạng thái nào; hay gặp: chữ sai dấu, node nằm ngoài vùng đã compose của <code>LazyColumn</code>.</p></details>
+
+<h2>5. Bài tập</h2>
+<div class="exercise"><div class="lv">Dễ</div><p>Viết UI test cho trạng thái rỗng: <code>Empty("zzz")</code> phải hiện câu có chữ "zzz" và không có danh sách. <b>Kiểm tra:</b> xanh; đổi câu chữ trong screen cho mất <code>state.query</code> thì đỏ.</p>
+<details><summary>Gợi ý</summary><p><code>onNodeWithText(…, substring = true)</code> và <code>assertDoesNotExist()</code>.</p></details>
+<details><summary>Lời giải</summary>
+<div class="code"><pre><code>
+@Test
+fun empty_mentionsQuery() {
+    show(CitySearchUiState.Empty("zzz"))
+
+    composeRule.onNodeWithText("zzz", substring = true).assertIsDisplayed()
+    composeRule.onNodeWithTag(CitySearchTags.LIST).assertDoesNotExist()
+}
+</code></pre></div></details></div>
+<div class="exercise"><div class="lv">Trung bình</div><p>Chứng minh <code>flatMapLatest</code> hủy lần tìm cũ: đặt <code>latencyMillis = 1_000</code>, tìm "Hà", trong lúc đang chờ thì đổi thành "Tok". Kết quả của "Hà" không bao giờ được hiện. <b>Kiểm tra:</b> đổi <code>flatMapLatest</code> thành <code>flatMapConcat</code> thì test đỏ.</p>
+<details><summary>Gợi ý</summary><p>Dùng Turbine, hoặc ghi mọi giá trị của <code>uiState</code> vào một list trong <code>backgroundScope</code>.</p></details>
+<details><summary>Lời giải</summary>
+<div class="code"><pre><code>
+@Test
+fun newQuery_cancelsOldSearch() = runTest {
+    repository.latencyMillis = 1_000
+    val viewModel = createViewModel()
+    val seen = mutableListOf&lt;CitySearchUiState&gt;()
+    backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+        viewModel.uiState.collect { seen += it }
+    }
+    advanceUntilIdle()
+    seen.clear()
+
+    viewModel.onQueryChange("Hà")
+    advanceTimeBy(SEARCH_DEBOUNCE_MILLIS + 100) // đang tìm "Hà"
+    viewModel.onQueryChange("Tok")
+    advanceUntilIdle()
+
+    val shown = seen.filterIsInstance&lt;CitySearchUiState.Content&gt;()
+        .map { content -> content.rows.map { it.city.name } }
+    assertEquals(listOf(listOf("Tokyo")), shown)
+}
+</code></pre></div></details></div>
+<div class="exercise"><div class="lv">Khó</div><p>Thêm yêu cầu "lỗi mạng thì tự thử lại một lần sau 2 giây rồi mới báo lỗi". Làm TDD: viết test trước (lần đầu lỗi, lần hai được thì không bao giờ thấy <code>Error</code>; cả hai lần lỗi thì <code>Error</code> xuất hiện sau đúng khoảng chờ). <b>Kiểm tra:</b> thời gian đo bằng <code>currentTime</code>, test chạy không chờ thật.</p>
+<details><summary>Gợi ý</summary><p>Fake cần "lỗi n lần đầu" (<code>var failuresLeft</code>). Trong <code>flow { }</code> bọc lần gọi đầu bằng <code>try</code>, bắt <code>IOException</code> thì <code>delay(2_000)</code> rồi gọi lại.</p></details>
+<details><summary>Lời giải</summary>
+<div class="code"><pre><code>
+// Fake
+var failuresLeft = 0
+// trong search(), sau delay: if (failuresLeft > 0) { failuresLeft--; throw IOException("fake") }
+
+// ViewModel
+private suspend fun searchWithOneRetry(text: String): List&lt;City&gt; = try {
+    repository.search(text)
+} catch (e: IOException) {
+    delay(2_000)
+    repository.search(text) // lỗi lần hai thì để catch bên ngoài xử lý
+}
+
+// Test
+@Test
+fun twoFailures_showErrorAfterRetryDelay() = runTest {
+    repository.failuresLeft = 2
+    val viewModel = createViewModel()
+    collectState(viewModel)
+
+    advanceUntilIdle()
+
+    assertEquals(CitySearchUiState.Error, viewModel.uiState.value)
+    assertEquals(2_000 + 2 * repository.latencyMillis, currentTime)
+}
+
+@Test
+fun oneFailure_isHidden() = runTest {
+    repository.failuresLeft = 1
+    val viewModel = createViewModel()
+    collectState(viewModel)
+
+    advanceUntilIdle()
+
+    assertTrue(viewModel.uiState.value is CitySearchUiState.Content)
+}
+</code></pre></div></details></div>
+
+<h2>6. Tự kiểm tra</h2>
+<ul class="checklist">
+<li><label><input type="checkbox"> Tôi nói được mỗi loại test của mình thay thế cái gì, và vì thế không chứng minh được gì.</label></li>
+<li><label><input type="checkbox"> Tôi giải thích được vì sao mặc định chọn fake, và nêu được một trường hợp mock đúng hơn.</label></li>
+<li><label><input type="checkbox"> Tôi phân biệt được Standard và Unconfined, và biết khi nào cần <code>backgroundScope</code>.</label></li>
+<li><label><input type="checkbox"> Tôi test được debounce mà không chờ thật.</label></li>
+<li><label><input type="checkbox"> Tôi viết được UI test Compose và xử lý được cây merged/unmerged.</label></li>
+<li><label><input type="checkbox"> Tôi biết khi nào test tự đồng bộ, khi nào phải <code>waitUntil</code>.</label></li>
+<li><label><input type="checkbox"> Tôi mô tả được cách thay module Hilt trong test.</label></li>
+<li><label><input type="checkbox"> Tôi chỉ ra được đầu vào ẩn của một test flaky.</label></li>
+</ul>
+
+<div class="pager" id="pager"></div>
+</main>
+<script src="../assets/course.js"></script>
+</body>
+</html>

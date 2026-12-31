@@ -1,0 +1,407 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bài 4.6 · Kotlin Multiplatform — Khóa học Android</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body data-root="../" data-lesson="0406">
+<nav class="sidebar" id="sidebar"></nav>
+<main>
+<div class="breadcrumb">Phần 4 · Chuyên sâu › Bài 6</div>
+<h1>Kotlin Multiplatform</h1>
+<p class="lead">Viết logic một lần cho Android và iOS: cơ chế, cấu trúc project, thư viện dùng được, và khi nào không nên.</p>
+<div class="meta"><span class="tag level-3">Chuyên sâu</span><span class="tag">⏱ 150 phút</span></div>
+
+<div class="goals"><h3>🎯 Sau bài này bạn sẽ</h3><ul>
+<li>Giải thích được source set nào được biên dịch cho nền tảng nào, và vì sao <code>commonMain</code> không thấy <code>java.*</code>.</li>
+<li>Chọn được giữa interface và <code>expect</code>/<code>actual</code> cho phần phụ thuộc nền tảng.</li>
+<li>Đọc được file Gradle của một module KMP theo cách cấu hình của AGP 9.</li>
+<li>Chọn được thư viện multiplatform cho mạng, JSON, database, cấu hình.</li>
+<li>Đưa ra được lý do nên hoặc không nên dùng KMP cho một dự án cụ thể.</li>
+</ul></div>
+
+<div class="callout warn"><span class="title">⚠️ Phạm vi của bài</span>Project khóa học chỉ có một module Android; thêm module KMP sẽ đổi cấu hình build của cả khóa. Vì vậy code Gradle và code iOS trong bài là <b>mẫu viết tay, không được biên dịch trong project này</b>. Phần chạy thật là demo nhỏ về logic Kotlin thuần và test của nó. Công cụ quanh KMP đổi nhanh, hãy đối chiếu với tài liệu chính thức khi bạn làm thật.</div>
+
+<h2>1. Khái niệm</h2>
+
+<h3>Vấn đề: cùng một luật viết hai lần</h3>
+<p>Một công ty có app Android và app iOS cùng hiển thị giỏ hàng. Luật giảm giá, cách làm tròn tiền, điều kiện một đơn hợp lệ, cách thử lại khi mạng lỗi: tất cả được hai đội viết hai lần, bằng hai ngôn ngữ. Tới ngày luật đổi, một bên sửa trước, bên kia sửa sau và hiểu hơi khác. Khách nhìn thấy hai mức giá.</p>
+<p><b>Kotlin Multiplatform</b> (KMP) cho phép viết phần đó một lần bằng Kotlin rồi biên dịch ra định dạng mỗi nền tảng hiểu được: bytecode JVM cho Android, mã máy và một framework cho iOS (nhờ <b>Kotlin/Native</b>), JavaScript hoặc WebAssembly cho web. Không có máy ảo trung gian nào phải cài thêm trên iPhone: với app iOS, module chung trông như một thư viện bình thường.</p>
+<p>Điểm quan trọng: KMP <b>không bắt buộc chia sẻ giao diện</b>. Bạn chọn mức chia sẻ, từ một file kiểm tra dữ liệu đầu vào cho tới gần như toàn bộ app. Google hỗ trợ chính thức KMP cho việc chia sẻ logic nghiệp vụ giữa Android và iOS, và nhiều thư viện Jetpack đã chạy được trên cả hai.</p>
+<figure class="diagram">
+<svg viewBox="0 0 700 250" width="700" role="img" aria-label="Ba mức chia sẻ code: chỉ logic, thêm tầng dữ liệu, thêm cả giao diện">
+<g font-family="sans-serif" font-size="13" text-anchor="middle">
+<text x="120" y="22" font-size="15" fill="currentColor">Chỉ luật</text>
+<text x="350" y="22" font-size="15" fill="currentColor">Luật và dữ liệu</text>
+<text x="580" y="22" font-size="15" fill="currentColor">Cả giao diện (CMP)</text>
+<rect x="30" y="36" width="180" height="50" rx="6" fill="#eef0f4" stroke="#8a93a6"/><text x="120" y="66" fill="#1d2330">UI riêng từng bên</text>
+<rect x="30" y="92" width="180" height="50" rx="6" fill="#eef0f4" stroke="#8a93a6"/><text x="120" y="122" fill="#1d2330">Dữ liệu riêng</text>
+<rect x="30" y="148" width="180" height="50" rx="6" fill="#cfe9dc" stroke="#2e7d5b" stroke-width="2"/><text x="120" y="178" fill="#1d2330">Luật: chung</text>
+<rect x="260" y="36" width="180" height="50" rx="6" fill="#eef0f4" stroke="#8a93a6"/><text x="350" y="66" fill="#1d2330">UI riêng từng bên</text>
+<rect x="260" y="92" width="180" height="50" rx="6" fill="#cfe9dc" stroke="#2e7d5b" stroke-width="2"/><text x="350" y="122" fill="#1d2330">Dữ liệu: chung</text>
+<rect x="260" y="148" width="180" height="50" rx="6" fill="#cfe9dc" stroke="#2e7d5b" stroke-width="2"/><text x="350" y="178" fill="#1d2330">Luật: chung</text>
+<rect x="490" y="36" width="180" height="50" rx="6" fill="#cfe9dc" stroke="#2e7d5b" stroke-width="2"/><text x="580" y="66" fill="#1d2330">Compose: chung</text>
+<rect x="490" y="92" width="180" height="50" rx="6" fill="#cfe9dc" stroke="#2e7d5b" stroke-width="2"/><text x="580" y="122" fill="#1d2330">Dữ liệu: chung</text>
+<rect x="490" y="148" width="180" height="50" rx="6" fill="#cfe9dc" stroke="#2e7d5b" stroke-width="2"/><text x="580" y="178" fill="#1d2330">Luật: chung</text>
+<text x="350" y="230" font-size="12" fill="#8a93a6">chia sẻ nhiều hơn: ít code trùng hơn, nhưng phụ thuộc vào công cụ chung nhiều hơn</text>
+</g>
+</svg>
+<figcaption><b>Hình 1.</b> Mức chia sẻ là quyết định theo từng tầng. Bắt đầu từ cột trái rồi tiến dần là con đường ít rủi ro.</figcaption>
+</figure>
+
+<h3>Target và source set</h3>
+<p><b>Target</b> là một đích biên dịch: Android, iOS trên máy thật (<code>iosArm64</code>), iOS trên simulator của Mac chip Apple (<code>iosSimulatorArm64</code>), JVM, v.v. <b>Source set</b> là một thư mục code kèm dependency riêng, được biên dịch vào một nhóm target xác định. <code>commonMain</code> vào mọi target. <code>androidMain</code> chỉ vào Android. <code>iosMain</code> là source set trung gian, vào tất cả target iOS. Test cũng chia tương tự: <code>commonTest</code>, v.v.</p>
+<p>Từ đó suy ra luật quan trọng nhất. Trình biên dịch kiểm <code>commonMain</code> sao cho nó chạy được ở <i>mọi</i> target. <code>java.text.NumberFormat</code> không tồn tại trên iOS, nên trong <code>commonMain</code> nó đơn giản là không import được, cho dù bạn đang chỉ định build Android hôm nay. <code>android.content.Context</code> cũng vậy. Ngược lại, <code>androidMain</code> được thấy mọi thứ trong <code>commonMain</code> cộng thêm SDK Android. Chiều nhìn chỉ đi một hướng: code chung không biết code riêng tồn tại, giống dependency rule ở bài 3.1.</p>
+<figure class="diagram">
+<svg viewBox="0 0 700 270" width="700" role="img" aria-label="Cây source set: commonMain ở gốc, androidMain và iosMain bên dưới, iosMain chia tiếp thành hai target iOS">
+<defs><marker id="f2-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8a93a6"/></marker></defs>
+<g font-family="sans-serif" font-size="13" text-anchor="middle">
+<rect x="240" y="14" width="220" height="50" rx="8" fill="#cfe9dc" stroke="#2e7d5b" stroke-width="2"/><text x="350" y="36" fill="#1d2330">commonMain</text><text x="350" y="55" font-size="12" fill="#1d2330">Kotlin, thư viện KMP</text>
+<line x1="170" y1="120" x2="290" y2="66" stroke="#8a93a6" stroke-width="2" marker-end="url(#f2-a)"/>
+<line x1="510" y1="120" x2="410" y2="66" stroke="#8a93a6" stroke-width="2" marker-end="url(#f2-a)"/>
+<rect x="60" y="122" width="220" height="50" rx="8" fill="#d6e4fb" stroke="#2f6fd6" stroke-width="2"/><text x="170" y="144" fill="#1d2330">androidMain</text><text x="170" y="163" font-size="12" fill="#1d2330">+ Android SDK, AndroidX</text>
+<rect x="420" y="122" width="220" height="50" rx="8" fill="#f8e6c4" stroke="#b7791f" stroke-width="2"/><text x="530" y="144" fill="#1d2330">iosMain</text><text x="530" y="163" font-size="12" fill="#1d2330">+ platform.Foundation…</text>
+<line x1="440" y1="220" x2="500" y2="174" stroke="#8a93a6" stroke-width="2" marker-end="url(#f2-a)"/>
+<line x1="620" y1="220" x2="560" y2="174" stroke="#8a93a6" stroke-width="2" marker-end="url(#f2-a)"/>
+<rect x="360" y="222" width="150" height="36" rx="8" fill="#eef0f4" stroke="#8a93a6"/><text x="435" y="245" fill="#1d2330">iosArm64Main</text>
+<rect x="520" y="222" width="170" height="36" rx="8" fill="#eef0f4" stroke="#8a93a6"/><text x="605" y="245" fill="#1d2330">iosSimulatorArm64Main</text>
+<text x="180" y="235" font-size="12" fill="#8a93a6">mũi tên: “nhìn thấy được”</text>
+</g>
+</svg>
+<figcaption><b>Hình 2.</b> Source set ở dưới thấy source set ở trên, không bao giờ ngược lại.</figcaption>
+</figure>
+
+<h3>Phần phụ thuộc nền tảng: interface trước, expect/actual sau</h3>
+<p>Logic chung vẫn có lúc cần thứ chỉ nền tảng biết: đường dẫn file, tên hệ điều hành, kho khóa bảo mật, trạng thái mạng. Có hai cách.</p>
+<p><b>Cách một: interface và truyền vào.</b> <code>commonMain</code> khai báo interface, mỗi nền tảng viết class, rồi tiêm vào lúc khởi động. Đây chính là dependency inversion bạn đã dùng cho repository. Ưu điểm: thay được bằng bản giả khi test, một nền tảng có thể có nhiều cài đặt. Tài liệu Kotlin khuyên dùng cấu trúc ngôn ngữ thường này bất cứ khi nào đủ.</p>
+<p><b>Cách hai: <code>expect</code>/<code>actual</code>.</b> <code>commonMain</code> viết khai báo <code>expect</code> (có chữ ký, không có thân). Mỗi target phải cung cấp đúng một <code>actual</code> cùng tên, cùng package; thiếu một cái là không biên dịch được. Đó là liên kết lúc <i>biên dịch</i>, không có đăng ký hay tra cứu lúc chạy. Hàm và property <code>expect</code> đã ổn định; <code>expect class</code> vẫn ở trạng thái <b>Beta</b>, trình biên dịch cảnh báo trừ khi bạn thêm cờ <code>-Xexpect-actual-classes</code>.</p>
+<div class="code"><div class="file">commonMain/kotlin/demo/Platform.kt (mẫu)</div><pre><code>
+package demo
+
+expect fun randomUuid(): String
+
+fun newExpenseId(): String = "exp-" + randomUuid()
+</code></pre></div>
+<div class="code"><div class="file">androidMain/kotlin/demo/Platform.android.kt (mẫu)</div><pre><code>
+package demo
+
+actual fun randomUuid(): String = java.util.UUID.randomUUID().toString()
+</code></pre></div>
+<div class="code"><div class="file">iosMain/kotlin/demo/Platform.ios.kt (mẫu)</div><pre><code>
+package demo
+
+import platform.Foundation.NSUUID
+
+actual fun randomUuid(): String = NSUUID().UUIDString()
+</code></pre></div>
+<p>(Kotlin mới có sẵn <code>kotlin.uuid.Uuid</code> dùng được ngay trong code chung, nên ví dụ này chỉ để thấy cơ chế. Trước khi viết <code>expect</code>, hãy tìm xem thư viện chuẩn hoặc một thư viện KMP đã làm hộ chưa.)</p>
+<figure class="diagram">
+<svg viewBox="0 0 700 220" width="700" role="img" aria-label="Trình biên dịch ghép khai báo expect với actual tương ứng của từng target">
+<defs><marker id="f3-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8a93a6"/></marker></defs>
+<g font-family="sans-serif" font-size="13" text-anchor="middle">
+<rect x="20" y="80" width="200" height="60" rx="8" fill="#cfe9dc" stroke="#2e7d5b" stroke-width="2"/><text x="120" y="106" fill="#1d2330">expect fun</text><text x="120" y="127" fill="#1d2330">randomUuid(): String</text>
+<line x1="220" y1="95" x2="330" y2="50" stroke="#8a93a6" stroke-width="2" marker-end="url(#f3-a)"/>
+<line x1="220" y1="125" x2="330" y2="170" stroke="#8a93a6" stroke-width="2" marker-end="url(#f3-a)"/>
+<rect x="332" y="22" width="170" height="54" rx="8" fill="#d6e4fb" stroke="#2f6fd6" stroke-width="2"/><text x="417" y="46" fill="#1d2330">biên dịch Android</text><text x="417" y="66" font-size="12" fill="#1d2330">common + actual (JVM)</text>
+<rect x="332" y="144" width="170" height="54" rx="8" fill="#f8e6c4" stroke="#b7791f" stroke-width="2"/><text x="417" y="168" fill="#1d2330">biên dịch iOS</text><text x="417" y="188" font-size="12" fill="#1d2330">common + actual (Native)</text>
+<line x1="502" y1="49" x2="560" y2="49" stroke="#8a93a6" stroke-width="2" marker-end="url(#f3-a)"/>
+<line x1="502" y1="171" x2="560" y2="171" stroke="#8a93a6" stroke-width="2" marker-end="url(#f3-a)"/>
+<rect x="562" y="28" width="118" height="42" rx="8" fill="#eef0f4" stroke="#8a93a6"/><text x="621" y="54" fill="#1d2330">AAR</text>
+<rect x="562" y="150" width="118" height="42" rx="8" fill="#eef0f4" stroke="#8a93a6"/><text x="621" y="176" fill="#1d2330">framework</text>
+</g>
+</svg>
+<figcaption><b>Hình 3.</b> Mỗi target được biên dịch riêng và tự ghép <code>actual</code> của mình; thiếu <code>actual</code> là lỗi build của đúng target đó.</figcaption>
+</figure>
+
+<h3>Cấu trúc project và Gradle</h3>
+<p>Cấu trúc khuyến nghị tách rõ “code dùng chung” và “điểm vào của từng nền tảng”:</p>
+<div class="code terminal"><div class="file">Cây thư mục (mẫu)</div><pre><code>
+my-app/
+  shared/                 module KMP
+    build.gradle.kts
+    src/commonMain/kotlin/
+    src/commonTest/kotlin/
+    src/androidMain/kotlin/
+    src/iosMain/kotlin/
+  androidApp/             com.android.application, phụ thuộc :shared
+  iosApp/                 project Xcode, nhúng framework từ :shared
+</code></pre></div>
+<p>Cách cấu hình target Android đã đổi, và đây là chỗ bài viết cũ trên mạng sai nhiều nhất. Trước AGP 9, module KMP áp dụng <code>com.android.library</code> (hoặc application), có khối <code>android { }</code> ở cấp cao nhất và khai <code>androidTarget()</code> trong <code>kotlin { }</code>. Từ <b>AGP 9</b>, plugin KMP không còn đi chung với hai plugin đó (trừ khi bật lại API cũ đã deprecated, dự kiến bị gỡ ở AGP 10). Thay vào đó là plugin <code>com.android.kotlin.multiplatform.library</code>, cấu hình Android nằm <i>bên trong</i> <code>kotlin { }</code>.</p>
+<div class="code"><div class="file">shared/build.gradle.kts (mẫu, AGP 9)</div><pre><code>
+plugins {
+    alias(libs.plugins.kotlin.multiplatform)
+    alias(libs.plugins.android.kotlin.multiplatform.library)
+    alias(libs.plugins.kotlin.serialization)
+}
+
+kotlin {
+    android {
+        namespace = "com.example.shared"
+        compileSdk = 37
+        minSdk = 24
+    }
+
+    listOf(iosArm64(), iosSimulatorArm64()).forEach { target ->
+        target.binaries.framework {
+            baseName = "Shared"
+            isStatic = true
+        }
+    }
+
+    sourceSets {
+        commonMain.dependencies {
+            implementation(libs.kotlinx.coroutines.core)
+            implementation(libs.kotlinx.serialization.json)
+            implementation(libs.ktor.client.core)
+        }
+        commonTest.dependencies { implementation(kotlin("test")) }
+        androidMain.dependencies { implementation(libs.ktor.client.okhttp) }
+        iosMain.dependencies { implementation(libs.ktor.client.darwin) }
+    }
+}
+</code></pre></div>
+<p>Về độ chắc chắn: tên khối <code>android { }</code> khớp với <a href="https://developer.android.com/kotlin/multiplatform/plugin">tài liệu plugin Android-KMP</a> hiện hành, và thư viện <code>gradle-api</code> 9.5.3 mà project này dùng đánh dấu khối tên cũ <code>androidLibrary { }</code> là deprecated, bảo dùng <code>android</code>. Nhiều hướng dẫn (kể cả một số trang của JetBrains lúc viết bài) vẫn ghi <code>androidLibrary</code>; nó còn chạy nhưng sẽ cảnh báo. File mẫu ở trên chưa được build trong project này, và số phiên bản thư viện trong version catalog bạn tự điền theo bản ổn định lúc làm.</p>
+<div class="callout info"><span class="title">💡 Khác biệt cần nhớ</span>Plugin mới chỉ có <b>một variant</b>: không build type, không product flavor, không <code>BuildConfig</code>. Test trên Android cũng <b>tắt mặc định</b>, phải bật trong khối <code>android { }</code>. Cần flavor thì đặt chúng ở module app.</div>
+
+<h3>Thư viện multiplatform</h3>
+<p>Code chung chỉ dùng được thư viện có phát hành bản KMP cho đủ target của bạn. Những cái hay gặp:</p>
+<table>
+<tr><th>Việc</th><th>Chỉ Android (đã học)</th><th>Dùng được trong commonMain</th></tr>
+<tr><td>HTTP</td><td>Retrofit, OkHttp</td><td>Ktor Client (engine OkHttp cho Android, Darwin cho iOS)</td></tr>
+<tr><td>JSON</td><td></td><td>kotlinx-serialization (project đang dùng)</td></tr>
+<tr><td>Bất đồng bộ</td><td></td><td>kotlinx-coroutines, Flow</td></tr>
+<tr><td>Database</td><td>Room kiểu cũ dựa trên SupportSQLite</td><td>Room KMP (từ 2.7; dòng Room 3 với package <code>androidx.room3</code>), hoặc SQLDelight</td></tr>
+<tr><td>Cấu hình</td><td></td><td>DataStore (bản KMP)</td></tr>
+<tr><td>DI</td><td>Hilt</td><td>Koin, hoặc tự ghép bằng constructor</td></tr>
+<tr><td>Thời gian</td><td><code>java.time</code></td><td><code>kotlin.time</code>, kotlinx-datetime</td></tr>
+</table>
+<p><b>SQLDelight</b> đi theo hướng “viết SQL trước”: bạn viết file <code>.sq</code>, nó sinh API Kotlin có kiểu. <b>Room KMP</b> giữ annotation quen thuộc ở bài 2.4, nhưng DAO trong code chung phải là <code>suspend</code> hoặc trả <code>Flow</code>, và phần tạo database (đường dẫn file) viết riêng từng nền tảng. Hilt không chạy được trong code chung: nó gắn với các class Android. Nếu app Android của bạn đang dùng Hilt, hãy để class trong module chung nhận phụ thuộc qua constructor bình thường, rồi viết <code>@Provides</code> ở module app.</p>
+
+<h3>Compose Multiplatform và chuyện giao diện</h3>
+<p><b>Compose Multiplatform</b> (CMP) của JetBrains đem mô hình Compose bạn đã học sang iOS, desktop và web. Trên Android nó dùng chính các artifact Jetpack Compose. Đổi lại, trên iOS giao diện do Compose tự vẽ chứ không phải component UIKit/SwiftUI, nên phần cảm giác “đúng chất iOS” (cử chỉ, chọn chữ, tích hợp hệ thống, accessibility) cần được kiểm kỹ trên máy thật. Không chia sẻ UI vẫn là lựa chọn hoàn toàn hợp lý: ViewModel hoặc repository chung, SwiftUI ở trên.</p>
+
+<h3>Ranh giới với Swift</h3>
+<p>Đây là chỗ đội iOS cảm nhận rõ nhất. Kotlin mặc định xuất API cho Swift qua lớp tương thích Objective-C, nên một số thứ biến dạng: generic bị mất bớt thông tin, <code>Flow</code> không tự thành <code>AsyncSequence</code>, và một hàm Kotlin ném exception mà không khai <code>@Throws</code> có thể làm app iOS sập thay vì ném lỗi cho Swift. Cách làm tốt: giữ bề mặt public của module chung <i>nhỏ và phẳng</i>, trả kiểu kết quả thay vì ném exception, và cân nhắc công cụ hỗ trợ như SKIE. Tính năng Swift export (xuất thẳng sang Swift) đang được phát triển; kiểm tra trạng thái của nó trước khi dựa vào.</p>
+
+<h3>Khi nào nên, khi nào không</h3>
+<p><b>Nên</b> khi: có hai app cùng một nghiệp vụ; luật phức tạp và hay đổi (tính giá, đồng bộ offline, kiểm tra hợp lệ); đội đã viết Kotlin; bạn có thể bắt đầu nhỏ với một module và đo kết quả.</p>
+<p><b>Chưa nên</b> khi: chỉ có Android và không có kế hoạch iOS rõ ràng (bạn trả phí cấu hình mà không nhận gì); app chủ yếu là giao diện gọi vài API đơn giản; đội iOS phản đối hoặc không ai chịu trách nhiệm build Kotlin; app phụ thuộc nặng vào SDK riêng của nền tảng. Cũng tính cả chi phí ẩn: build iOS cần macOS và Xcode, thời gian biên dịch Kotlin/Native dài hơn, và stack trace xuyên hai ngôn ngữ khó đọc hơn.</p>
+
+<h2>2. Thực hành từng bước</h2>
+<p>Bạn sẽ viết logic “nhập số tiền” theo kiểu sẵn sàng chuyển vào <code>commonMain</code>, ngay trong app Android, và dùng test để giữ kỷ luật đó.</p>
+<ol class="steps">
+<li><b>Tạo package <code>course/p4/shared</code></b> và file <code>ExpenseInput.kt</code>. Quy tắc duy nhất: không import <code>android</code>, <code>androidx</code>, <code>java</code> hay <code>javax</code>. Bắt đầu bằng định dạng tiền.
+<div class="code" data-src="course/p4/shared/ExpenseInput.kt#format"><pre><code>
+/** 1234567 -&gt; "1.234.567 đ". Tự viết vì java.text.NumberFormat không tồn tại trong commonMain. */
+fun formatVnd(amount: Long): String {
+    // Đổi sang chuỗi trước rồi mới bỏ dấu trừ, để Long.MIN_VALUE cũng đúng.
+    val digits = amount.toString().removePrefix("-")
+    val grouped = digits.reversed().chunked(3).joinToString(".").reversed()
+    val sign = if (amount &lt; 0) "-" else ""
+    return "$sign$grouped đ"
+}
+</code></pre></div>
+<p>Trong app chỉ có Android, bạn sẽ dùng <code>NumberFormat</code> của Java và được định dạng theo locale đúng chuẩn. Ở đây ta đánh đổi: tự viết thì chạy mọi nơi nhưng chỉ hiểu đúng một kiểu nhóm số. App đa ngôn ngữ nên để việc định dạng ở phía nền tảng, qua một interface.</p></li>
+<li><b>Kiểm tra đầu vào</b> và trả về sealed type (bài 0101, 2.1), không ném exception, vì exception khó đi qua ranh giới Swift.
+<div class="code" data-src="course/p4/shared/ExpenseInput.kt#validate"><pre><code>
+sealed interface AmountResult {
+    data class Valid(val amount: Long) : AmountResult
+    data class Invalid(val reason: String) : AmountResult
+}
+
+/** Chấp nhận "45000", "45.000", "45k". Trả về kiểu kết quả, không ném exception. */
+fun parseAmount(input: String): AmountResult {
+    val cleaned = input.trim().lowercase().replace(".", "").replace(" ", "")
+    if (cleaned.isEmpty()) return AmountResult.Invalid("Bạn chưa nhập số tiền")
+    val thousand = cleaned.endsWith("k")
+    val number = cleaned.removeSuffix("k")
+    if (number.isEmpty() || number.any { it !in '0'..'9' }) {
+        return AmountResult.Invalid("Chỉ nhập chữ số, ví dụ 45000 hoặc 45k")
+    }
+    val value = number.toLongOrNull()
+    val factor = if (thousand) 1_000L else 1L
+    return when {
+        value == null || value &gt; MAX_AMOUNT / factor -&gt; AmountResult.Invalid("Số tiền quá lớn")
+        value == 0L -&gt; AmountResult.Invalid("Số tiền phải lớn hơn 0")
+        else -&gt; AmountResult.Valid(value * factor)
+    }
+}
+
+const val MAX_AMOUNT = 1_000_000_000_000L
+</code></pre></div>
+<p>Chú ý phép so sánh <code>value &gt; MAX_AMOUNT / factor</code>: chia trước để không bao giờ tràn số khi nhân.</p></li>
+<li><b>Phần cần nền tảng</b> đi qua interface.
+<div class="code" data-src="course/p4/shared/ExpenseInput.kt#platform"><pre><code>
+/** Phần "cần nền tảng" được khai báo bằng interface; mỗi nền tảng tự cài đặt. */
+interface PlatformInfo {
+    val name: String
+}
+
+fun greeting(platform: PlatformInfo): String = "Logic chung đang chạy trên ${platform.name}"
+</code></pre></div></li>
+<li><b>Viết cài đặt Android và màn hình</b> trong <code>Lesson0406.kt</code>, bên ngoài package <code>shared</code>.
+<div class="code" data-src="course/p4/Lesson0406.kt#android-side"><pre><code>
+/** Phần riêng của Android: được phép dùng android.os.Build. */
+private class AndroidPlatformInfo : PlatformInfo {
+    override val name = "Android API ${Build.VERSION.SDK_INT}"
+}
+</code></pre></div>
+<div class="code" data-src="course/p4/Lesson0406.kt#screen"><pre><code>
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun SharedLogicDemo() {
+    var input by rememberSaveable { mutableStateOf("45k") }
+    val result = parseAmount(input) // logic chung: không biết gì về Compose hay Android
+
+    Scaffold(topBar = { TopAppBar(title = { Text("Logic chia sẻ được") }) }) { padding -&gt;
+        Column(
+            Modifier.padding(padding).fillMaxSize().padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text(greeting(AndroidPlatformInfo()), style = MaterialTheme.typography.titleMedium)
+            OutlinedTextField(
+                value = input,
+                onValueChange = { input = it },
+                label = { Text("Số tiền") },
+                isError = result is AmountResult.Invalid,
+                supportingText = {
+                    Text(
+                        when (result) {
+                            is AmountResult.Valid -&gt; "Hiểu là ${formatVnd(result.amount)}"
+                            is AmountResult.Invalid -&gt; result.reason
+                        },
+                    )
+                },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            HorizontalDivider()
+            Text("Vài trường hợp chạy qua cùng hàm đó:", style = MaterialTheme.typography.titleSmall)
+            listOf("45000", "1.200.000", "0", "12a", "").forEach { sample -&gt;
+                val text = when (val r = parseAmount(sample)) {
+                    is AmountResult.Valid -&gt; formatVnd(r.amount)
+                    is AmountResult.Invalid -&gt; r.reason
+                }
+                Text("\"$sample\"  →  $text")
+            }
+        }
+    }
+}
+</code></pre></div></li>
+<li><b>Test trên JVM</b> trong <code>SharedLogicTest.kt</code>: không emulator, không Robolectric.
+<div class="code" data-src="/app/src/test/java/com/example/myapplication/course/p4/SharedLogicTest.kt#logic-test"><pre><code>
+@Test
+fun `nhom ba chu so bang dau cham`() {
+    assertEquals("0 đ", formatVnd(0))
+    assertEquals("999 đ", formatVnd(999))
+    assertEquals("1.000 đ", formatVnd(1_000))
+    assertEquals("-1.234.567 đ", formatVnd(-1_234_567))
+    assertEquals("-9.223.372.036.854.775.808 đ", formatVnd(Long.MIN_VALUE))
+}
+
+@Test
+fun `hieu cac cach go thuong gap`() {
+    assertEquals(AmountResult.Valid(45_000), parseAmount("45k"))
+    assertEquals(AmountResult.Valid(1_200_000), parseAmount(" 1.200.000 "))
+    assertEquals(AmountResult.Valid(MAX_AMOUNT), parseAmount("$MAX_AMOUNT"))
+}
+
+@Test
+fun `tu choi rong, chu, so 0 va so qua lon`() {
+    listOf("", "k", "12a", "-5", "0", "${MAX_AMOUNT + 1}", "99999999999999999999").forEach {
+        assertTrue("'$it' phải bị từ chối", parseAmount(it) is AmountResult.Invalid)
+    }
+}
+
+@Test
+fun `nen tang duoc thay bang ban gia`() {
+    val fake = object : PlatformInfo {
+        override val name = "JVM test"
+    }
+    assertEquals("Logic chung đang chạy trên JVM test", greeting(fake))
+}
+</code></pre></div></li>
+<li><b>Gác cổng tự động.</b> Trong module Android, trình biên dịch không ngăn bạn import <code>java.*</code> vào package “chung”. Một test đọc source làm việc đó thay.
+<div class="code" data-src="/app/src/test/java/com/example/myapplication/course/p4/SharedLogicTest.kt#purity-test"><pre><code>
+/** Gác cổng: package "shared" không được dính Android hay Java. Gradle chạy test ở thư mục module. */
+@Test
+fun `code chia se khong import android hay java`() {
+    val dir = File("src/main/java/com/example/myapplication/course/p4/shared")
+    val files = dir.walk().filter { it.extension == "kt" }.toList()
+    assertTrue("Không tìm thấy file nào trong ${dir.absolutePath}", files.isNotEmpty())
+
+    val banned = Regex("""^import\s+(android|androidx|java|javax)\.""")
+    val violations = files.flatMap { file -&gt;
+        file.readLines().filter { banned.containsMatchIn(it) }.map { "${file.name}: $it" }
+    }
+    assertEquals(emptyList&lt;String&gt;(), violations)
+}
+</code></pre></div>
+<div class="code terminal"><div class="file">Terminal</div><pre><code>
+./gradlew :app:testDebugUnitTest --tests "com.example.myapplication.course.p4.SharedLogicTest"
+</code></pre></div>
+<p>Phải nói rõ giới hạn: test JVM xanh chứng minh logic không cần <i>Android</i>, nhưng chưa chứng minh nó chạy được trên iOS. Code vẫn có thể gọi API chỉ có ở JVM mà không cần import (ví dụ <code>String.format</code> hay <code>System.currentTimeMillis()</code>). Test quét import chỉ là hàng rào đơn giản; bằng chứng thật là biên dịch trong <code>commonMain</code> với một target iOS.</p></li>
+</ol>
+
+<h3>Khi chuyển thật sang KMP</h3>
+<p>Thứ tự ít rủi ro: (1) gom code thuần vào một package như trên; (2) tách thành module JVM/Kotlin thuần, để Gradle cưỡng chế việc không có Android; (3) đổi module đó sang KMP với target Android; (4) thêm target iOS và sửa những gì không biên dịch; (5) nhúng framework vào Xcode và để đội iOS dùng thử một màn. Mỗi bước app vẫn phát hành được. Đừng bắt đầu bằng việc viết lại toàn bộ.</p>
+
+<h2>3. Chạy thử</h2>
+<div class="phones">
+<figure class="phone-wrap"><div class="phone"><img src="../assets/img/0406-shared-logic.png" alt="Màn hình nhập số tiền 45k hiển thị kết quả 45.000 đồng và vài trường hợp kiểm tra"></div><figcaption><b>Hình 4.</b> Giao diện Android gọi logic không biết gì về Android.</figcaption></figure>
+</div>
+<p>Dòng đầu cho biết phiên bản API, đến từ <code>AndroidPlatformInfo</code>. Ô nhập đã có sẵn <code>45k</code> và hiểu thành 45.000 đ. Sửa thành <code>12a</code> để thấy trạng thái lỗi. Năm dòng dưới chạy cùng một hàm với các đầu vào khác nhau, kể cả chuỗi rỗng.</p>
+<p><b>Thí nghiệm.</b> Thêm <code>import java.util.Locale</code> vào <code>ExpenseInput.kt</code>: app vẫn build, nhưng test gác cổng đỏ và chỉ đúng dòng. Trong một module KMP thật, chính trình biên dịch sẽ chặn bạn ở bước này. Nhớ xóa dòng đó.</p>
+
+<h2>4. Lỗi thường gặp</h2>
+<details class="error"><summary><code>Unresolved reference</code> tới <code>java</code> hoặc <code>android</code> trong <code>commonMain</code></summary><p>Code chung chỉ thấy thư viện chuẩn Kotlin và thư viện KMP. Sửa: dùng API đa nền tảng tương đương, hoặc đưa phần đó sau interface hay <code>expect</code>.</p></details>
+<details class="error"><summary><code>Expected … has no actual declaration</code> khi thêm target iOS</summary><p>Có <code>expect</code> mà target mới chưa có <code>actual</code>, hoặc <code>actual</code> nằm khác package. Sửa: đặt <code>actual</code> đúng package trong <code>iosMain</code>.</p></details>
+<details class="error"><summary>Áp dụng plugin KMP cùng <code>com.android.application</code> thì Gradle báo lỗi không tương thích sau khi lên AGP 9</summary><p>Đây là thay đổi của AGP 9. Sửa: tách điểm vào Android sang module <code>androidApp</code>, module chung dùng plugin Android-KMP. Xem <a href="https://kotlinlang.org/docs/multiplatform/multiplatform-project-agp-9-migration.html">hướng dẫn chuyển đổi</a>.</p></details>
+<details class="error"><summary>Một thư viện báo không tìm thấy biến thể cho <code>iosArm64</code></summary><p>Thư viện đó chỉ phát hành cho JVM/Android, nên đặt ở <code>commonMain</code> là sai. Sửa: chuyển nó xuống <code>androidMain</code> và giấu sau interface, hoặc chọn thư viện KMP.</p></details>
+<details class="error"><summary>App iOS sập khi hàm Kotlin ném exception</summary><p>Thiếu <code>@Throws</code> trên hàm được Swift gọi. Sửa: khai <code>@Throws(...)</code>, hoặc tốt hơn là trả kiểu kết quả như <code>AmountResult</code>.</p></details>
+<details class="error"><summary>Test trong <code>commonTest</code> không chạy trên Android dù build thành công</summary><p>Plugin Android-KMP tắt test mặc định. Sửa: bật host test trong khối <code>android { }</code> theo tài liệu plugin.</p></details>
+
+<h2>5. Bài tập</h2>
+<div class="exercise"><div class="lv">Dễ</div><p>Cho <code>parseAmount</code> hiểu thêm hậu tố <code>tr</code> là triệu (<code>2tr</code> = 2.000.000). Thêm test.</p>
+<details><summary>Lời giải</summary><div class="code"><pre><code>
+val (number, factor) = when {
+    cleaned.endsWith("tr") -> cleaned.removeSuffix("tr") to 1_000_000L
+    cleaned.endsWith("k") -> cleaned.removeSuffix("k") to 1_000L
+    else -> cleaned to 1L
+}
+// phần kiểm tra chữ số và tràn số giữ nguyên, dùng number và factor
+assertEquals(AmountResult.Valid(2_000_000), parseAmount("2tr"))
+</code></pre></div><p>Kiểm tra: test mới và test cũ đều xanh. <code>1,5tr</code> vẫn phải bị từ chối, vì luật này chưa hỗ trợ số lẻ.</p></details></div>
+<div class="exercise"><div class="lv">Trung bình</div><p>Màn hình cần hiện thời điểm nhập, nhưng logic chung không được gọi <code>System.currentTimeMillis()</code>. Thiết kế sao cho test kiểm được chính xác.</p>
+<details><summary>Gợi ý</summary><p>Thời gian cũng là một phụ thuộc nền tảng. Một <code>fun interface</code> là đủ.</p></details>
+<details><summary>Lời giải</summary><div class="code"><pre><code>
+fun interface Clock { fun nowMillis(): Long }
+
+data class Entry(val amount: Long, val createdAt: Long)
+
+fun createEntry(input: String, clock: Clock): Entry? =
+    (parseAmount(input) as? AmountResult.Valid)?.let { Entry(it.amount, clock.nowMillis()) }
+
+// Android: Clock { System.currentTimeMillis() }    Test: Clock { 1_000L }
+assertEquals(Entry(45_000, 1_000), createEntry("45k") { 1_000 })
+</code></pre></div><p>Thư viện chuẩn Kotlin mới cũng có <code>kotlin.time.Clock</code>; tự khai interface giúp bạn hiểu nguyên tắc. Kiểm tra: test gác cổng vẫn xanh.</p></details></div>
+<div class="exercise"><div class="lv">Khó</div><p>Viết một bản ghi quyết định một trang cho app Tin tức (bài 2.9, 2.10) nếu công ty muốn thêm bản iOS: tầng nào chia sẻ, thư viện nào phải đổi, rủi ro gì, bước đầu tiên là gì, và điều kiện nào khiến bạn dừng.</p>
+<details><summary>Gợi ý</summary><p>Liệt kê mọi import Android trong tầng data. WorkManager và Notification có chia sẻ được không?</p></details>
+<details><summary>Đáp án tham khảo</summary><p>Chia sẻ model, DTO, repository, luật đồng bộ. Đổi Retrofit sang Ktor; Room chuyển sang dạng KMP; Hilt thay bằng constructor trong module chung; Coil, Compose giữ ở Android nếu UI không chia sẻ. WorkManager và thông báo ở lại mỗi nền tảng, gọi vào một hàm <code>sync()</code> chung; iOS lên lịch nền theo cơ chế riêng và ít bảo đảm hơn. Bước đầu: module chung chỉ chứa model và phân tích JSON. Dừng nếu sau thử nghiệm đội iOS tốn nhiều thời gian xử lý ranh giới hơn là viết lại. Tự kiểm: mỗi rủi ro có cách đo và người chịu trách nhiệm.</p></details></div>
+
+<h2>6. Tự kiểm tra</h2>
+<ul class="checklist">
+<li><label><input type="checkbox"> Tôi vẽ được cây source set và nói code ở đâu thấy được gì.</label></li>
+<li><label><input type="checkbox"> Tôi biết khi nào dùng interface, khi nào dùng <code>expect</code>/<code>actual</code>.</label></li>
+<li><label><input type="checkbox"> Tôi phân biệt được cấu hình Android của KMP trước và sau AGP 9.</label></li>
+<li><label><input type="checkbox"> Tôi kể được thư viện thay thế cho Retrofit, Room, Hilt trong code chung.</label></li>
+<li><label><input type="checkbox"> Tôi nêu được hai lý do nên và hai lý do không nên dùng KMP cho dự án của mình.</label></li>
+</ul>
+
+<div class="pager" id="pager"></div>
+</main>
+<script src="../assets/course.js"></script>
+</body>
+</html>

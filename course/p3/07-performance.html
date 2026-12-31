@@ -1,0 +1,514 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bài 3.7 · Hiệu năng &amp; Baseline Profile — Khóa học Android</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body data-root="../" data-lesson="0307">
+<nav class="sidebar" id="sidebar"></nav>
+<main>
+<div class="breadcrumb">Phần 3 · Nâng cao › Bài 7</div>
+<h1>Hiệu năng &amp; Baseline Profile</h1>
+<p class="lead">Đo trước khi sửa: tìm recomposition thừa, hiểu stability, đo thời gian khởi động và biết Baseline Profile làm gì.</p>
+<div class="meta"><span class="tag">Nâng cao</span><span class="tag">⏱ 90 phút</span></div>
+
+<div class="goals"><h3>🎯 Sau bài này bạn sẽ</h3><ul><li>Đếm được recomposition và chỉ ra chỗ chạy lại thừa.</li><li>Giải thích được stability, strong skipping và khi nào tham số làm con chạy lại.</li><li>Sửa được danh sách bằng <code>key</code>, đọc state muộn và <code>derivedStateOf</code>.</li><li>Phân biệt cold/warm/hot start, đo bằng <code>am start -W</code>, nói được Baseline Profile và Macrobenchmark làm gì.</li><li>Dùng StrictMode để bắt việc đĩa/mạng trên main thread.</li></ul></div>
+
+
+<h2>1. Khái niệm</h2>
+
+<h3>Đo trước, sửa sau</h3>
+<p>Khi app giật, phản xạ tự nhiên là rải <code>remember</code> khắp nơi, thêm <code>derivedStateOf</code>, đổi <code>List</code> thành thứ khác. Cách đó có hai vấn đề. Một là bạn không biết chỗ mình sửa có phải chỗ chậm không. Hai là mỗi “tối ưu” đều làm code khó đọc hơn, và một số còn làm chậm thêm: <code>derivedStateOf</code> đặt sai chỗ tốn công theo dõi mà không bớt được lần chạy lại nào.</p>
+<p>Bài này đi theo vòng: <b>đo</b> để có con số, <b>tìm</b> nguyên nhân bằng công cụ, <b>sửa</b> một thứ, rồi <b>đo lại</b>. Hai loại hiệu năng người dùng cảm nhận rõ nhất, và cũng là hai phần của bài, là <b>độ mượt</b> (cuộn, chuyển màn hình) và <b>khởi động</b> (từ lúc chạm icon tới lúc dùng được).</p>
+<figure class="diagram">
+<svg viewBox="0 0 720 190" width="720" role="img" aria-label="Vòng làm việc: đo, tìm nguyên nhân, sửa một thứ, đo lại" font-family="sans-serif">
+<defs><marker id="f1-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8a93a6"/></marker></defs>
+<rect x="10" y="60" width="150" height="60" rx="9" fill="#d6e4fb" stroke="#2f6fd6" stroke-width="2"/><text x="85.0" y="85.0" text-anchor="middle" font-size="13" fill="#1d2330" font-weight="700">Đo</text><text x="85.0" y="105.0" text-anchor="middle" font-size="13" fill="#1d2330">bản release, máy thật</text><line x1="160" y1="90" x2="195" y2="90" stroke="#8a93a6" stroke-width="2" marker-end="url(#f1-a)"/><rect x="197" y="60" width="150" height="60" rx="9" fill="#f8e6c4" stroke="#b7791f" stroke-width="2"/><text x="272.0" y="85.0" text-anchor="middle" font-size="13" fill="#1d2330" font-weight="700">Tìm thủ phạm</text><text x="272.0" y="105.0" text-anchor="middle" font-size="13" fill="#1d2330">trace, số đếm</text><line x1="347" y1="90" x2="382" y2="90" stroke="#8a93a6" stroke-width="2" marker-end="url(#f1-a)"/><rect x="384" y="60" width="140" height="60" rx="9" fill="#cfe9dc" stroke="#2e7d5b" stroke-width="2"/><text x="454.0" y="85.0" text-anchor="middle" font-size="13" fill="#1d2330" font-weight="700">Sửa MỘT thứ</text><text x="454.0" y="105.0" text-anchor="middle" font-size="13" fill="#1d2330">nhỏ, đúng chỗ</text><line x1="524" y1="90" x2="559" y2="90" stroke="#8a93a6" stroke-width="2" marker-end="url(#f1-a)"/><rect x="561" y="60" width="150" height="60" rx="9" fill="#d6e4fb" stroke="#2f6fd6" stroke-width="2"/><text x="636.0" y="85.0" text-anchor="middle" font-size="13" fill="#1d2330" font-weight="700">Đo lại</text><text x="636.0" y="105.0" text-anchor="middle" font-size="13" fill="#1d2330">so với số cũ</text><path d="M636,120 L636,160 L85,160 L85,123" fill="none" stroke="#8a93a6" stroke-width="2" marker-end="url(#f1-a)"/><text x="360" y="178" text-anchor="middle" font-size="12" fill="#8a93a6">chưa đạt mục tiêu thì lặp lại; không tốt hơn thì hoàn tác</text><text x="360" y="35" text-anchor="middle" font-size="13" fill="currentColor">Không có số đo trước thì không biết mình đã làm nhanh hơn hay chậm đi</text>
+</svg>
+<figcaption><b>Hình 1.</b> Tối ưu là một vòng lặp có số đo ở hai đầu, không phải một danh sách mẹo để áp dụng hàng loạt.</figcaption>
+</figure>
+<div class="callout warn"><span class="title">⚠️ Đo trên bản release</span>Bản debug chạy Compose không qua R8, không được biên dịch trước, và gắn thêm thông tin cho công cụ. Nó chậm hơn bản release rất nhiều và chậm không đều. Đếm <i>số lần</i> recomposition trên bản debug thì được; đo <i>thời gian</i> thì phải là bản release (hoặc build type dành cho benchmark), trên máy thật. Emulator trên máy bạn không phản ánh điện thoại của người dùng.</div>
+
+<h3>Một frame gồm những gì</h3>
+<p>Màn hình 60 Hz vẽ lại 60 lần một giây, nên app có khoảng 16,7 ms để chuẩn bị mỗi khung hình (frame). Trễ hạn thì khung đó bị bỏ, mắt thấy khựng. Hiện tượng này gọi là <b>jank</b>. Compose chuẩn bị một frame qua ba pha: <b>composition</b> (chạy composable để biết có những gì), <b>layout</b> (đo kích thước, đặt vị trí) và <b>drawing</b> (vẽ). Bài 1.5 đã nói Compose ghi sổ ai đọc state nào; điều mới ở đây là việc ghi sổ đó làm riêng cho từng pha. State được đọc trong composition thì đổi là recompose. State chỉ được đọc trong lambda của pha layout hay pha vẽ thì đổi là đo lại hoặc vẽ lại, <i>bỏ qua composition</i>.</p>
+<figure class="diagram">
+<svg viewBox="0 0 720 210" width="720" role="img" aria-label="Ba pha của một frame: composition, layout, drawing; state đọc ở pha nào thì pha đó chạy lại" font-family="sans-serif">
+<defs><marker id="f2-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8a93a6"/></marker></defs>
+<rect x="20" y="40" width="200" height="70" rx="9" fill="#f8e6c4" stroke="#b7791f" stroke-width="2"/><text x="120.0" y="60.0" text-anchor="middle" font-size="13" fill="#1d2330" font-weight="700">Composition</text><text x="120.0" y="80.0" text-anchor="middle" font-size="13" fill="#1d2330">chạy composable</text><text x="120.0" y="100.0" text-anchor="middle" font-size="13" fill="#1d2330">dựng cây UI</text><line x1="220" y1="75" x2="258" y2="75" stroke="#8a93a6" stroke-width="2" marker-end="url(#f2-a)"/><rect x="260" y="40" width="200" height="70" rx="9" fill="#d6e4fb" stroke="#2f6fd6" stroke-width="2"/><text x="360.0" y="60.0" text-anchor="middle" font-size="13" fill="#1d2330" font-weight="700">Layout</text><text x="360.0" y="80.0" text-anchor="middle" font-size="13" fill="#1d2330">đo và đặt</text><text x="360.0" y="100.0" text-anchor="middle" font-size="13" fill="#1d2330">từng phần tử</text><line x1="460" y1="75" x2="498" y2="75" stroke="#8a93a6" stroke-width="2" marker-end="url(#f2-a)"/><rect x="500" y="40" width="200" height="70" rx="9" fill="#cfe9dc" stroke="#2e7d5b" stroke-width="2"/><text x="600.0" y="60.0" text-anchor="middle" font-size="13" fill="#1d2330" font-weight="700">Drawing</text><text x="600.0" y="80.0" text-anchor="middle" font-size="13" fill="#1d2330">vẽ lên</text><text x="600.0" y="100.0" text-anchor="middle" font-size="13" fill="#1d2330">màn hình</text><text x="120" y="135" text-anchor="middle" font-size="12" fill="currentColor">đọc state ở đây → chạy cả 3 pha</text><text x="360" y="135" text-anchor="middle" font-size="12" fill="currentColor">Modifier.offset { } → chỉ 2 pha</text><text x="600" y="135" text-anchor="middle" font-size="12" fill="currentColor">graphicsLayer { }, drawBehind { } → 1 pha</text><text x="360" y="180" text-anchor="middle" font-size="12" fill="#8a93a6">Ngân sách mỗi frame: khoảng 16,7 ms ở 60 Hz, 8,3 ms ở 120 Hz</text><text x="360" y="22" text-anchor="middle" font-size="12" fill="#8a93a6">Thời gian →</text>
+</svg>
+<figcaption><b>Hình 2.</b> Đọc state càng muộn thì số việc phải làm lại càng ít.</figcaption>
+</figure>
+<p>Recomposition tự nó không phải lỗi: đó là cách Compose cập nhật giao diện. Lỗi là recomposition <i>thừa</i> (chạy lại mà kết quả y hệt) và <i>quá thường xuyên</i> (mỗi pixel cuộn một lần) trên một cây lớn.</p>
+
+<h3>Đếm recomposition</h3>
+<p>Công cụ đầu tiên là <b>Layout Inspector</b> trong Android Studio. Chạy bản debug, mở cửa sổ <i>Running Devices</i> rồi bấm <i>Toggle Layout Inspector</i> (tên và vị trí có thể khác theo phiên bản), bật hiển thị số recomposition trong tùy chọn của nó. Cạnh mỗi composable hiện hai cột: số lần <b>chạy lại</b> và số lần <b>được bỏ qua</b> (skip). Cách dùng: đặt lại bộ đếm, làm đúng một thao tác (bấm một nút, cuộn một đoạn), rồi xem composable nào có số tăng mà đáng ra không nên tăng.</p>
+<p>Demo của bài tự đếm ngay trên màn hình để bạn thấy mà không cần công cụ. Nguyên lý của Inspector cũng vậy: đếm số lần mỗi scope chạy.</p>
+
+<h3>Stability và strong skipping</h3>
+<p>Bài 1.5 đã giới thiệu: khi cha chạy lại, Compose có thể bỏ qua con nếu tham số không đổi. Từ Kotlin 2.0.20, chế độ <b>strong skipping</b> bật mặc định (dự án này dùng Kotlin 2.5.0). Luật so sánh:</p>
+<table>
+<tr><th>Tham số</th><th>So bằng</th><th>Ví dụ</th></tr>
+<tr><td><b>Stable</b> (ổn định)</td><td><code>equals()</code></td><td><code>Int</code>, <code>String</code>, <code>data class</code> toàn <code>val</code> kiểu stable, class đánh dấu <code>@Immutable</code></td></tr>
+<tr><td><b>Unstable</b> (không ổn định)</td><td>cùng một object (<code>===</code>)</td><td><code>List</code>, <code>Set</code>, <code>Map</code>, class có <code>var</code></td></tr>
+</table>
+<p>Hệ quả thực tế: tham số unstable <i>không còn</i> chặn việc bỏ qua, miễn là bạn truyền lại đúng object cũ. Cái bẫy còn lại là <b>tạo object mới bằng nội dung cũ</b> ở mỗi lần recompose: <code>ds.map { DongUi(it) }</code> viết thẳng trong composable. Với tham số stable, <code>equals()</code> vẫn cho “bằng” và con được bỏ qua. Với tham số unstable, <code>===</code> cho “khác” và con chạy lại. Một <code>data class</code> chỉ cần có một property kiểu <code>List</code> là rơi vào trường hợp sau.</p>
+<p>Có ba cách sửa, từ đơn giản tới ràng buộc nhiều hơn: (1) <code>remember</code> phép biến đổi để object chỉ được tạo khi dữ liệu nguồn đổi, hoặc làm việc đó trong ViewModel; (2) đánh dấu class <code>@Immutable</code>, tức bạn <i>hứa</i> nội dung không đổi sau khi tạo, để Compose so bằng <code>equals()</code>; (3) dùng collection bất biến của thư viện <code>kotlinx-collections-immutable</code> (thêm dependency, dự án này không dùng). Lời hứa ở cách 2 không được compiler kiểm tra: nếu bạn lén sửa danh sách bên trong, giao diện sẽ không cập nhật.</p>
+<div class="callout info"><span class="title">💡 Một chi tiết ít người biết</span>Compiler chỉ so sánh những tham số mà composable thật sự đọc. Khi viết test cho bài này, một composable nhận <code>DongCham</code> nhưng không dùng tới nó đã được bỏ qua dù mỗi lần là object mới. Đừng viết thí nghiệm stability bằng composable rỗng.</div>
+
+<h3>Lambda đã ổn định sẵn</h3>
+<p>Lời khuyên cũ “bọc mọi lambda bằng <code>remember</code>” không còn cần. Với strong skipping, compiler tự <code>remember</code> lambda viết trong composable, lấy những biến nó bắt (capture) làm khóa. <code>onClick = { chon(sp.id) }</code> giữ nguyên object chừng nào <code>sp</code> còn bằng nhau (theo đúng luật ở bảng trên). Vậy nên lambda chỉ đổi khi thứ nó bắt đổi; nếu nó bắt một object unstable được tạo mới liên tục thì vấn đề nằm ở object đó.</p>
+
+<h3>key trong danh sách</h3>
+<p>Bài 1.7 đã cho thấy thiếu <code>key</code> làm state nhảy sang dòng khác. Về hiệu năng: không có key, chèn một mục lên đầu nghĩa là <i>mọi</i> vị trí đang hiển thị nhận dữ liệu khác, nên mọi dòng phải recompose. Có key, Compose nhận ra các dòng cũ chỉ bị đẩy xuống. Key giải quyết “dòng này là ai”; stability giải quyết “dòng này có đổi không”. Cần cả hai thì dòng cũ mới thật sự đứng yên.</p>
+
+<h3>Đọc state muộn (defer state reads)</h3>
+<p>Một composable chạy lại khi state <i>nó đọc</i> đổi. Truyền <code>Int</code> xuống nghĩa là cha đã đọc. Truyền <code>() -&gt; Int</code> xuống thì cha chỉ chuyển một cái hàm, người gọi hàm mới là người đọc:</p>
+<div class="code"><pre><code>
+// Cha đọc gio -&gt; cha recompose
+DongGioHang(soLuong = gio)
+
+// Cha không đọc gì; chỉ DongGioHang recompose
+DongGioHang(soLuong = { gio })
+</code></pre></div>
+<p>Cùng ý đó áp dụng cho pha layout và vẽ. <code>Modifier.alpha(a)</code> đọc <code>a</code> trong composition; <code>Modifier.graphicsLayer { alpha = a }</code> đọc trong pha vẽ. <code>Modifier.offset(x = dp)</code> đọc trong composition; <code>Modifier.offset { IntOffset(x, 0) }</code> đọc trong pha layout. Với giá trị đổi từng frame (cuộn, animation ở bài 3.3), bản có lambda tránh được toàn bộ composition.</p>
+
+<figure class="diagram">
+<svg viewBox="0 0 760 280" width="760" role="img" aria-label="Bản chậm: giỏ hàng đổi làm cả màn hình và mọi dòng chạy lại; bản sửa chỉ ô giỏ chạy lại" font-family="sans-serif">
+<defs><marker id="f3-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8a93a6"/></marker></defs>
+<text x="185" y="20" text-anchor="middle" font-size="14" fill="currentColor" font-weight="700">Bản chậm: bấm “Thêm vào giỏ”</text><rect x="95" y="35" width="180" height="44" rx="9" fill="#f6d5d0" stroke="#c0392b" stroke-width="2"/><text x="185.0" y="62.0" text-anchor="middle" font-size="13" fill="#1d2330">Màn hình (chạy lại)</text><rect x="15" y="130" width="105" height="50" rx="9" fill="#f6d5d0" stroke="#c0392b" stroke-width="2"/><text x="67.5" y="150.0" text-anchor="middle" font-size="12" fill="#1d2330" font-weight="700">Dòng 1</text><text x="67.5" y="170.0" text-anchor="middle" font-size="12" fill="#1d2330">chạy lại</text><rect x="135" y="130" width="105" height="50" rx="9" fill="#f6d5d0" stroke="#c0392b" stroke-width="2"/><text x="187.5" y="150.0" text-anchor="middle" font-size="12" fill="#1d2330" font-weight="700">Dòng 2</text><text x="187.5" y="170.0" text-anchor="middle" font-size="12" fill="#1d2330">chạy lại</text><rect x="255" y="130" width="105" height="50" rx="9" fill="#f6d5d0" stroke="#c0392b" stroke-width="2"/><text x="307.5" y="150.0" text-anchor="middle" font-size="12" fill="#1d2330" font-weight="700">Dòng 3</text><text x="307.5" y="170.0" text-anchor="middle" font-size="12" fill="#1d2330">chạy lại</text><line x1="185" y1="79" x2="67" y2="128" stroke="#8a93a6" stroke-width="2" marker-end="url(#f3-a)"/><line x1="185" y1="79" x2="187" y2="128" stroke="#8a93a6" stroke-width="2" marker-end="url(#f3-a)"/><line x1="185" y1="79" x2="307" y2="128" stroke="#8a93a6" stroke-width="2" marker-end="url(#f3-a)"/><text x="185" y="215" text-anchor="middle" font-size="12" fill="#8a93a6">List mới, object mới → so bằng === → khác</text><line x1="380" y1="10" x2="380" y2="270" stroke="#8a93a6" stroke-dasharray="4 4"/><text x="575" y="20" text-anchor="middle" font-size="14" fill="currentColor" font-weight="700">Bản sửa: bấm “Thêm vào giỏ”</text><rect x="485" y="35" width="180" height="44" rx="9" fill="#cfe9dc" stroke="#2e7d5b" stroke-width="2"/><text x="575.0" y="62.0" text-anchor="middle" font-size="13" fill="#1d2330">Màn hình (đứng yên)</text><rect x="395" y="130" width="120" height="50" rx="9" fill="#f8e6c4" stroke="#b7791f" stroke-width="2"/><text x="455.0" y="150.0" text-anchor="middle" font-size="12" fill="#1d2330" font-weight="700">Ô giỏ</text><text x="455.0" y="170.0" text-anchor="middle" font-size="12" fill="#1d2330">chạy lại</text><rect x="525" y="130" width="105" height="50" rx="9" fill="#cfe9dc" stroke="#2e7d5b" stroke-width="2"/><text x="577.5" y="150.0" text-anchor="middle" font-size="12" fill="#1d2330" font-weight="700">Dòng 1</text><text x="577.5" y="170.0" text-anchor="middle" font-size="12" fill="#1d2330">đứng yên</text><rect x="640" y="130" width="105" height="50" rx="9" fill="#cfe9dc" stroke="#2e7d5b" stroke-width="2"/><text x="692.5" y="150.0" text-anchor="middle" font-size="12" fill="#1d2330" font-weight="700">Dòng 2</text><text x="692.5" y="170.0" text-anchor="middle" font-size="12" fill="#1d2330">đứng yên</text><line x1="575" y1="79" x2="455" y2="128" stroke="#8a93a6" stroke-width="2" marker-end="url(#f3-a)"/><line x1="575" y1="79" x2="577" y2="128" stroke="#8a93a6" stroke-width="2" marker-end="url(#f3-a)" stroke-dasharray="5 4"/><line x1="575" y1="79" x2="692" y2="128" stroke="#8a93a6" stroke-width="2" marker-end="url(#f3-a)" stroke-dasharray="5 4"/><text x="575" y="215" text-anchor="middle" font-size="12" fill="#8a93a6">Chỉ composable đọc gio mới chạy lại</text><text x="380" y="255" text-anchor="middle" font-size="12" fill="currentColor">Đỏ: làm việc thừa · Vàng: việc cần làm · Xanh: được bỏ qua</text>
+</svg>
+<figcaption><b>Hình 3.</b> Cùng một cú bấm: sửa đúng chỗ đọc state và độ ổn định của tham số thì việc thừa biến mất.</figcaption>
+</figure>
+
+<h3>derivedStateOf: khi đầu vào đổi nhiều hơn đầu ra</h3>
+<p>Nhắc lại ngắn bài 1.5: <code>derivedStateOf</code> chỉ báo cho người đọc khi <i>kết quả</i> đổi. Vị trí cuộn đổi hàng trăm lần mỗi giây, còn “đã rời đầu danh sách chưa” đổi một lần. Nếu đầu ra đổi cùng nhịp đầu vào (ví dụ bạn cần hiện đúng số pixel) thì nó không giúp gì; khi đó hãy thu hẹp scope đọc.</p>
+
+<h3>Tránh ghi ngược</h3>
+<p>Một lỗi nặng hơn mọi thứ ở trên: ghi vào state <i>sau khi</i> đã đọc nó trong cùng lần composition (backwards write), ví dụ <code>Text("$n"); n++</code>. Ghi làm composition mất hiệu lực, chạy lại lại ghi, thành vòng lặp mỗi frame. State chỉ nên được ghi trong callback (<code>onClick</code>) hoặc effect (bài 3.2). Demo đếm số lần chạy bằng một biến <i>thường</i>, không phải State, chính là để không rơi vào vòng đó.</p>
+
+<p><b>Lint</b> (<code>./gradlew lint</code>) cũng bắt được một số trường hợp trước khi bạn chạy app. Với bản chậm của bài, nó cảnh báo đúng dòng đọc vị trí cuộn:</p>
+<div class="code terminal"><div class="file">lint-results-debug.txt</div><pre><code>
+DanhSachCham.kt:59: Warning: Reading a value annotated with @FrequentlyChangingValue
+inside composition [FrequentlyChangingValue from androidx.compose.runtime]
+</code></pre></div>
+
+<h3>Compose compiler reports: hỏi thẳng compiler</h3>
+<p>Muốn biết compiler coi class nào là stable và composable nào bỏ qua được, bật báo cáo trong <code>app/build.gradle.kts</code>. Đây là cấu hình bạn thêm tạm khi điều tra, rồi bỏ đi:</p>
+<div class="code"><div class="file">app/build.gradle.kts</div><pre><code>
+// cuối file app/build.gradle.kts
+composeCompiler {
+    reportsDestination = layout.buildDirectory.dir("compose_reports")
+    metricsDestination = layout.buildDirectory.dir("compose_metrics")
+}
+</code></pre></div>
+<div class="code terminal"><div class="file">Terminal</div><pre><code>
+./gradlew :app:compileReleaseKotlin --rerun-tasks
+ls app/build/compose_reports app/build/compose_metrics/release
+# app-classes.txt  app-composables.csv  app-composables.log  app-composables.txt
+# app-module.json
+</code></pre></div>
+<p><code>--rerun-tasks</code> vì một task đang up-to-date sẽ không chạy lại và không sinh báo cáo. Trích <code>app-classes.txt</code> chạy trên đúng code của bài:</p>
+<div class="code"><div class="file">app-classes.txt</div><pre><code class="no-hl">
+stable class com.example.myapplication.course.p3.performance.SanPham {
+  stable val id: Int
+  stable val ten: String
+  stable val nhom: String
+  &lt;runtime stability&gt; = Stable
+}
+runtime class com.example.myapplication.course.p3.performance.DongCham {
+  stable val id: Int
+  stable val ten: String
+  runtime val nhan: List&lt;String&gt;
+  &lt;runtime stability&gt; = Uncertain(List)
+}
+stable class com.example.myapplication.course.p3.performance.DongNhanh {
+  stable val id: Int
+  stable val ten: String
+  runtime val nhan: List&lt;String&gt;
+}
+</code></pre></div>
+<p><code>DongNhanh</code> là <code>stable</code> nhờ <code>@Immutable</code>. <code>DongCham</code> mang nhãn <code>runtime</code>: độ ổn định phụ thuộc kiểu cụ thể của <code>List</code>, compiler không cam kết được. Trong <code>app-composables.txt</code>, tham số stable được ghi rõ chữ <code>stable</code>:</p>
+<div class="code"><div class="file">app-composables.txt (rút gọn)</div><pre><code class="no-hl">
+restartable skippable ... fun ...performance.DongChamItem(
+  dong: DongCham
+)
+restartable skippable ... fun ...performance.DongNhanhItem(
+  stable dong: DongNhanh
+)
+</code></pre></div>
+<p>Cả hai đều <code>skippable</code> (nhờ strong skipping), nên đừng chỉ tìm chữ đó. Khác biệt nằm ở <i>cách so sánh</i>: dòng không có chữ <code>stable</code> nghĩa là tạo object mới sẽ làm nó chạy lại, và test của bài xác nhận điều đó. <code>app-module.json</code> cho số tổng cả module, hợp để theo dõi xu hướng hơn là đặt chỉ tiêu 100%.</p>
+
+<h3>Khởi động: cold, warm, hot</h3>
+<p>Ba kiểu mở app khác nhau ở chỗ còn lại gì trong bộ nhớ. <b>Cold start</b>: chưa có process, hệ thống phải tạo process, chạy <code>Application.onCreate</code>, rồi tạo Activity và vẽ. <b>Warm start</b>: process còn nhưng Activity phải tạo lại (ví dụ người dùng Back thoát rồi mở lại, hoặc hệ thống đã hủy Activity). <b>Hot start</b>: Activity vẫn còn, chỉ cần đưa lên trước.</p>
+<figure class="diagram">
+<svg viewBox="0 0 760 250" width="760" role="img" aria-label="Cold start đi qua tạo process, Application, Activity, frame đầu; warm và hot bỏ qua các bước đầu" font-family="sans-serif">
+<defs><marker id="f4-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8a93a6"/></marker></defs>
+<rect x="10" y="50" width="112" height="54" rx="9" fill="#f6d5d0" stroke="#c0392b" stroke-width="2"/><text x="66.0" y="72.0" text-anchor="middle" font-size="12" fill="#1d2330" font-weight="700">Tạo process</text><text x="66.0" y="92.0" text-anchor="middle" font-size="12" fill="#1d2330">nạp code</text><rect x="135" y="50" width="112" height="54" rx="9" fill="#f8e6c4" stroke="#b7791f" stroke-width="2"/><text x="191.0" y="72.0" text-anchor="middle" font-size="12" fill="#1d2330" font-weight="700">Application</text><text x="191.0" y="92.0" text-anchor="middle" font-size="12" fill="#1d2330">onCreate</text><rect x="260" y="50" width="112" height="54" rx="9" fill="#f8e6c4" stroke="#b7791f" stroke-width="2"/><text x="316.0" y="72.0" text-anchor="middle" font-size="12" fill="#1d2330" font-weight="700">Activity</text><text x="316.0" y="92.0" text-anchor="middle" font-size="12" fill="#1d2330">onCreate</text><rect x="385" y="50" width="112" height="54" rx="9" fill="#d6e4fb" stroke="#2f6fd6" stroke-width="2"/><text x="441.0" y="72.0" text-anchor="middle" font-size="12" fill="#1d2330" font-weight="700">Compose +</text><text x="441.0" y="92.0" text-anchor="middle" font-size="12" fill="#1d2330">đo, vẽ</text><rect x="510" y="50" width="112" height="54" rx="9" fill="#cfe9dc" stroke="#2e7d5b" stroke-width="2"/><text x="566.0" y="72.0" text-anchor="middle" font-size="12" fill="#1d2330" font-weight="700">Frame đầu</text><text x="566.0" y="92.0" text-anchor="middle" font-size="12" fill="#1d2330">TTID</text><rect x="635" y="50" width="112" height="54" rx="9" fill="#cfe9dc" stroke="#2e7d5b" stroke-width="2"/><text x="691.0" y="72.0" text-anchor="middle" font-size="12" fill="#1d2330" font-weight="700">Dữ liệu đủ</text><text x="691.0" y="92.0" text-anchor="middle" font-size="12" fill="#1d2330">TTFD</text><line x1="122" y1="77" x2="134" y2="77" stroke="#8a93a6" stroke-width="2" marker-end="url(#f4-a)"/><line x1="247" y1="77" x2="259" y2="77" stroke="#8a93a6" stroke-width="2" marker-end="url(#f4-a)"/><line x1="372" y1="77" x2="384" y2="77" stroke="#8a93a6" stroke-width="2" marker-end="url(#f4-a)"/><line x1="497" y1="77" x2="509" y2="77" stroke="#8a93a6" stroke-width="2" marker-end="url(#f4-a)"/><line x1="622" y1="77" x2="634" y2="77" stroke="#8a93a6" stroke-width="2" marker-end="url(#f4-a)"/><path d="M12,130 L747,130" stroke="#c0392b" stroke-width="4"/><text x="380" y="150" text-anchor="middle" font-size="12" fill="currentColor">Cold: chưa có process, làm tất cả</text><path d="M262,175 L747,175" stroke="#b7791f" stroke-width="4"/><text x="505" y="195" text-anchor="middle" font-size="12" fill="currentColor">Warm: process còn, Activity phải tạo lại</text><path d="M510,218 L622,218" stroke="#2e7d5b" stroke-width="4"/><text x="566" y="238" text-anchor="middle" font-size="12" fill="currentColor">Hot: Activity còn, chỉ đưa ra trước</text><text x="380" y="25" text-anchor="middle" font-size="13" fill="currentColor">TTID: thời gian tới frame đầu · TTFD: thời gian tới khi bạn gọi reportFullyDrawn</text>
+</svg>
+<figcaption><b>Hình 4.</b> Cold start đắt nhất và là thứ cần đo; hai loại kia chỉ chạy phần đuôi của chuỗi.</figcaption>
+</figure>
+<p>Hệ thống tự đo <b>TTID</b> (time to initial display, tới frame đầu tiên). Nhưng frame đầu thường chỉ là vòng xoay chờ. <b>TTFD</b> (time to full display) tính tới lúc app có nội dung dùng được, và chỉ có khi bạn báo bằng <code>reportFullyDrawn()</code>. Với Compose, thư viện <code>activity-compose</code> có <code>ReportDrawnWhen { điều kiện }</code>: nó tự gọi khi điều kiện đúng. Demo bản sửa dùng nó.</p>
+<p>Theo Android vitals trên Google Play, cold start từ 5 giây, warm từ 2 giây, hot từ 1,5 giây trở lên bị coi là quá chậm (ngưỡng có thể được cập nhật). Đó là mức báo động, không phải mục tiêu; app tốt mở nhanh hơn thế nhiều.</p>
+<p>Ba việc thường làm cold start chậm: khởi tạo mọi thư viện trong <code>Application.onCreate</code> (hãy trì hoãn tới khi cần, ví dụ <code>by lazy</code> hay <code>dagger.Lazy</code> với Hilt ở bài 2.7); đọc đĩa hay mạng trên main thread trước frame đầu; và code chưa được biên dịch trước, là chuyện của mục tiếp theo.</p>
+
+<h3>Baseline Profile</h3>
+<p>APK chứa bytecode DEX. Máy Android (ART) có thể thông dịch nó, biên dịch dần lúc chạy (JIT), hoặc biên dịch trước thành mã máy (AOT). Sau khi cài hay cập nhật, các hàm của bạn chủ yếu còn chạy kiểu chậm. <b>Baseline Profile</b> là một danh sách các hàm và class quan trọng, đóng kèm trong app, để máy biên dịch trước ngay từ đầu. Tài liệu Android cho biết nhiều app thấy tốc độ thực thi các đường đi đó tăng khoảng 30% ngay từ lần mở đầu; app của bạn được bao nhiêu thì phải đo.</p>
+<figure class="diagram">
+<svg viewBox="0 0 720 230" width="720" role="img" aria-label="Không có Baseline Profile thì ART thông dịch và JIT dần; có profile thì biên dịch trước lúc cài" font-family="sans-serif">
+<defs><marker id="f5-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8a93a6"/></marker></defs>
+<text x="10" y="30" text-anchor="start" font-size="14" fill="currentColor" font-weight="700">Không có profile</text><rect x="10" y="45" width="170" height="50" rx="9" fill="#f6d5d0" stroke="#c0392b" stroke-width="2"/><text x="95.0" y="65.0" text-anchor="middle" font-size="12" fill="#1d2330" font-weight="700">Mở lần 1</text><text x="95.0" y="85.0" text-anchor="middle" font-size="12" fill="#1d2330">thông dịch + JIT</text><line x1="180" y1="70" x2="215" y2="70" stroke="#8a93a6" stroke-width="2" marker-end="url(#f5-a)"/><rect x="217" y="45" width="190" height="50" rx="9" fill="#f8e6c4" stroke="#b7791f" stroke-width="2"/><text x="312.0" y="65.0" text-anchor="middle" font-size="12" fill="#1d2330" font-weight="700">Máy ghi nhận</text><text x="312.0" y="85.0" text-anchor="middle" font-size="12" fill="#1d2330">hàm nào hay chạy</text><line x1="407" y1="70" x2="442" y2="70" stroke="#8a93a6" stroke-width="2" marker-end="url(#f5-a)"/><rect x="444" y="45" width="260" height="50" rx="9" fill="#cfe9dc" stroke="#2e7d5b" stroke-width="2"/><text x="574.0" y="65.0" text-anchor="middle" font-size="12" fill="#1d2330" font-weight="700">Lúc rảnh mới biên dịch AOT</text><text x="574.0" y="85.0" text-anchor="middle" font-size="12" fill="#1d2330">người dùng nhanh hơn từ đây</text><text x="10" y="135" text-anchor="start" font-size="14" fill="currentColor" font-weight="700">Có Baseline Profile</text><rect x="10" y="150" width="240" height="50" rx="9" fill="#d6e4fb" stroke="#2f6fd6" stroke-width="2"/><text x="130.0" y="170.0" text-anchor="middle" font-size="12" fill="#1d2330" font-weight="700">APK/AAB kèm danh sách hàm</text><text x="130.0" y="190.0" text-anchor="middle" font-size="12" fill="#1d2330">đi qua lúc mở app</text><line x1="250" y1="175" x2="285" y2="175" stroke="#8a93a6" stroke-width="2" marker-end="url(#f5-a)"/><rect x="287" y="150" width="180" height="50" rx="9" fill="#d6e4fb" stroke="#2f6fd6" stroke-width="2"/><text x="377.0" y="170.0" text-anchor="middle" font-size="12" fill="#1d2330" font-weight="700">Khi cài: biên dịch</text><text x="377.0" y="190.0" text-anchor="middle" font-size="12" fill="#1d2330">trước các hàm đó</text><line x1="467" y1="175" x2="502" y2="175" stroke="#8a93a6" stroke-width="2" marker-end="url(#f5-a)"/><rect x="504" y="150" width="200" height="50" rx="9" fill="#cfe9dc" stroke="#2e7d5b" stroke-width="2"/><text x="604.0" y="170.0" text-anchor="middle" font-size="12" fill="#1d2330" font-weight="700">Mở lần 1 đã chạy</text><text x="604.0" y="190.0" text-anchor="middle" font-size="12" fill="#1d2330">mã máy</text>
+</svg>
+<figcaption><b>Hình 5.</b> Baseline Profile chuyển việc biên dịch các đường đi quan trọng từ “dần dần sau này” sang “ngay khi cài”.</figcaption>
+</figure>
+<p>Compose là thư viện đi kèm APK, không nằm sẵn trong hệ điều hành, nên nó mang theo profile riêng. <code>androidx.profileinstaller</code> giúp cài profile trên thiết bị; xem manifest đã trộn của dự án này sẽ thấy nó có mặt qua phụ thuộc bắc cầu. Profile riêng cho code của bạn thì phải tự sinh.</p>
+<p>Sinh profile và đo đều cần một <b>module Gradle riêng</b> (loại <code>com.android.test</code>) chạy trên thiết bị, điều khiển app từ bên ngoài. Dự án khóa học chỉ có module <code>:app</code> nên phần dưới <b>chỉ để tham khảo, không tạo</b>. Trong Android Studio có sẵn mẫu: <i>New Module › Baseline Profile Generator</i>. Lõi của nó:</p>
+<div class="code"><div class="file">SinhProfile.kt (tham khảo)</div><pre><code>
+// module :baselineprofile
+@RunWith(AndroidJUnit4::class)
+class SinhProfile {
+    @get:Rule val rule = BaselineProfileRule()
+
+    @Test fun moApp() = rule.collect(
+        packageName = "com.example.myapplication",
+        includeInStartupProfile = true,
+    ) {
+        pressHome()
+        startActivityAndWait()
+        // thêm thao tác quan trọng: cuộn danh sách, mở chi tiết…
+    }
+}
+</code></pre></div>
+<div class="code terminal"><div class="file">Terminal</div><pre><code>
+# sinh file app/src/&lt;variant&gt;/generated/baselineProfiles/baseline-prof.txt
+./gradlew :app:generateBaselineProfile
+</code></pre></div>
+<p>Module app cần plugin <code>androidx.baselineprofile</code> và một dòng <code>baselineProfile(project(":baselineprofile"))</code> trong dependencies. Hãy commit file sinh ra và sinh lại khi luồng chính của app thay đổi.</p>
+
+<h3>Macrobenchmark: con số tin được</h3>
+<p><b>Macrobenchmark</b> là thư viện đo từ bên ngoài: nó tắt app, mở lại nhiều lần, ghi trace hệ thống và báo số trung vị. Nhờ lặp lại và kiểm soát chế độ biên dịch, bạn so được “có profile” với “không có”:</p>
+<div class="code"><div class="file">ModuleBenchmark.kt (tham khảo)</div><pre><code>
+@get:Rule val rule = MacrobenchmarkRule()
+
+@Test fun coldStart() = rule.measureRepeated(
+    packageName = "com.example.myapplication",
+    metrics = listOf(StartupTimingMetric()),
+    compilationMode = CompilationMode.Partial(), // None() để so sánh
+    startupMode = StartupMode.COLD,
+    iterations = 10,
+) {
+    pressHome()
+    startActivityAndWait()
+}
+</code></pre></div>
+<p>Dùng <code>FrameTimingMetric()</code> thay vào để đo độ mượt khi cuộn. Macrobenchmark đòi bản không debuggable, khai báo <code>profileable</code>, và máy thật; chạy trên emulator nó báo lỗi vì số đo không đại diện.</p>
+
+<h3>StrictMode: bắt việc nặng trên main thread</h3>
+<p>Đọc file 5 ms trên main thread không ai thấy trên máy của bạn, nhưng trên máy yếu đang bận thì thành vài trăm ms. <b>StrictMode</b> là chế độ kiểm tra của Android: bạn khai báo những việc cấm trên một thread (đọc đĩa, ghi đĩa, mạng) và hình phạt khi vi phạm (ghi log, gọi listener, thậm chí làm crash). Bật nó trong bản debug ngay từ đầu dự án:</p>
+<div class="code"><div class="file">Ví dụ (dự án khóa học không bật sẵn)</div><pre><code>
+class CourseApplication : Application() {
+    override fun onCreate() {
+        super.onCreate()
+        if (BuildConfig.DEBUG) { // cần buildFeatures { buildConfig = true }
+            StrictMode.setThreadPolicy(
+                StrictMode.ThreadPolicy.Builder().detectAll().penaltyLog().build()
+            )
+            StrictMode.setVmPolicy(
+                StrictMode.VmPolicy.Builder()
+                    .detectLeakedClosableObjects().penaltyLog().build()
+            )
+        }
+    }
+}
+</code></pre></div>
+<p><code>VmPolicy</code> áp dụng cho cả process (rò Closable, Activity), còn <code>ThreadPolicy</code> cho thread gọi nó. StrictMode cũng báo cả vi phạm do thư viện gây ra, nên đọc stack trace để biết dòng nào là của bạn.</p>
+
+<h2>2. Thực hành từng bước</h2>
+<p>Ta dựng hai màn hình cùng dữ liệu: bản chậm cố ý mắc bốn lỗi, bản sửa chữa từng lỗi. Mỗi composable tự hiện số lần nó đã chạy.</p>
+<ol class="steps">
+<li><b>Dữ liệu.</b> Hai class dòng giống hệt nhau, chỉ khác <code>@Immutable</code>. Nhờ vậy khác biệt bạn thấy chỉ đến từ stability.
+<div class="code" data-src="course/p3/performance/DuLieu.kt#data"><div class="file">DuLieu.kt</div><pre><code>
+data class SanPham(val id: Int, val ten: String, val nhom: String)
+
+/** Có property kiểu List nên compiler coi là unstable: so sánh bằng ===. */
+data class DongCham(val id: Int, val ten: String, val nhan: List&lt;String&gt;)
+
+/** Cùng dữ liệu, nhưng ta cam kết không sửa nội dung: so sánh bằng equals(). */
+@Immutable
+data class DongNhanh(val id: Int, val ten: String, val nhan: List&lt;String&gt;)
+
+fun taoDongCham(ds: List&lt;SanPham&gt;) = ds.map { DongCham(it.id, it.ten, listOf(it.nhom)) }
+
+fun taoDongNhanh(ds: List&lt;SanPham&gt;) = ds.map { DongNhanh(it.id, it.ten, listOf(it.nhom)) }
+</code></pre></div></li>
+<li><b>Bộ đếm.</b> Một biến thường được <code>remember</code>. Vì hàm có trả giá trị, nó không tạo scope riêng: con số là số lần scope <i>gọi nó</i> chạy.
+<div class="code" data-src="course/p3/performance/DemSoLan.kt#counter"><div class="file">DemSoLan.kt</div><pre><code>
+/** Ô nhớ thường (không phải State): tăng nó không làm gì recompose thêm. */
+class SoLan {
+    var n = 0
+}
+
+/**
+ * Trả về số lần composable GỌI hàm này đã chạy. Chỉ dùng để học và soi lỗi:
+ * ghi vào biến trong lúc composition là side-effect, không đưa vào code thật.
+ */
+@Composable
+fun demSoLanChay(): Int {
+    val dem = remember { SoLan() }
+    dem.n++
+    return dem.n
+}
+</code></pre></div></li>
+<li><b>Bản chậm.</b> Đọc bốn chú thích đánh số. <code>LaunchedEffect</code> tự tăng giỏ 5 lần khi mở để bạn không phải bấm.
+<div class="code" data-src="course/p3/performance/DanhSachCham.kt#slow"><div class="file">DanhSachCham.kt</div><pre><code>
+@Composable
+private fun NoiDungCham(modifier: Modifier) {
+    var sanPham by remember { mutableStateOf(sanPhamMau) }
+    var gio by remember { mutableIntStateOf(0) }
+    val listState = rememberLazyListState()
+
+    // Tự bấm "Thêm vào giỏ" 5 lần để vừa mở màn hình đã thấy kết quả.
+    LaunchedEffect(Unit) {
+        repeat(5) {
+            delay(100)
+            gio++
+        }
+    }
+
+    val dong = taoDongCham(sanPham) // (1) object mới ở MỖI lần recompose
+    Column(modifier.fillMaxSize()) {
+        NhanSoLan("Màn hình", demSoLanChay())
+        Text("Giỏ hàng: $gio") // (2) đọc state ngay ở scope của cả màn hình
+        // (3) đọc vị trí cuộn trong composition: đổi theo từng pixel
+        Text("Cuộn: ${listState.firstVisibleItemScrollOffset} px")
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(onClick = { gio++ }) { Text("Thêm vào giỏ") }
+            OutlinedButton(onClick = { sanPham = chenDau(sanPham) }) { Text("Chèn đầu") }
+        }
+        LazyColumn(state = listState) {
+            items(dong) { // (4) không có key
+                DongChamItem(it)
+            }
+        }
+    }
+}
+
+@Composable
+private fun DongChamItem(dong: DongCham) {
+    var daXem by remember { mutableStateOf(false) }
+    val soLan = demSoLanChay() // đếm ở chính scope của dòng
+    ListItem(
+        headlineContent = { Text(dong.ten) },
+        supportingContent = { Text(dong.nhan.joinToString() + if (daXem) " · đã xem" else "") },
+        trailingContent = { NhanSoLan("vẽ", soLan) },
+        modifier = Modifier.clickable { daXem = true },
+    )
+    HorizontalDivider()
+}
+</code></pre></div></li>
+<li><b>Bản sửa.</b> (1) <code>remember(sanPham)</code> và <code>@Immutable</code>; (2) truyền <code>{ gio }</code> thay vì <code>gio</code>; (3) <code>derivedStateOf</code>; (4) <code>key</code>. Dòng <code>ReportDrawnWhen</code> là phần khởi động.
+<div class="code" data-src="course/p3/performance/DanhSachNhanh.kt#fast"><div class="file">DanhSachNhanh.kt</div><pre><code>
+@Composable
+private fun NoiDungNhanh(modifier: Modifier) {
+    var sanPham by remember { mutableStateOf(sanPhamMau) }
+    var gio by remember { mutableIntStateOf(0) }
+    val listState = rememberLazyListState()
+    val daCuon by remember {
+        derivedStateOf {
+            listState.firstVisibleItemIndex &gt; 0 || listState.firstVisibleItemScrollOffset &gt; 0
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        repeat(5) {
+            delay(100)
+            gio++
+        }
+    }
+
+    val dong = remember(sanPham) { taoDongNhanh(sanPham) } // (1)
+    ReportDrawnWhen { dong.isNotEmpty() } // báo "đã vẽ đầy đủ" khi có dữ liệu
+    Column(modifier.fillMaxSize()) {
+        NhanSoLan("Màn hình", demSoLanChay())
+        DongGioHang(soLuong = { gio }) // (2) chỉ composable con đọc gio
+        Text(if (daCuon) "Đã cuộn khỏi đầu" else "Đang ở đầu danh sách") // (3)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(onClick = { gio++ }) { Text("Thêm vào giỏ") }
+            OutlinedButton(onClick = { sanPham = chenDau(sanPham) }) { Text("Chèn đầu") }
+        }
+        LazyColumn(state = listState) {
+            items(dong, key = { it.id }) { // (4)
+                DongNhanhItem(it)
+            }
+        }
+    }
+}
+
+@Composable
+private fun DongGioHang(soLuong: () -&gt; Int) {
+    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Text("Giỏ hàng: ${soLuong()}")
+        NhanSoLan("ô giỏ", demSoLanChay())
+    }
+}
+
+@Composable
+private fun DongNhanhItem(dong: DongNhanh) {
+    var daXem by remember { mutableStateOf(false) }
+    val soLan = demSoLanChay()
+    ListItem(
+        headlineContent = { Text(dong.ten) },
+        supportingContent = { Text(dong.nhan.joinToString() + if (daXem) " · đã xem" else "") },
+        trailingContent = { NhanSoLan("vẽ", soLan) },
+        modifier = Modifier.clickable { daXem = true },
+    )
+    HorizontalDivider()
+}
+</code></pre></div></li>
+<li><b>Màn hình StrictMode.</b> Đặt policy khi màn hình xuất hiện, trả lại policy cũ khi rời đi để không ảnh hưởng demo khác. Lệnh ghi file cố ý chạy trên main.
+<div class="code" data-src="course/p3/performance/StrictModeScreen.kt#strictmode"><div class="file">StrictModeScreen.kt</div><pre><code>
+DisposableEffect(Unit) {
+    val cu = StrictMode.getThreadPolicy() // của main thread
+    StrictMode.setThreadPolicy(
+        StrictMode.ThreadPolicy.Builder()
+            .detectDiskReads()
+            .detectDiskWrites()
+            .detectNetwork()
+            .penaltyLog() // in ra Logcat, tag StrictMode
+            .penaltyListener(context.mainExecutor) { v -&gt;
+                viPham = viPham + v.javaClass.simpleName
+            }
+            .build(),
+    )
+    file.writeText("ghi trên main thread") // cố ý vi phạm
+    onDispose { StrictMode.setThreadPolicy(cu) }
+}
+</code></pre></div></li>
+<li><b>Kiểm chứng bằng test JVM.</b> Compose runtime chạy được không cần màn hình: một <code>Recomposer</code>, một applier rỗng, đổi state của cha rồi đếm con chạy mấy lần. Trích ba khẳng định chính:
+<div class="code" data-src="/app/src/test/java/com/example/myapplication/course/p3/Lesson0307Test.kt#claims"><div class="file">Lesson0307Test.kt</div><pre><code>
+@Test
+fun `tham so unstable tao moi moi lan thi con chay lai`() {
+    chay(soLanDoi = 3) { tick -&gt;
+        check(tick &gt;= 0) // cha đọc state
+        ConCham(taoDongCham(sanPhamMau.take(1)).first())
+    }
+    assertEquals(4, soLanCon)
+}
+
+@Test
+fun `tham so Immutable bang nhau theo equals thi con duoc bo qua`() {
+    chay(soLanDoi = 3) { tick -&gt;
+        check(tick &gt;= 0)
+        ConNhanh(taoDongNhanh(sanPhamMau.take(1)).first())
+    }
+    assertEquals(1, soLanCon)
+}
+
+@Test
+fun `strong skipping tu remember lambda`() {
+    val sp = sanPhamMau.first()
+    chay(soLanDoi = 3) { tick -&gt;
+        check(tick &gt;= 0)
+        ConLambda(onClick = { println(sp.ten) })
+    }
+    assertEquals(1, soLanCon)
+}
+</code></pre></div>
+<div class="code terminal"><div class="file">Terminal</div><pre><code>
+./gradlew :app:testDebugUnitTest --tests "com.example.myapplication.course.p3.Lesson0307Test"
+</code></pre></div></li>
+</ol>
+
+<h2>3. Chạy thử</h2>
+<p>Cài app rồi mở thẳng từng màn hình:</p>
+<div class="code terminal"><div class="file">Terminal</div><pre><code>
+./gradlew installDebug
+adb shell am start -n com.example.myapplication/.MainActivity --es demo 0307-cham
+adb shell am force-stop com.example.myapplication
+adb shell am start -n com.example.myapplication/.MainActivity --es demo 0307-nhanh
+</code></pre></div>
+<div class="phones">
+<figure class="phone-wrap"><div class="phone"><img src="../assets/img/0307-cham.png" alt="Bản chậm: màn hình và mọi dòng đều có số đếm lớn hơn 1"></div><figcaption><b>Hình 6.</b> Bản chậm, sau khi giỏ tự lên 5: màn hình và mọi dòng cùng chạy lại theo giỏ hàng.</figcaption></figure>
+<figure class="phone-wrap"><div class="phone"><img src="../assets/img/0307-nhanh.png" alt="Bản sửa: chỉ ô giỏ hàng có số đếm tăng"></div><figcaption><b>Hình 7.</b> Bản sửa, cũng ở giỏ 5: chỉ ô giỏ chạy lại.</figcaption></figure>
+</div>
+<p>Sau khi giỏ tự lên 5, bản chậm hiện <code>Màn hình ×6</code> và mỗi dòng <code>vẽ ×6</code>: một lần đầu cộng năm lần giỏ đổi. Bản sửa hiện <code>Màn hình ×1</code>, <code>ô giỏ ×6</code>, các dòng <code>vẽ ×1</code>.</p>
+<video src="../assets/video/0307-cham.mp4" controls muted loop playsinline></video>
+<p>Ba thí nghiệm, làm trên cả hai màn hình và so sánh:</p>
+<ul>
+<li><b>Cuộn.</b> Bản chậm: số của màn hình tăng liên tục vì dòng “Cuộn: … px” đọc vị trí cuộn, và mỗi lần như thế kéo theo mọi dòng. Bản sửa: màn hình chỉ tăng khi dòng chữ đổi giữa “đang ở đầu” và “đã cuộn”.</li>
+<li><b>Chèn đầu.</b> Bản chậm: con số gắn với <i>vị trí</i>, dòng mới thừa hưởng số của dòng cũ. Bản sửa: các dòng cũ giữ nguyên số. Vì danh sách bám theo key, dòng mới nằm ngay <i>phía trên</i> vùng đang thấy (bài 1.7): vuốt xuống để thấy nó với ×1.</li>
+<li><b>Bỏ một bản sửa.</b> Xóa <code>@Immutable</code> ở <code>DongNhanh</code>, chạy lại, bấm “Chèn đầu”: mọi dòng tăng số dù vẫn có key và <code>remember</code>, vì <code>map</code> tạo object mới cho cả danh sách khi danh sách nguồn đổi. Thêm lại annotation.</li>
+</ul>
+<p>Cuộn một dòng ra khỏi màn hình rồi cuộn lại, số của nó có thể về 1: bộ đếm nằm trong <code>remember</code> của item, và item bị hủy khi rời màn hình (bài 1.7).</p>
+
+<h3>StrictMode</h3>
+<div class="phones"><figure class="phone-wrap"><div class="phone"><img src="../assets/img/0307-strictmode.png" alt="Màn hình StrictMode: vi phạm bắt được 4, gồm hai DiskReadViolation và hai DiskWriteViolation"></div><figcaption><b>Hình 8.</b> StrictMode. Vi phạm được liệt kê theo tên class.</figcaption></figure></div>
+<p>Màn hình mở ra đã có vi phạm ghi đĩa (tên class chứa <code>DiskWriteViolation</code>; ghi một file có thể kèm cả <code>DiskReadViolation</code>). Bấm “Ghi trên main” thì số tăng; bấm “Ghi trên Dispatchers.IO” thì không. Xem stack trace đầy đủ, có cả dòng code gây ra, bằng <code>adb logcat -s StrictMode</code>.</p>
+
+<h3>Đo thời gian khởi động nhanh</h3>
+<p>Không cần module nào: trình quản lý Activity đo được. <code>force-stop</code> để chắc chắn là cold start, <code>-W</code> để chờ tới khi vẽ xong rồi in kết quả.</p>
+<div class="code terminal"><div class="file">Terminal</div><pre><code>
+adb shell am force-stop com.example.myapplication
+adb shell am start -W -n com.example.myapplication/.MainActivity --es demo 0307-nhanh
+</code></pre></div>
+<p>Trong kết quả, <code>LaunchState</code> cho biết COLD, WARM hay HOT, <code>TotalTime</code> là số mili giây tới khi Activity hiện ra (tương ứng TTID). Chạy vài lần và lấy trung vị, vì từng lần dao động nhiều. TTID cũng xuất hiện trong Logcat ở dòng <code>Displayed</code>, còn lời báo đầy đủ của <code>ReportDrawnWhen</code> ở dòng <code>Fully drawn</code>:</p>
+<div class="code terminal"><div class="file">Terminal</div><pre><code>
+adb logcat -d | grep -E "Displayed|Fully drawn"
+</code></pre></div>
+<p>Số đo trên bản debug và emulator chỉ để tập đọc; đừng dùng để kết luận.</p>
+
+<h2>4. Lỗi thường gặp</h2>
+<details class="error"><summary>Đã thêm <code>key</code> mà mọi dòng vẫn recompose</summary><p>Key không quyết định việc bỏ qua. Kiểm tra tham số của dòng: class có <code>List</code> và bạn đang tạo object mới mỗi lần? <code>remember</code> phép biến đổi (hoặc chuyển vào ViewModel) và cân nhắc <code>@Immutable</code>.</p></details>
+<details class="error"><summary>Giao diện không cập nhật sau khi thêm <code>@Immutable</code> hoặc <code>@Stable</code></summary><p>Bạn đã hứa mà không giữ: nội dung object bị sửa tại chỗ (<code>list.add</code> trên cái <code>ArrayList</code> đằng sau). <code>equals()</code> so object cũ với chính nó nên “bằng”. Luôn tạo bản mới (<code>list + x</code>, <code>copy()</code>), đúng tinh thần bài 1.5.</p></details>
+<details class="error"><summary>Máy nóng, bộ đếm recomposition tăng không ngừng dù không chạm gì</summary><p>Backwards write: ghi state đã đọc ngay trong composition (<code>count++</code> ở thân composable). Chuyển việc ghi vào <code>onClick</code> hoặc effect. Nguyên nhân khác là animation vô hạn đọc trong composition; chuyển sang đọc trong <code>graphicsLayer { }</code>.</p></details>
+<details class="error"><summary><code>derivedStateOf</code> không bao giờ đổi</summary><p>Nó chỉ theo dõi <i>State</i> đọc bên trong khối. Đọc một tham số thường của composable thì không được theo dõi, và <code>remember</code> không khóa sẽ giữ giá trị đầu. Dùng <code>remember(thamSo) { derivedStateOf { … } }</code> hoặc <code>rememberUpdatedState</code> (bài 3.2).</p></details>
+<details class="error"><summary>“Bản của tôi chậm” trong khi chỉ thử bản debug</summary><p>Trước khi sửa code, chạy lại trên bản release ở máy thật. Một phần lớn độ giật của bản debug biến mất. Dự án này chưa cấu hình ký release; bài 3.9 nói cách làm.</p></details>
+<details class="error"><summary>Không thấy báo cáo trong <code>compose_reports</code></summary><p>Task biên dịch đang <code>UP-TO-DATE</code> hoặc lấy từ build cache. Thêm <code>--rerun-tasks</code>.</p></details>
+
+<h2>5. Bài tập</h2>
+<div class="exercise"><div class="lv">Dễ</div><p>Ở bản chậm, chỉ sửa <i>một</i> chỗ: bỏ dòng “Cuộn: … px”. Đoán trước khi chạy: cuộn thì số của màn hình còn tăng không? Bấm “Thêm vào giỏ” thì sao?</p>
+<details><summary>Gợi ý / lời giải</summary><p>Cuộn không còn làm số tăng, vì không còn ai đọc vị trí cuộn trong composition. Bấm giỏ vẫn tăng cả màn hình và các dòng: đó là lỗi (1) và (2), độc lập với lỗi (3). Kiểm tra bằng con số trên màn hình.</p></details>
+</div>
+<div class="exercise"><div class="lv">Trung bình</div><p>Thêm vào bản sửa một thanh mờ dần theo độ cuộn ở trên danh sách: alpha từ 1 xuống 0 trong 200 px đầu. Số của màn hình không được tăng khi cuộn.</p>
+<details><summary>Gợi ý / lời giải</summary><p>Đọc vị trí cuộn trong lambda <code>graphicsLayer</code>, tức pha vẽ:</p><div class="code"><pre><code>
+Text(
+    "Khuyến mãi hôm nay",
+    Modifier.graphicsLayer {
+        val px = if (listState.firstVisibleItemIndex &gt; 0) 200
+                 else listState.firstVisibleItemScrollOffset
+        alpha = 1f - (px / 200f).coerceIn(0f, 1f)
+    },
+)
+</code></pre></div><p>Kiểm tra: cuộn, chữ mờ dần còn <code>Màn hình ×n</code> giữ nguyên (trừ lần dòng chữ đầu/cuộn đổi). <code>derivedStateOf</code> không giúp ở đây vì alpha đổi theo từng pixel.</p></details>
+</div>
+<div class="exercise"><div class="lv">Khó</div><p>Viết test chứng minh: với <code>key</code> và <code>@Immutable</code>, chèn một mục lên đầu chỉ compose thêm đúng một dòng. Gợi ý: dùng khung test ở bước 6, và một composable đọc <code>dong.ten</code>.</p>
+<details><summary>Gợi ý / lời giải</summary><p>Trong <code>setContent</code>, lặp qua danh sách, bọc mỗi dòng trong <code>key(id)</code> (tương đương <code>key</code> của LazyColumn đối với composition):</p><div class="code"><pre><code>
+@Test
+fun `chen dau chi compose them mot dong`() {
+    var ds = sanPhamMau.take(3)
+    chay(soLanDoi = 1) { tick -&gt;
+        if (tick == 1) ds = chenDau(sanPhamMau.take(3))
+        taoDongNhanh(ds).forEach { key(it.id) { ConNhanh(it) } }
+    }
+    assertEquals(4, soLanCon) // 3 lần đầu + 1 dòng mới
+}
+</code></pre></div><p>Đổi sang <code>DongCham</code>/<code>ConCham</code> thì được 7: 3 lần đầu, rồi cả 4 dòng.</p></details>
+</div>
+
+
+<h2>6. Tự kiểm tra</h2>
+<ul class="checklist">
+<li><label><input type="checkbox"> Tôi đo trước và sau mỗi lần tối ưu, trên bản release khi đo thời gian.</label></li>
+<li><label><input type="checkbox"> Tôi giải thích được vì sao <code>ds.map { … }}</code> trong composable có thể làm mọi dòng chạy lại.</label></li>
+<li><label><input type="checkbox"> Tôi biết đọc <code>app-classes.txt</code> để xem một class có stable không.</label></li>
+<li><label><input type="checkbox"> Tôi chuyển được một lần đọc state từ composition sang pha layout hoặc vẽ.</label></li>
+<li><label><input type="checkbox"> Tôi phân biệt được TTID với TTFD và ba loại khởi động.</label></li>
+<li><label><input type="checkbox"> Tôi nói được vì sao Baseline Profile giúp lần mở đầu, và vì sao cần module riêng.</label></li>
+</ul>
+
+<div class="pager" id="pager"></div>
+</main>
+<script src="../assets/course.js"></script>
+</body>
+</html>

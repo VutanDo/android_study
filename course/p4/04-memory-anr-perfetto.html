@@ -1,0 +1,525 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bài 4.4 · Memory leak, ANR, Perfetto — Khóa học Android</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body data-root="../" data-lesson="0404">
+<nav class="sidebar" id="sidebar"></nav>
+<main>
+<div class="breadcrumb">Phần 4 · Chuyên sâu › Bài 4</div>
+<h1>Memory leak, ANR, Perfetto</h1>
+<p class="lead">Ba câu hỏi của một app “chạy được nhưng không ổn”: cái gì đang giữ bộ nhớ, main thread đang bận gì, và làm sao nhìn thấy chúng thay vì đoán.</p>
+<div class="meta"><span class="tag">Chuyên sâu</span><span class="tag">⏱ 150 phút</span></div>
+
+<div class="goals"><h3>🎯 Sau bài này bạn sẽ</h3><ul>
+<li>Giải thích được rò rỉ bộ nhớ bằng khái niệm GC root và chuỗi tham chiếu, và tìm ra chuỗi đó.</li>
+<li>Đọc được <code>dumpsys meminfo</code>, lấy và mở heap dump.</li>
+<li>Nói đúng khi nào hệ thống báo ANR và đọc được file trace của nó.</li>
+<li>Bật StrictMode để bắt I/O trên main thread lúc phát triển.</li>
+<li>Ghi một system trace bằng Perfetto, gắn section của riêng bạn và đọc main thread.</li>
+</ul></div>
+
+<h2>1. Khái niệm</h2>
+
+<p>Ở các bài trước bạn đã gặp lời dặn “đừng giữ Activity trong biến static” (<a href="../p1/03-activity-lifecycle.html">bài 1.3</a>), “đừng làm việc nặng trên main thread” (<a href="../p2/02-coroutines.html">bài 2.2</a>), “gỡ listener trong <code>onDispose</code>” (<a href="../p3/02-side-effects.html">bài 3.2</a>). Bài này không lặp lại các quy tắc. Nó cho bạn dụng cụ để trả lời khi quy tắc đã bị vi phạm ở đâu đó mà không ai biết.</p>
+
+<h3>Bộ nhớ của một process gồm những gì</h3>
+<p>Khi nói “app tốn 200 MB”, con số đó là tổng của nhiều vùng khác nhau, quản lý theo những cách khác nhau.</p>
+<ul>
+<li><b>Java heap</b>: object Kotlin/Java. Do <b>ART</b> (Android Runtime, máy ảo chạy app) quản lý và dọn tự động. Có trần cho mỗi app, tùy máy; vượt trần thì <code>OutOfMemoryError</code>.</li>
+<li><b>Native heap</b>: bộ nhớ cấp bằng <code>malloc</code> từ code C/C++, gồm cả thư viện hệ thống. Từ Android 8.0, dữ liệu điểm ảnh của <code>Bitmap</code> thường nằm ở đây, trên Java heap chỉ còn một object vỏ rất nhỏ.</li>
+<li><b>Graphics</b>: buffer vẽ màn hình, texture, bitmap dạng <code>HARDWARE</code>.</li>
+<li><b>Code và stack</b>: file <code>.dex</code>, <code>.so</code> được ánh xạ vào bộ nhớ, và stack của từng thread.</li>
+</ul>
+<p>Một ảnh cho thấy vì sao phải phân biệt: ảnh 2000 × 1500 giải mã dạng ARGB_8888 cần 2000 × 1500 × 4 = 12 triệu byte, dù file JPEG chỉ vài trăm KB, và phần lớn số đó không nằm trên Java heap. Nhìn mỗi Java heap rồi kết luận “app ổn” là sai.</p>
+<figure class="diagram">
+<svg viewBox="0 0 720 210" width="720" role="img" aria-label="Các vùng bộ nhớ của process app và công cụ quan sát từng vùng">
+<g font-family="sans-serif" font-size="14">
+<rect x="10" y="10" width="700" height="140" rx="12" fill="none" stroke="#8a93a6" stroke-width="2"/>
+<text x="24" y="32" fill="currentColor">Process của app</text>
+<g stroke-width="2">
+<rect x="24" y="44" width="200" height="90" rx="8" fill="#d6e4fb" stroke="#2f6fd6"/>
+<rect x="234" y="44" width="180" height="90" rx="8" fill="#f8e6c4" stroke="#b7791f"/>
+<rect x="424" y="44" width="130" height="90" rx="8" fill="#cfe9dc" stroke="#2e7d5b"/>
+<rect x="564" y="44" width="132" height="90" rx="8" fill="#eef0f4" stroke="#8a93a6"/>
+</g>
+<g fill="#1d2330" text-anchor="middle">
+<text x="124" y="72" font-weight="bold">Java heap</text><text x="124" y="94" font-size="12">object Kotlin/Java</text><text x="124" y="116" font-size="12">ART dọn (GC)</text>
+<text x="324" y="72" font-weight="bold">Native heap</text><text x="324" y="94" font-size="12">malloc, điểm ảnh Bitmap</text><text x="324" y="116" font-size="12">không có GC quét</text>
+<text x="489" y="72" font-weight="bold">Graphics</text><text x="489" y="94" font-size="12">buffer, texture</text>
+<text x="630" y="72" font-weight="bold">Code, stack</text><text x="630" y="94" font-size="12">.dex, .so, thread</text>
+</g>
+<g fill="currentColor" font-size="12" text-anchor="middle"><text x="124" y="172">heap dump thấy chi tiết</text><text x="324" y="172">heapprofd trong Perfetto</text><text x="560" y="172">chỉ thấy tổng</text><text x="360" y="198" font-size="14">dumpsys meminfo liệt kê tổng của tất cả các vùng</text></g>
+</g>
+</svg>
+<figcaption><b>Hình 1.</b> Mỗi vùng có chủ quản và công cụ riêng. Bắt đầu bằng <code>meminfo</code> để biết vùng nào phình, rồi mới đào.</figcaption>
+</figure>
+<p>Ngoài trần của Java heap, tài liệu Android 17 còn công bố <b>giới hạn bộ nhớ theo app</b> dựa trên tổng RAM của máy, áp dụng ở những thiết bị bật tính năng này. Nghĩa là rò rỉ không chỉ làm app chậm dần, nó còn có thể khiến hệ thống kết thúc app.</p>
+
+<h3>GC dọn cái gì: câu hỏi “còn với tới được không”</h3>
+<p><b>Garbage collector</b> (GC, bộ dọn rác) không biết object nào “còn cần”. Nó chỉ biết object nào <b>còn với tới được</b>: bắt đầu từ các <b>GC root</b> (biến static của class đã nạp, biến cục bộ trên stack của thread đang sống, tham chiếu do code native giữ), đi theo mọi tham chiếu. Object nào đi tới được thì giữ, còn lại thì thu hồi.</p>
+<p>ART từ Android 8 mặc định dùng collector <b>Concurrent Copying</b>: phần lớn công việc chạy song song với app, object sống được chép dồn lại để chống phân mảnh, chỉ dừng các thread trong khoảng rất ngắn. Từ Android 10 nó chạy kiểu <b>generational</b>: object mới tạo được quét riêng và thường xuyên hơn, vì đa số chết trẻ. Bản Android mới hơn hoặc máy khác nhau có thể dùng collector khác. Điều bạn cần nhớ: GC rẻ nhưng không miễn phí, cấp phát ồ ạt trong lúc vẽ khiến nó chạy liên tục và tranh CPU với main thread.</p>
+<p><b>Memory leak</b> (rò rỉ bộ nhớ) vì thế có định nghĩa chính xác: một object <i>đã hết vòng đời</i> nhưng vẫn <i>còn đường đi tới</i> từ một GC root. GC không sai, nó làm đúng điều bạn (vô tình) yêu cầu.</p>
+<figure class="diagram">
+<svg viewBox="0 0 760 260" width="760" role="img" aria-label="Chuỗi tham chiếu từ GC root qua static list tới Activity đã destroy">
+<defs><marker id="f2-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8a93a6"/></marker></defs>
+<g font-family="sans-serif" font-size="13">
+<g stroke-width="2">
+<rect x="10" y="40" width="130" height="56" rx="10" fill="#eef0f4" stroke="#8a93a6"/>
+<rect x="180" y="40" width="150" height="56" rx="10" fill="#f8e6c4" stroke="#b7791f"/>
+<rect x="370" y="40" width="150" height="56" rx="10" fill="#f8e6c4" stroke="#b7791f"/>
+<rect x="560" y="40" width="190" height="56" rx="10" fill="#f6d5d0" stroke="#c0392b"/>
+<rect x="560" y="150" width="190" height="56" rx="10" fill="#f6d5d0" stroke="#c0392b"/>
+<rect x="370" y="150" width="150" height="56" rx="10" fill="#cfe9dc" stroke="#2e7d5b"/>
+</g>
+<g fill="#1d2330" text-anchor="middle">
+<text x="75" y="64">GC root</text><text x="75" y="83">(class đã nạp)</text>
+<text x="255" y="64">LeakyRegistry</text><text x="255" y="83">.screens (static)</text>
+<text x="445" y="64">LeakedScreen</text><text x="445" y="83">ballast 5 MB</text>
+<text x="655" y="64">MainActivity cũ</text><text x="655" y="83">isDestroyed = true</text>
+<text x="655" y="174">View, composition,</text><text x="655" y="193">mọi thứ nó giữ</text>
+<text x="445" y="174">WeakReference</text><text x="445" y="193">(watcher)</text>
+</g>
+<g stroke="#8a93a6" stroke-width="2" marker-end="url(#f2-a)">
+<line x1="140" y1="68" x2="177" y2="68"/><line x1="330" y1="68" x2="367" y2="68"/><line x1="520" y1="68" x2="557" y2="68"/><line x1="655" y1="96" x2="655" y2="147"/>
+<line x1="490" y1="150" x2="578" y2="99" stroke-dasharray="5 4"/>
+</g>
+<text x="370" y="24" text-anchor="middle" fill="currentColor">đường tham chiếu mạnh giữ cả cây sống</text>
+<text x="445" y="232" text-anchor="middle" fill="currentColor">nét đứt: thấy được nhưng không giữ sống</text>
+</g>
+</svg>
+<figcaption><b>Hình 2.</b> Sửa rò rỉ là cắt một mắt xích trên đường từ GC root. <code>WeakReference</code> cho phép quan sát mà không tạo thêm mắt xích.</figcaption>
+</figure>
+
+<h3>Bốn hình dạng rò rỉ hay gặp</h3>
+<p>Chúng khác nhau ở bề ngoài nhưng cùng một công thức: <b>thứ sống lâu giữ tham chiếu tới thứ sống ngắn</b>.</p>
+<ul>
+<li><b>Biến static hoặc singleton giữ Activity, View, hay Context của Activity.</b> Kể cả gián tiếp: một singleton “tiện ích” nhận <code>context</code> trong constructor. Cần Context sống lâu thì dùng <code>applicationContext</code>.</li>
+<li><b>Đăng ký callback mà không gỡ.</b> <code>sensorManager.registerListener</code>, <code>registerReceiver</code>, một event bus của bạn. Lambda bắt <code>this</code>, nguồn sự kiện giữ lambda. Trong Compose, chỗ gỡ là <code>DisposableEffect</code> (bài 3.2).</li>
+<li><b>Coroutine sống lâu hơn màn hình.</b> <code>GlobalScope.launch</code> hoặc một scope tự tạo không bao giờ cancel, bên trong có vòng lặp hay <code>collect</code> vô hạn. Biến mà coroutine bắt sống chừng nào nó còn chạy. Dùng <code>viewModelScope</code>, <code>lifecycleScope</code>, <code>LaunchedEffect</code>.</li>
+<li><b>ViewModel giữ View, Activity hoặc lambda từ giao diện.</b> ViewModel sống qua xoay máy (bài 2.1), Activity cũ thì không.</li>
+</ul>
+<p>Activity là nạn nhân đáng lo nhất vì nó kéo theo cả cây giao diện. Xoay máy năm lần với một rò rỉ là năm bản sao nằm trong bộ nhớ.</p>
+
+<h3>LeakCanary làm việc thế nào</h3>
+<p><b>LeakCanary</b> là thư viện mã nguồn mở tự phát hiện rò rỉ trong bản debug. Nó theo dõi các object đáng lẽ phải chết (Activity, Fragment, View của Fragment, ViewModel đã clear, Service đã destroy) bằng <code>WeakReference</code>. Nếu sau khi yêu cầu GC mà object vẫn còn, nó dump heap, phân tích và hiện đúng chuỗi tham chiếu như Hình 2. Demo của bài này tự viết phiên bản tí hon của ý tưởng đó.</p>
+<p>Thêm vào dự án thật chỉ cần một dòng, không cần code khởi tạo (theo trang Getting started; project khóa học không thêm dependency này):</p>
+<div class="code"><div class="file">app/build.gradle.kts</div><pre><code>
+dependencies {
+    // debugImplementation: LeakCanary chỉ được chạy ở bản debug.
+    debugImplementation("com.squareup.leakcanary:leakcanary-android:2.14")
+}
+</code></pre></div>
+<p>Trong dự án dùng version catalog, khai báo trong <code>libs.versions.toml</code> rồi viết <code>debugImplementation(libs.leakcanary.android)</code>. Khi nó chạy, Logcat có dòng tag <code>LeakCanary</code> báo “LeakCanary is running and ready to detect leaks”.</p>
+
+<h3>Main thread, khung hình và jank</h3>
+<p>Bài 2.2 đã nói main thread có khoảng 16 ms cho mỗi khung hình ở 60 Hz. Cơ chế cụ thể: main thread chạy một vòng lặp (<code>Looper</code>) lấy từng message trong hàng đợi ra xử lý. Nhịp màn hình (vsync) đến, <code>Choreographer</code> đưa vào hàng đợi một lượt <code>doFrame</code>: xử lý input, chạy animation, recomposition, layout, ghi lệnh vẽ. Sau đó RenderThread gửi lệnh cho GPU.</p>
+<p>Vòng lặp chỉ làm một việc một lúc. Nếu một lambda bấm nút chạy 300 ms, mọi thứ xếp sau nó đứng chờ, kể cả <code>doFrame</code>. Người dùng thấy hình đứng rồi giật: đó là <b>jank</b>.</p>
+<figure class="diagram">
+<svg viewBox="0 0 760 190" width="760" role="img" aria-label="Dòng thời gian main thread: khung hình đều đặn rồi một khối 300 ms làm mất nhiều khung">
+<g font-family="sans-serif" font-size="13">
+<text x="10" y="24" fill="currentColor">vsync</text>
+<g stroke="#8a93a6" stroke-width="1" stroke-dasharray="3 3"><path d="M70 14V130M106 14V130M142 14V130M178 14V130M214 14V130M250 14V130M286 14V130M322 14V130M358 14V130M394 14V130M430 14V130M466 14V130M502 14V130M538 14V130M574 14V130M610 14V130M646 14V130M682 14V130M718 14V130"/></g>
+<text x="10" y="76" fill="currentColor">main</text>
+<g fill="#cfe9dc" stroke="#2e7d5b" stroke-width="2"><rect x="70" y="56" width="22" height="32"/><rect x="106" y="56" width="22" height="32"/><rect x="142" y="56" width="22" height="32"/><rect x="646" y="56" width="22" height="32"/><rect x="682" y="56" width="22" height="32"/></g>
+<rect x="178" y="56" width="468" height="32" fill="#f6d5d0" stroke="#c0392b" stroke-width="2"/>
+<text x="412" y="77" text-anchor="middle" fill="#1d2330">onClick → Thread.sleep(300): một message duy nhất</text>
+<g fill="currentColor" text-anchor="middle"><text x="130" y="112">doFrame đều</text><text x="412" y="150">khoảng 18 nhịp vsync không có khung mới, chạm cũng phải chờ</text><text x="412" y="176" fill="#8a93a6">5 giây không phản hồi input thì thành ANR</text></g>
+</g>
+</svg>
+<figcaption><b>Hình 3.</b> Jank và ANR là cùng một bệnh ở hai mức độ: main thread không quay lại hàng đợi kịp.</figcaption>
+</figure>
+<p>Logcat có dòng <code>Choreographer: Skipped N frames!</code>, nhưng theo mã nguồn Android 15, mặc định nó chỉ in khi bỏ từ 30 khung trở lên (nửa giây ở 60 Hz). Jank 300 ms <b>không</b> để lại dòng nào. Không thấy cảnh báo không có nghĩa là mượt; đó là lý do cần trace.</p>
+
+<h3>ANR: ngưỡng cụ thể</h3>
+<p><b>ANR</b> (Application Not Responding) là khi hệ thống kết luận app không phản hồi. Theo tài liệu chính thức (<a href="https://developer.android.com/topic/performance/anrs/diagnose-and-fix-anrs">Diagnose and fix ANRs</a>):</p>
+<table>
+<tr><th>Loại</th><th>Ngưỡng</th></tr>
+<tr><td>Input (chạm, phím) không được xử lý</td><td>5 giây</td></tr>
+<tr><td>BroadcastReceiver, intent có cờ foreground</td><td>10 giây (Android 14 trở lên: 10–20 giây nếu process thiếu CPU)</td></tr>
+<tr><td>BroadcastReceiver, intent thường</td><td>60 giây (Android 14 trở lên: 60–120 giây)</td></tr>
+<tr><td>Service không chạy xong <code>onCreate</code>/<code>onStartCommand</code>/<code>onBind</code></td><td>20 giây (foreground), 200 giây (background)</td></tr>
+<tr><td><code>startForegroundService</code> mà không gọi <code>startForeground</code></td><td>5 giây</td></tr>
+</table>
+<p>Hai điều hay bị hiểu sai. Ngưỡng input tính từ lúc <i>có sự kiện đang chờ</i>: main thread bị chặn 8 giây mà không ai chạm thì không có ANR input, chỉ có app đứng hình. Và thủ phạm không nhất thiết là code của bạn đang chạy: main thread cũng có thể đang chờ một lock do thread khác giữ, chờ một lời gọi Binder đồng bộ, hoặc kẹt deadlock.</p>
+<p>Khi ANR xảy ra, hệ thống chụp stack của các thread và ghi vào <code>/data/anr/</code>. Trên emulator image “Google APIs” bạn đọc được trực tiếp; trên máy thật thì dùng bug report, hoặc Play Console cho app đã phát hành:</p>
+<div class="code terminal"><div class="file">Terminal</div><pre><code>
+adb root
+adb shell ls /data/anr
+adb pull /data/anr/TÊN_FILE_anr
+# không root được: gom mọi thứ (lâu, file zip lớn)
+adb bugreport bugreport.zip
+</code></pre></div>
+<p>Trong file, tìm <code>"main" prio=</code> và đọc stack ngay dưới đó, kèm trạng thái thread. <code>Sleeping</code> hoặc <code>Blocked</code> trỏ tới chỗ đang chờ; nếu có dòng “held by thread N” thì đọc tiếp stack của thread N. Lưu ý stack được chụp <i>sau</i> khi quá hạn: nếu main đã rảnh trở lại, bạn sẽ thấy nó đứng ở <code>nativePollOnce</code> và file đó không giúp được gì nhiều.</p>
+
+<h3>StrictMode: bắt lỗi trước khi nó thành ANR</h3>
+<p>Đọc ghi file trên máy của bạn thường mất vài mili giây nên không ai để ý. Trên máy cũ, bộ nhớ sắp đầy, cùng thao tác đó có thể lâu hơn nhiều lần. <b>StrictMode</b> là công cụ của hệ thống bắt những việc <i>có nguy cơ chậm</i> ngay khi chúng xảy ra, không cần đợi chúng chậm thật. <code>ThreadPolicy</code> theo dõi một thread (đọc, ghi đĩa, mạng); <code>VmPolicy</code> theo dõi cả process (ví dụ <code>Closeable</code> quên đóng, Activity bị giữ lại). Hình phạt thường dùng là <code>penaltyLog</code>. Trong app thật, bật một lần trong <code>Application.onCreate</code>, chỉ ở bản debug.</p>
+
+<h3>Perfetto: nhìn cả hệ thống theo thời gian</h3>
+<p>Heap dump là ảnh chụp bộ nhớ tại một thời điểm. <b>System trace</b> thì như một cuộn phim: trong vài giây, mỗi CPU chạy thread nào, main thread đang ở đoạn nào, khung hình nào trễ. <b>Perfetto</b> là bộ công cụ trace của Android; bạn ghi trên máy, mở file tại <a href="https://ui.perfetto.dev">ui.perfetto.dev</a> (trang xử lý file ngay trong trình duyệt).</p>
+<p>Trace không lấy mẫu mọi hàm của bạn. Nó chỉ thấy những <b>section</b> được đánh dấu: framework đánh dấu sẵn (<code>Choreographer#doFrame</code>, layout, binder), còn phần của app thì bạn tự đánh dấu bằng <code>android.os.Trace</code>. Thư viện <code>androidx.tracing</code> có hàm <code>trace("tên") { }</code> gọn hơn; trong project này nó chỉ có mặt gián tiếp lúc chạy chứ không nằm trên classpath biên dịch, và bài này không thêm dependency, nên ta viết một hàm bọc sáu dòng.</p>
+
+<div class="callout info"><span class="title">💡 Ghi nhớ</span>Đo trước, sửa sau. <code>meminfo</code> cho biết vùng nào phình, heap dump cho biết ai giữ, trace cho biết thời gian đi đâu.</div>
+
+<h2>2. Thực hành từng bước</h2>
+<ol class="steps">
+<li><b>Tạo rò rỉ có kiểm soát.</b> Một <code>object</code> giữ Activity kèm một mảng 5 MB đóng vai dữ liệu nặng mà màn hình thật hay mang theo, tối đa 8 bản để app không hết bộ nhớ.
+<div class="code" data-src="course/p4/memory/LeakScreen.kt#leak"><div class="file">LeakScreen.kt</div><pre><code>
+private const val BALLAST_BYTES = 5 * 1024 * 1024
+private const val MAX_LEAKS = 8
+
+class LeakedScreen(val activity: Activity, val ballast: ByteArray = ByteArray(BALLAST_BYTES))
+
+/** SAI CỐ Ý: một object (GC root qua class của nó) giữ strong reference tới Activity. */
+object LeakyRegistry {
+    val screens = mutableListOf&lt;LeakedScreen&gt;()
+
+    fun keep(activity: Activity) {
+        if (screens.size &lt; MAX_LEAKS) screens += LeakedScreen(activity)
+        Trace.setCounter("L0404 leaked", screens.size.toLong())
+        Log.d("Lesson0404", "giữ ${activity.hashCode().toString(16)}, tổng ${screens.size}")
+    }
+
+    fun release() {
+        screens.clear()
+        Trace.setCounter("L0404 leaked", 0)
+    }
+}
+</code></pre></div></li>
+<li><b>Máy dò rò rỉ tí hon.</b> Ghi nhớ Activity bằng <code>WeakReference</code>, rồi hỏi ai còn sống dù đã destroy.
+<div class="code" data-src="course/p4/memory/LeakWatcher.kt#watcher"><div class="file">LeakWatcher.kt</div><pre><code>
+/**
+ * Ý tưởng cốt lõi của LeakCanary, thu nhỏ: giữ WeakReference tới object đáng lẽ phải chết.
+ * WeakReference không ngăn GC, nên sau GC mà vẫn lấy được object ra thì có ai đó đang giữ nó.
+ */
+class LeakWatcher&lt;T : Any&gt; {
+    private val refs = mutableListOf&lt;WeakReference&lt;T&gt;&gt;()
+
+    fun watch(target: T) {
+        if (refs.none { it.get() === target }) refs += WeakReference(target)
+    }
+
+    /** Những object còn sống và thỏa [shouldBeGone]. Gọi sau khi đã yêu cầu GC. */
+    fun retained(shouldBeGone: (T) -&gt; Boolean): List&lt;T&gt; {
+        refs.removeAll { it.get() == null }
+        return refs.mapNotNull { it.get() }.filter(shouldBeGone)
+    }
+}
+</code></pre></div>
+<div class="code" data-src="course/p4/memory/LeakScreen.kt#snapshot"><div class="file">LeakScreen.kt</div><pre><code>
+private fun snapshot(): MemorySnapshot {
+    val runtime = Runtime.getRuntime()
+    return MemorySnapshot(
+        held = LeakyRegistry.screens.size,
+        retained = activityWatcher.retained { it.isDestroyed }.size,
+        javaMb = (runtime.totalMemory() - runtime.freeMemory()) / (1024 * 1024),
+        nativeMb = Debug.getNativeHeapAllocatedSize() / (1024 * 1024),
+    )
+}
+
+/** Yêu cầu GC rồi đọc số. gc() chỉ là lời đề nghị, nhưng đủ tốt để quan sát khi học. */
+private suspend fun collectThenSnapshot(): MemorySnapshot {
+    Runtime.getRuntime().gc()
+    delay(300)
+    return snapshot()
+}
+</code></pre></div>
+<p>Màn hình gọi <code>watch(activity)</code> mỗi khi có Activity mới. Nút “Rò rỉ” giữ Activity rồi gọi <code>recreate()</code>: hủy và tạo lại như khi xoay máy.</p></li>
+<li><b>Hàm bọc trace.</b> <code>beginSection</code> và <code>endSection</code> ghép cặp theo thread, nên <code>try/finally</code> là bắt buộc. Tên dài tối đa 127 ký tự.
+<div class="code" data-src="course/p4/memory/MainThreadWork.kt#trace-helper"><div class="file">MainThreadWork.kt</div><pre><code>
+/** Đánh dấu một đoạn code trên system trace. begin và end phải cùng thread, nên [block] không suspend. */
+inline fun &lt;T&gt; traceSection(name: String, block: () -&gt; T): T {
+    Trace.beginSection(name)
+    try {
+        return block()
+    } finally {
+        Trace.endSection()
+    }
+}
+</code></pre></div></li>
+<li><b>Ba kiểu làm việc nặng.</b> Ngủ trên main (mô phỏng I/O chậm), tính toán trên main, và cùng phép tính trên <code>Dispatchers.Default</code>. Việc đi qua nhiều thread dùng <code>beginAsyncSection</code>.
+<div class="code" data-src="course/p4/memory/MainThreadWork.kt#work"><div class="file">MainThreadWork.kt</div><pre><code>
+/** Việc tốn CPU thuần túy: đếm số nguyên tố nhỏ hơn [limit] bằng cách thử chia. */
+fun countPrimes(limit: Int): Int {
+    var count = 0
+    for (n in 2 until limit) {
+        var d = 2
+        var prime = true
+        while (d * d &lt;= n) {
+            if (n % d == 0) {
+                prime = false
+                break
+            }
+            d++
+        }
+        if (prime) count++
+    }
+    return count
+}
+</code></pre></div>
+<div class="code" data-src="course/p4/memory/JankScreen.kt#block"><div class="file">JankScreen.kt</div><pre><code>
+private fun blockMain(millis: Long) = traceSection("L0404:sleep-$millis") {
+    Thread.sleep(millis) // SAI CỐ Ý: main thread đứng yên, không vẽ, không nhận chạm
+}
+
+private fun primesOnMain(): Int = traceSection("L0404:primes-main") { countPrimes(PRIME_LIMIT) }
+
+private suspend fun primesOnDefault(): Int {
+    // Việc chạy qua nhiều thread dùng async section: ghép cặp bằng tên + cookie, không theo thread.
+    Trace.beginAsyncSection("L0404:primes-async", 1)
+    try {
+        return withContext(Dispatchers.Default) {
+            traceSection("L0404:primes-worker") { countPrimes(PRIME_LIMIT) }
+        }
+    } finally {
+        Trace.endAsyncSection("L0404:primes-async", 1)
+    }
+}
+</code></pre></div></li>
+<li><b>Đo khoảng trống giữa hai khung hình.</b> <code>withFrameNanos</code> trả về mỗi khung một lần; hai mốc cách nhau xa nghĩa là main đã không kịp vẽ.
+<div class="code" data-src="course/p4/memory/MainThreadWork.kt#frame-gap"><div class="file">MainThreadWork.kt</div><pre><code>
+/** Ghi khoảng cách lớn nhất giữa hai frame liên tiếp. Main thread bị chặn thì khoảng cách này phình ra. */
+class FrameGapTracker {
+    private var lastFrameNanos = 0L
+    var worstGapMs = 0L
+        private set
+
+    /** Trả về true khi vừa có kỷ lục mới, để giao diện chỉ cập nhật lúc cần. */
+    fun onFrame(frameNanos: Long): Boolean {
+        val gapMs = if (lastFrameNanos == 0L) 0 else (frameNanos - lastFrameNanos) / 1_000_000
+        lastFrameNanos = frameNanos
+        if (gapMs &lt;= worstGapMs) return false
+        worstGapMs = gapMs
+        return true
+    }
+
+    /** Xóa kỷ lục nhưng giữ mốc frame trước, nếu không sẽ bỏ lỡ đúng khoảng trống sắp đo. */
+    fun resetWorst() {
+        worstGapMs = 0
+    }
+}
+</code></pre></div>
+<div class="code" data-src="course/p4/memory/JankScreen.kt#frame-loop"><div class="file">JankScreen.kt</div><pre><code>
+val tracker = remember { FrameGapTracker() }
+var worstGap by remember { mutableLongStateOf(0L) }
+LaunchedEffect(tracker) {
+    // Vài frame đầu còn đang dựng màn hình: bỏ qua rồi mới đo.
+    repeat(30) { withFrameNanos { tracker.onFrame(it) } }
+    tracker.resetWorst()
+    while (true) {
+        withFrameNanos { if (tracker.onFrame(it)) worstGap = tracker.worstGapMs }
+    }
+}
+</code></pre></div>
+<p>Vòng lặp này đòi khung hình liên tục, tốn pin. Nó chỉ dành cho màn hình thí nghiệm; đo trong app thật dùng JankStats hoặc Macrobenchmark.</p></li>
+<li><b>StrictMode quanh một đoạn code.</b> Bật, chạy, trả policy cũ, để phần còn lại của app không bị ảnh hưởng. Bẫy cần biết: StrictMode gom vi phạm lại và chỉ báo khi message hiện tại của main thread chạy xong, theo policy đang đặt <i>lúc đó</i>. Bản đầu của demo trả policy ngay trong <code>finally</code>: Logcat vẫn in vi phạm nhưng listener không bao giờ được gọi. Vì vậy policy cũ được trả ở một message sau.
+<div class="code" data-src="course/p4/memory/JankScreen.kt#strict"><div class="file">JankScreen.kt</div><pre><code>
+/**
+ * Bật StrictMode cho một đoạn code, ghi vi phạm vào [onViolation], rồi trả policy cũ.
+ * StrictMode chỉ báo vi phạm khi message hiện tại của main thread chạy xong, và báo theo
+ * policy đang đặt lúc đó. Trả policy cũ ngay trong `finally` thì listener mất trước khi kịp
+ * được gọi (Logcat vẫn có, UI thì không), nên ta trả policy ở một message sau.
+ */
+private fun writeFileUnderStrictMode(context: Context, onViolation: (String) -&gt; Unit) {
+    val old = StrictMode.getThreadPolicy()
+    StrictMode.setThreadPolicy(
+        StrictMode.ThreadPolicy.Builder()
+            .detectDiskReads()
+            .detectDiskWrites()
+            .penaltyLog()
+            .penaltyListener(context.mainExecutor) { violation -&gt; onViolation(violation.javaClass.simpleName) }
+            .build(),
+    )
+    try {
+        File(context.cacheDir, "l0404.txt").writeText("ghi trên main thread")
+    } finally {
+        Handler(Looper.getMainLooper()).post { StrictMode.setThreadPolicy(old) }
+    }
+}
+</code></pre></div></li>
+<li><b>Test phần logic.</b> Máy dò rò rỉ test được theo chiều chắc chắn: object còn bị giữ thì phải thấy. Chiều ngược lại phụ thuộc lúc GC chạy nên không đưa vào unit test.
+<div class="code" data-src="/app/src/test/java/com/example/myapplication/course/p4/Lesson0404Test.kt#test-watcher"><div class="file">Lesson0404Test.kt</div><pre><code>
+@Test
+fun `object con bi giu thi watcher thay`() {
+    val watcher = LeakWatcher&lt;StringBuilder&gt;()
+    val held = StringBuilder("destroyed")
+    watcher.watch(held)
+    watcher.watch(held) // theo dõi hai lần vẫn chỉ tính một
+
+    System.gc()
+
+    assertEquals(1, watcher.retained { it.startsWith("destroyed") }.size)
+    assertEquals(0, watcher.retained { it.startsWith("alive") }.size)
+}
+</code></pre></div>
+<div class="code terminal"><div class="file">Terminal</div><pre><code>
+./gradlew :app:testDebugUnitTest --tests "com.example.myapplication.course.p4.Lesson0404Test"
+</code></pre></div></li>
+</ol>
+
+<h2>3. Chạy thử</h2>
+<div class="phones">
+<figure class="phone-wrap"><div class="phone"><img src="../assets/img/0404-leak.png" alt="Màn hình rò rỉ: số Activity bị giữ bằng 0, kèm Java heap và native heap"></div><figcaption><b>Hình 4.</b> Lúc mới mở: chưa giữ gì.</figcaption></figure>
+<figure class="phone-wrap"><div class="phone"><img src="../assets/img/0404-jank.png" alt="Màn hình jank với thanh tiến trình chạy, dòng khoảng trống lớn nhất giữa hai frame 99 ms, trạng thái Chưa chạy gì và các nút chặn main thread"></div><figcaption><b>Hình 5.</b> Thanh chạy là đồng hồ báo main thread. Chưa bấm gì mà đã có khoảng trống 99 ms: đó là lúc màn hình vừa mở.</figcaption></figure>
+</div>
+<video src="../assets/video/0404-leak.mp4" controls muted loop playsinline></video>
+<video src="../assets/video/0404-jank.mp4" controls muted loop playsinline></video>
+
+<h3>Thí nghiệm 1: nhìn rò rỉ lớn lên</h3>
+<p>Mở <code>0404-leak</code>, bấm “Rò rỉ: giữ Activity rồi tạo lại” ba lần. Kết quả mong đợi: “Trong static list” là 3, “Đã destroy mà chưa được thu hồi” là 3, Java heap tăng khoảng 15 MB. Bấm “Chỉ tạo lại” ba lần: “Trong static list” đứng yên ở 3, còn “Đã destroy mà chưa được thu hồi” có thể nhích lên một hai đơn vị (lần đo thử: 3 → 4). Activity cũ không bị ai giữ, nó chỉ chưa tới lượt GC; bấm nút GC ở dưới là nó biến mất, còn ba Activity bị static list giữ thì không. Đây cũng là lý do LeakCanary chờ vài giây và ép GC trước khi kết luận có rò rỉ. Rồi xem từ phía hệ thống:</p>
+<div class="code terminal"><div class="file">Terminal</div><pre><code>
+adb shell am start -n com.example.myapplication/.MainActivity --es demo 0404-leak
+adb shell dumpsys meminfo com.example.myapplication
+</code></pre></div>
+<p>Trong kết quả có khối <b>App Summary</b> (Java Heap, Native Heap, Code, Stack, Graphics) và khối <b>Objects</b>. Dòng <code>Activities:</code> trong Objects là số Activity còn trong bộ nhớ: sau ba lần rò rỉ, mong đợi 4 dù trên màn hình chỉ có một (nhiều hơn nếu vừa bấm “Chỉ tạo lại” mà chưa GC). Bấm “Gỡ rò rỉ và chạy GC”, chạy lại lệnh, con số về 1.</p>
+
+<h3>Thí nghiệm 2: heap dump, tìm người giữ</h3>
+<p>Tạo lại rò rỉ (ba lần), rồi chụp heap:</p>
+<div class="code terminal"><div class="file">Terminal</div><pre><code>
+# -g: chạy GC trước khi dump, để rác chưa dọn không làm nhiễu
+adb shell am dumpheap -g com.example.myapplication /data/local/tmp/l0404.hprof
+sleep 5
+adb pull /data/local/tmp/l0404.hprof
+</code></pre></div>
+<p>Mở file bằng Android Studio (File &gt; Open), hoặc chụp trực tiếp trong Profiler bằng tác vụ “Analyze Memory Usage (Heap Dump)”; tên menu có thể khác tùy phiên bản. Trong khung xem:</p>
+<ul>
+<li>Bật bộ lọc <b>Activity/Fragment leaks</b>: nó liệt kê các Activity đã destroy mà còn trong heap.</li>
+<li>Chọn một instance <code>MainActivity</code>, xem tab <b>References</b>: đi ngược lên bạn sẽ gặp <code>LeakedScreen</code>, rồi list, rồi <code>LeakyRegistry</code>. Đó chính là Hình 2.</li>
+<li><b>Shallow Size</b> là kích thước riêng object; <b>Retained Size</b> là tổng bộ nhớ được giải phóng nếu object đó chết. Sắp theo Retained Size để tìm thứ đáng sửa trước.</li>
+</ul>
+
+<h3>Thí nghiệm 3: jank và StrictMode</h3>
+<p>Mở <code>0404-jank</code> và bấm lần lượt. “Chặn main 300 ms”: thanh tiến trình khựng, khoảng trống lớn nhất hiện cỡ 300 ms trở lên. Trên máy thật 300 ms là khoảng 18 khung, dưới ngưỡng 30 nên Logcat không có dòng “Skipped”. Trên emulator con số thường phình gấp đôi (lần đo thử: 633 ms) vì chính lệnh <code>input tap</code> và bộ dựng hình giả lập cũng tốn thời gian, nên dòng “Skipped” có thể xuất hiện. Hãy so sánh các nút với nhau, đừng so với con số tuyệt đối. “Đếm số nguyên tố trên main”: khựng tương tự, thời gian tùy CPU. “Cùng việc đó trên Dispatchers.Default”: thanh vẫn chạy, khoảng trống nhỏ hơn hẳn (lần đo thử trên emulator: 266 ms, so với 633 ms của nút chặn 300 ms), kết quả đến sau. Cả hai đếm ra 78498. “Ghi file trên main”: dòng kết quả đổi thành “StrictMode bắt được: …Violation”, còn Logcat có:</p>
+<div class="code terminal"><div class="file">Terminal</div><pre><code>
+adb logcat -d -s StrictMode
+</code></pre></div>
+<p>Kết quả mong đợi: dòng <code>StrictMode policy violation</code> với <code>DiskReadViolation</code> hoặc <code>DiskWriteViolation</code>, kèm stack trace chỉ đúng vào <code>writeFileUnderStrictMode</code>.</p>
+
+<h3>Thí nghiệm 4: ghi trace</h3>
+<p>Lưu cấu hình sau thành <code>l0404.pbtx</code>. <code>atrace_apps</code> là dòng quyết định: thiếu nó thì section của app không xuất hiện.</p>
+<div class="code terminal"><div class="file">l0404.pbtx</div><pre><code>
+buffers { size_kb: 65536 fill_policy: RING_BUFFER }
+data_sources {
+  config {
+    name: "linux.ftrace"
+    ftrace_config {
+      ftrace_events: "sched/sched_switch"
+      ftrace_events: "sched/sched_waking"
+      atrace_categories: "view"
+      atrace_categories: "input"
+      atrace_categories: "am"
+      atrace_categories: "dalvik"
+      atrace_apps: "com.example.myapplication"
+    }
+  }
+}
+data_sources { config { name: "linux.process_stats" } }
+data_sources { config { name: "android.surfaceflinger.frametimeline" } }
+duration_ms: 10000
+</code></pre></div>
+<p>Mở demo trước, chạy lệnh, rồi trong 10 giây bấm lần lượt ba nút đầu. Đưa config qua stdin để tránh chuyện quyền đọc file trên máy:</p>
+<div class="code terminal"><div class="file">Terminal</div><pre><code>
+cat l0404.pbtx | adb shell perfetto --txt -c - -o /data/misc/perfetto-traces/l0404.pftrace
+adb pull /data/misc/perfetto-traces/l0404.pftrace
+</code></pre></div>
+<p>Kéo file vào ui.perfetto.dev rồi đọc theo thứ tự:</p>
+<ol>
+<li>Mở nhóm process <code>com.example.myapplication</code>, ghim (pin) thread chính và RenderThread lên đầu. Phím W/S để phóng to thu nhỏ, A/D để trượt.</li>
+<li>Tìm (ô search) <code>L0404</code>. Bạn sẽ thấy <code>L0404:sleep-300</code> nằm trên thread chính; thanh trạng thái phía trên nó cho biết thread đang <i>Sleeping</i>.</li>
+<li>So với <code>L0404:primes-main</code>: cùng chặn main, nhưng trạng thái là <i>Running</i>. Sleeping nghĩa là đang chờ cái gì đó (I/O, lock); Running nghĩa là đang đốt CPU. Hai bệnh, hai cách chữa.</li>
+<li>Bản trên Default: <code>L0404:primes-worker</code> nằm ở một thread <code>DefaultDispatch</code>, còn thread chính vẫn có các <code>Choreographer#doFrame</code> đều đặn.</li>
+<li>Hàng <b>Expected Timeline</b> và <b>Actual Timeline</b> (Android 12 trở lên) so hạn chót của khung với thời điểm thật; khung trễ được tô khác màu.</li>
+</ol>
+<p>Số đo trên bản debug và emulator chỉ để <i>định vị</i> vấn đề. Muốn kết luận “nhanh hơn bao nhiêu”, đo bản release profileable trên máy thật như ở bài 3.7.</p>
+
+<h3>Thí nghiệm 5 (tùy chọn): ANR thật</h3>
+<p>Bật “Cho phép thử ANR thật”, bấm nút chặn 8 giây rồi chạm liên tục vào màn hình. Sau khoảng 5 giây kể từ lần chạm bị kẹt, mong đợi hộp thoại “isn't responding” và một file mới trong <code>/data/anr/</code>; stack của thread <code>main</code> chứa <code>Thread.sleep</code> và <code>blockMain</code>. Đừng gắn debugger khi thử.</p>
+
+<h2>4. Lỗi thường gặp</h2>
+<details class="error"><summary><code>java.lang.OutOfMemoryError: Failed to allocate a … byte allocation</code></summary><p>Java heap chạm trần. Stack trace chỉ chỗ xin bộ nhớ cuối cùng, thường không phải thủ phạm: thứ đã chiếm heap nằm ở nơi khác. Lấy heap dump và sắp theo Retained Size. Nguyên nhân hay gặp: ảnh giải mã nguyên kích thước (dùng Coil, bài 2.6), cache không giới hạn, rò rỉ Activity. <code>android:largeHeap="true"</code> chỉ lùi thời điểm crash.</p></details>
+<details class="error"><summary>Trace không có section nào của app</summary><p>Thiếu <code>atrace_apps</code> đúng applicationId trong config, hoặc bạn bấm nút ngoài khoảng 10 giây đang ghi. Với bản release, app cần <code>profileable</code> để công cụ bên ngoài theo dõi được.</p></details>
+<details class="error"><summary>Section dài vô lý hoặc đóng nhầm khi dùng với coroutine</summary><p>Bạn gọi <code>beginSection</code>, gọi một hàm suspend, rồi <code>endSection</code>. Sau khi suspend, coroutine có thể tiếp tục trên thread khác, và trong lúc chờ thread cũ chạy việc khác nằm lọt vào section của bạn. Sửa: section đồng bộ chỉ bọc đoạn không suspend; cả quãng suspend dùng <code>beginAsyncSection</code>/<code>endAsyncSection</code> với cookie riêng cho mỗi lần chạy.</p></details>
+<details class="error"><summary>Bọc trong <code>viewModelScope.launch</code> rồi mà vẫn jank</summary><p><code>launch</code> mặc định chạy trên main; nó đổi <i>lúc</i> chạy chứ không đổi <i>chỗ</i> chạy. Cần <code>withContext(Dispatchers.Default)</code> cho tính toán, <code>Dispatchers.IO</code> cho chặn chờ (bài 2.2). Trong trace bạn sẽ vẫn thấy đoạn nặng nằm trên thread chính.</p></details>
+<details class="error"><summary>Bấm “chạy GC” mà bộ nhớ trong meminfo không giảm</summary><p>Chưa chắc là rò rỉ. <code>Runtime.gc()</code> chỉ là lời đề nghị, ART có thể giữ vùng nhớ trống để dùng lại thay vì trả hệ điều hành, và tổng <b>PSS</b> (phần RAM được tính cho process trong meminfo) gồm nhiều thứ ngoài Java heap. Dấu hiệu rò rỉ đáng tin là số đối tượng tăng đều sau mỗi vòng mở–đóng màn hình và không về mức cũ.</p></details>
+<details class="error"><summary>App release crash <code>StrictMode</code> hoặc chậm vì log</summary><p>Bạn bật StrictMode với <code>penaltyDeath</code> cho mọi bản. Chỉ bật khi <code>BuildConfig.DEBUG</code> (cần bật <code>buildFeatures.buildConfig</code>) hoặc đặt trong source set <code>debug</code>.</p></details>
+
+<h2>5. Bài tập</h2>
+<div class="exercise"><div class="lv">Dễ</div><p>Trong <code>0404-leak</code>, bấm “Rò rỉ” hai lần rồi <i>xoay máy</i> hai lần. Dự đoán hai con số và dòng <code>Activities:</code> của meminfo, rồi kiểm tra.</p>
+<details><summary>Gợi ý / lời giải</summary><p>Hai số vẫn là 2: xoay máy tạo Activity mới nhưng không ai gọi <code>keep</code>, bản bị hủy được thu hồi. meminfo (sau khi GC đã chạy) mong đợi 3: một đang hiện, hai bị giữ. Nếu thấy nhiều hơn, chạy lại sau vài giây vì rác chưa được dọn.</p></details></div>
+<div class="exercise"><div class="lv">Trung bình</div><p>Đoạn sau rò rỉ. Chỉ ra chuỗi tham chiếu, sửa, và viết test chứng minh listener đã được gỡ.</p>
+<div class="code"><pre><code>
+object PriceBus {
+    val listeners = mutableListOf&lt;(Int) -&gt; Unit&gt;()
+}
+
+@Composable
+fun Price() {
+    var price by remember { mutableIntStateOf(0) }
+    LaunchedEffect(Unit) { PriceBus.listeners += { price = it } }
+    Text("$price")
+}
+</code></pre></div>
+<details><summary>Gợi ý / lời giải</summary><p>Chuỗi: <code>PriceBus</code> → list → lambda → state của màn hình (và mọi thứ lambda bắt). <code>LaunchedEffect</code> chạy xong ngay, việc nó bị hủy không gỡ được gì. Dùng <code>DisposableEffect</code>:</p>
+<div class="code"><pre><code>
+fun subscribe(listener: (Int) -&gt; Unit): () -&gt; Unit {
+    PriceBus.listeners += listener
+    return { PriceBus.listeners -= listener }
+}
+
+// trong composable
+DisposableEffect(Unit) {
+    val unsubscribe = subscribe { price = it }
+    onDispose { unsubscribe() }
+}
+
+@Test
+fun `go listener`() {
+    val unsubscribe = subscribe { }
+    assertEquals(1, PriceBus.listeners.size)
+    unsubscribe()
+    assertEquals(0, PriceBus.listeners.size)
+}
+</code></pre></div></details></div>
+<div class="exercise"><div class="lv">Khó</div><p>Màn hình sau giật khi gõ vào ô tìm kiếm. Dùng trace chứng minh thủ phạm, sửa, rồi trace lại để so.</p>
+<div class="code"><pre><code>
+@Composable
+fun SearchScreen(items: List&lt;String&gt;) {
+    var query by rememberSaveable { mutableStateOf("") }
+    val result = items.filter { it.contains(query, ignoreCase = true) }.sorted()
+    Column {
+        TextField(query, { query = it })
+        LazyColumn { items(result) { Text(it) } }
+    }
+}
+</code></pre></div>
+<details><summary>Gợi ý / lời giải</summary><p>Bọc phép tính bằng <code>traceSection("search:filter") { … }</code>, gọi màn hình với 50 000 chuỗi, ghi trace trong lúc gõ. Slice nằm trong khung recomposition trên thread chính và lặp lại mỗi lần recomposition, kể cả khi query không đổi. Cách sửa tối thiểu là <code>remember(items, query)</code>, nhưng mỗi phím vẫn tính trên main. Cách sửa đủ: đưa vào ViewModel.</p>
+<div class="code"><pre><code>
+val result: StateFlow&lt;List&lt;String&gt;&gt; = query
+    .mapLatest { q ->
+        withContext(Dispatchers.Default) {
+            traceSection("search:filter") {
+                items.filter { it.contains(q, ignoreCase = true) }.sorted()
+            }
+        }
+    }
+    .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+</code></pre></div><p><code>query</code> ở đây là <code>MutableStateFlow</code> trong ViewModel. Trace lại: <code>search:filter</code> phải nằm trên thread <code>DefaultDispatch</code>, còn chữ trong ô hiện ngay khi gõ.</p></details></div>
+
+<h2>6. Tự kiểm tra</h2>
+<ul class="checklist">
+<li><label><input type="checkbox"> Tôi định nghĩa được rò rỉ bằng GC root và chuỗi tham chiếu.</label></li>
+<li><label><input type="checkbox"> Tôi đọc được dòng Activities và App Summary trong <code>meminfo</code>.</label></li>
+<li><label><input type="checkbox"> Tôi lấy được heap dump và lần ngược ra người giữ.</label></li>
+<li><label><input type="checkbox"> Tôi nói được ngưỡng ANR input và vì sao chặn 8 giây chưa chắc ra ANR.</label></li>
+<li><label><input type="checkbox"> Tôi bật được StrictMode và hiểu nó bắt “nguy cơ”, không phải “độ chậm”.</label></li>
+<li><label><input type="checkbox"> Tôi ghi được trace có section của mình và phân biệt Running với Sleeping.</label></li>
+</ul>
+
+<div class="pager" id="pager"></div>
+</main>
+<script src="../assets/course.js"></script>
+</body>
+</html>

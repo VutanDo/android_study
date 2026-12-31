@@ -1,0 +1,589 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bài 2.4 · Room: cơ sở dữ liệu — Khóa học Android</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body data-root="../" data-lesson="0204">
+<nav class="sidebar" id="sidebar"></nav>
+<main>
+<div class="breadcrumb">Phần 2 · Trung cấp › Bài 4</div>
+<h1>Room: cơ sở dữ liệu</h1>
+<p class="lead">Lưu dữ liệu có cấu trúc ngay trên máy, để giao diện tự cập nhật khi dữ liệu đổi và không mất gì khi app bị tắt.</p>
+<div class="meta"><span class="tag">Trung cấp</span><span class="tag">⏱ 150 phút</span></div>
+
+<div class="goals"><h3>🎯 Sau bài này bạn sẽ</h3><ul>
+<li>Viết được Entity, DAO, Database và giải thích KSP sinh ra gì từ chúng.</li>
+<li>Chọn đúng giữa hàm <code>suspend</code> và hàm trả <code>Flow</code>, hiểu vì sao danh sách tự cập nhật.</li>
+<li>Đọc dữ liệu quan hệ một–nhiều bằng <code>@Relation</code>, biết khi nào cần index và transaction.</li>
+<li>Đổi schema mà không làm mất dữ liệu người dùng bằng <code>Migration</code>, và test được nó.</li>
+<li>Xem database đang chạy bằng Database Inspector.</li>
+</ul></div>
+
+<h2>1. Khái niệm</h2>
+
+<h3>Vấn đề: ViewModel không phải nơi cất dữ liệu</h3>
+<p>Ở <a href="01-viewmodel-udf.html">bài 2.1</a> bạn đã đưa state vào ViewModel, và nó sống qua việc xoay màn hình. Nhưng ViewModel nằm trong RAM của process. Khi người dùng vuốt app khỏi màn hình gần đây, khi hệ thống cần bộ nhớ và kill process, hay khi điện thoại khởi động lại, mọi thứ trong RAM biến mất. Một app ghi chú hay danh sách công việc mà quên hết sau một đêm thì không ai dùng.</p>
+<p>Muốn dữ liệu còn đó, nó phải nằm trên bộ nhớ lưu trữ của máy. Bạn có thể tự ghi một file JSON chứa cả danh sách. Cách đó ổn với vài chục mục, rồi bộc lộ vấn đề: đổi một ô tick cũng phải ghi lại cả file; muốn lấy “các việc chưa xong của dự án A” phải đọc hết rồi tự lọc; app bị kill giữa lúc ghi có thể để lại file dở dang; và không ai báo cho giao diện biết file vừa đổi.</p>
+<p>Đó là những việc mà một <b>cơ sở dữ liệu</b> làm sẵn. Android có sẵn <b>SQLite</b>: một engine cơ sở dữ liệu quan hệ chạy ngay trong process của app, lưu vào một file riêng. Dữ liệu được tổ chức thành <b>bảng</b> (table), mỗi bảng gồm các <b>cột</b> (column) có kiểu và các <b>dòng</b> (row). Bạn hỏi và sửa dữ liệu bằng ngôn ngữ <b>SQL</b>.</p>
+
+<h3>Room làm gì cho bạn</h3>
+<p>Dùng SQLite trực tiếp nghĩa là viết SQL trong chuỗi, tự đọc từng cột từ <code>Cursor</code> (con trỏ chạy trên kết quả truy vấn), tự chuyển thành object, và chỉ biết mình gõ sai tên cột khi app crash. <b>Room</b> là thư viện của Jetpack đứng giữa code Kotlin và SQLite. Bạn mô tả bảng bằng data class, mô tả thao tác bằng interface, rồi một công cụ tên <b>KSP</b> (Kotlin Symbol Processing) đọc các annotation đó <i>trong lúc build</i> và viết ra phần code lặp đi lặp lại.</p>
+<figure class="diagram">
+<svg viewBox="0 0 660 260" width="660" role="img" aria-label="KSP đọc annotation lúc build và sinh class cài đặt; lúc chạy ViewModel gọi class đó để đọc ghi SQLite" font-family="sans-serif">
+<defs><marker id="f1-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8a93a6"/></marker></defs>
+<text x="10" y="20" text-anchor="start" font-size="14" fill="currentColor" font-weight="700">Lúc build (trên máy bạn)</text><rect x="10" y="34" width="190" height="90" rx="9" fill="#d6e4fb" stroke="#2f6fd6" stroke-width="2"/><text x="105.0" y="64.0" text-anchor="middle" font-size="13" fill="#1d2330" font-weight="700">Code bạn viết</text><text x="105.0" y="84.0" text-anchor="middle" font-size="13" fill="#1d2330">@Entity, @Dao</text><text x="105.0" y="104.0" text-anchor="middle" font-size="13" fill="#1d2330">@Database</text><rect x="250" y="34" width="150" height="90" rx="9" fill="#f8e6c4" stroke="#b7791f" stroke-width="2"/><text x="325.0" y="64.0" text-anchor="middle" font-size="13" fill="#1d2330" font-weight="700">KSP</text><text x="325.0" y="84.0" text-anchor="middle" font-size="13" fill="#1d2330">đọc annotation</text><text x="325.0" y="104.0" text-anchor="middle" font-size="13" fill="#1d2330">kiểm tra SQL</text><rect x="450" y="34" width="200" height="90" rx="9" fill="#cfe9dc" stroke="#2e7d5b" stroke-width="2"/><text x="550.0" y="64.0" text-anchor="middle" font-size="13" fill="#1d2330" font-weight="700">Code sinh ra</text><text x="550.0" y="84.0" text-anchor="middle" font-size="13" fill="#1d2330">TaskDatabase_Impl</text><text x="550.0" y="104.0" text-anchor="middle" font-size="13" fill="#1d2330">TaskDao_Impl</text><line x1="200" y1="79" x2="248" y2="79" stroke="#8a93a6" stroke-width="2" marker-end="url(#f1-a)"/><line x1="400" y1="79" x2="448" y2="79" stroke="#8a93a6" stroke-width="2" marker-end="url(#f1-a)"/><text x="10" y="160" text-anchor="start" font-size="14" fill="currentColor" font-weight="700">Lúc chạy (trên điện thoại)</text><rect x="10" y="174" width="190" height="56" rx="9" fill="#d6e4fb" stroke="#2f6fd6" stroke-width="2"/><text x="105.0" y="207.0" text-anchor="middle" font-size="13" fill="#1d2330">ViewModel gọi DAO</text><rect x="250" y="174" width="150" height="56" rx="9" fill="#cfe9dc" stroke="#2e7d5b" stroke-width="2"/><text x="325.0" y="207.0" text-anchor="middle" font-size="13" fill="#1d2330">TaskDao_Impl</text><rect x="450" y="174" width="200" height="56" rx="9" fill="#eef0f4" stroke="#8a93a6" stroke-width="2"/><text x="550.0" y="197.0" text-anchor="middle" font-size="13" fill="#1d2330" font-weight="700">File lesson0204.db</text><text x="550.0" y="217.0" text-anchor="middle" font-size="13" fill="#1d2330">SQLite</text><line x1="200" y1="202" x2="248" y2="202" stroke="#8a93a6" stroke-width="2" marker-end="url(#f1-a)"/><line x1="400" y1="202" x2="448" y2="202" stroke="#8a93a6" stroke-width="2" marker-end="url(#f1-a)"/><line x1="550" y1="124" x2="550" y2="172" stroke="#8a93a6" stroke-width="2" marker-end="url(#f1-a)" stroke-dasharray="5 4"/><text x="330" y="250" text-anchor="middle" font-size="12" fill="#8a93a6">Bạn chỉ viết cột bên trái; phần nối xuống SQLite do KSP sinh</text>
+</svg>
+<figcaption><b>Hình 1.</b> Room kiểm tra SQL và viết code nối lúc build, nên nhiều lỗi lộ ra trước khi app chạy.</figcaption>
+</figure>
+<p>Điểm đáng giá nhất: Room kiểm tra câu SQL trong <code>@Query</code> với các bảng bạn khai báo ngay lúc biên dịch. Gõ sai tên cột thì build đỏ trên máy bạn, không phải crash trên máy người dùng. Bạn vẫn phải biết SQL cơ bản; Room không giấu SQL đi, nó chỉ bảo vệ bạn khi viết.</p>
+
+<h3>Ba thành phần: Entity, DAO, Database</h3>
+<p><b>Entity</b> là data class gắn <code>@Entity</code>: mỗi class là một bảng, mỗi property là một cột, mỗi object là một dòng. <code>@PrimaryKey</code> đánh dấu cột định danh duy nhất của dòng. Với <code>autoGenerate = true</code>, bạn để <code>id = 0</code> khi thêm mới và SQLite tự cấp số.</p>
+<p><b>DAO</b> (Data Access Object) là interface liệt kê mọi thao tác trên dữ liệu. Phần còn lại của app chỉ nói chuyện với DAO, không biết SQL nằm ở đâu. Bạn không viết class cài đặt; KSP sinh ra class tên <code>TaskDao_Impl</code>.</p>
+<p><b>Database</b> là abstract class gắn <code>@Database</code>: khai báo danh sách entity, số <b>version</b> của cấu trúc bảng, và hàm trả DAO. <b>Schema</b> là từ chỉ chính cấu trúc đó: có những bảng nào, cột nào, ràng buộc nào.</p>
+
+<h3>Đọc một lần và quan sát liên tục</h3>
+<p>DAO có hai kiểu hàm, và chọn đúng kiểu là nửa bài học.</p>
+<table>
+<tr><th>Kiểu</th><th>Khai báo</th><th>Dùng khi</th></tr>
+<tr><td>Một lần</td><td><code>suspend fun</code></td><td>Thêm, sửa, xóa; đọc một giá trị rồi thôi</td></tr>
+<tr><td>Quan sát</td><td>hàm thường trả <code>Flow&lt;T&gt;</code></td><td>Dữ liệu hiện trên màn hình</td></tr>
+</table>
+<p>Hàm <code>suspend</code> (bài 2.2) được Room chạy trên thread riêng của nó, nên gọi từ <code>viewModelScope</code> (đang ở main thread) là an toàn. Bạn không cần bọc thêm <code>withContext(Dispatchers.IO)</code>. Ta gọi hàm như vậy là <b>main-safe</b>.</p>
+<p>Hàm trả <code>Flow</code> (bài 2.3) không chạy gì khi bạn gọi. Khi có người <code>collect</code>, Room chạy truy vấn và phát kết quả đầu tiên. Sau đó Room theo dõi các bảng mà câu truy vấn đụng tới: hễ có thao tác ghi vào một trong các bảng đó, nó chạy lại truy vấn và phát danh sách mới. Vì thế sau <code>insert</code> bạn <b>không</b> tự sửa danh sách trong ViewModel. Database là nguồn dữ liệu duy nhất (single source of truth), giao diện chỉ là ảnh phản chiếu của nó.</p>
+<figure class="diagram">
+<svg viewBox="0 0 640 330" width="640" role="img" aria-label="Trình tự: collect, phát danh sách, insert, Room thấy bảng đổi và phát danh sách mới" font-family="sans-serif">
+<defs><marker id="f2-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8a93a6"/></marker></defs>
+<rect x="10" y="10" width="140" height="36" rx="9" fill="#d6e4fb" stroke="#2f6fd6" stroke-width="2"/><text x="80.0" y="33.0" text-anchor="middle" font-size="13" fill="#1d2330">Màn hình</text><line x1="80" y1="46" x2="80" y2="320" stroke="#8a93a6" stroke-dasharray="3 5"/><rect x="210" y="10" width="140" height="36" rx="9" fill="#cfe9dc" stroke="#2e7d5b" stroke-width="2"/><text x="280.0" y="33.0" text-anchor="middle" font-size="13" fill="#1d2330">ViewModel</text><line x1="280" y1="46" x2="280" y2="320" stroke="#8a93a6" stroke-dasharray="3 5"/><rect x="410" y="10" width="140" height="36" rx="9" fill="#eef0f4" stroke="#8a93a6" stroke-width="2"/><text x="480.0" y="33.0" text-anchor="middle" font-size="13" fill="#1d2330">Room + SQLite</text><line x1="480" y1="46" x2="480" y2="320" stroke="#8a93a6" stroke-dasharray="3 5"/><line x1="280" y1="80" x2="480" y2="80" stroke="#8a93a6" stroke-width="2" marker-end="url(#f2-a)"/><text x="380.0" y="73" text-anchor="middle" font-size="12" fill="#8a93a6">collect observeTasks()</text><line x1="480" y1="112" x2="280" y2="112" stroke="#8a93a6" stroke-width="2" marker-end="url(#f2-a)" stroke-dasharray="5 4"/><text x="380.0" y="105" text-anchor="middle" font-size="12" fill="#8a93a6">danh sách 5 việc</text><line x1="280" y1="144" x2="80" y2="144" stroke="#8a93a6" stroke-width="2" marker-end="url(#f2-a)" stroke-dasharray="5 4"/><text x="180.0" y="137" text-anchor="middle" font-size="12" fill="#8a93a6">StateFlow → vẽ 5 dòng</text><line x1="80" y1="190" x2="280" y2="190" stroke="#8a93a6" stroke-width="2" marker-end="url(#f2-a)"/><text x="180.0" y="183" text-anchor="middle" font-size="12" fill="#8a93a6">bấm Thêm</text><line x1="280" y1="222" x2="480" y2="222" stroke="#8a93a6" stroke-width="2" marker-end="url(#f2-a)"/><text x="380.0" y="215" text-anchor="middle" font-size="12" fill="#8a93a6">insert(task)</text><rect x="500" y="232" width="130" height="40" rx="9" fill="#f8e6c4" stroke="#b7791f" stroke-width="2"/><text x="565.0" y="257.0" text-anchor="middle" font-size="12" fill="#1d2330">bảng tasks đổi</text><line x1="480" y1="286" x2="280" y2="286" stroke="#8a93a6" stroke-width="2" marker-end="url(#f2-a)" stroke-dasharray="5 4"/><text x="380.0" y="279" text-anchor="middle" font-size="12" fill="#8a93a6">chạy lại truy vấn: 6 việc</text><line x1="280" y1="316" x2="80" y2="316" stroke="#8a93a6" stroke-width="2" marker-end="url(#f2-a)" stroke-dasharray="5 4"/><text x="180.0" y="309" text-anchor="middle" font-size="12" fill="#8a93a6">vẽ 6 dòng</text>
+</svg>
+<figcaption><b>Hình 2.</b> Một lần collect nhận nhiều kết quả: ghi vào bảng là đủ để giao diện đổi.</figcaption>
+</figure>
+<p>Có hai ranh giới cần nhớ. Thứ nhất, Room theo dõi ở mức <i>bảng</i>, không phải mức dòng: sửa một việc không liên quan tới kết quả vẫn làm truy vấn chạy lại, và Flow có thể phát một giá trị giống hệt giá trị cũ. Nếu điều đó gây việc thừa, thêm <code>distinctUntilChanged()</code>. Thứ hai, Room chỉ biết những thao tác ghi đi qua chính instance database đó. Hai instance cùng mở một file thì Flow của instance này không hay biết instance kia vừa ghi. Đó là lý do cả app chỉ nên có <b>một</b> instance.</p>
+
+<h3>Không query trên main thread</h3>
+<p>Đọc đĩa có thể mất vài mili giây, cũng có thể mất hàng trăm mili giây khi máy bận. Main thread phải vẽ một khung hình mỗi khoảng 16 ms (màn hình 60 Hz), nên chờ đĩa ở đó làm giao diện khựng. Room chặn hẳn điều này: nếu DAO có một hàm thường (không <code>suspend</code>, không trả <code>Flow</code>) và bạn gọi nó từ main thread, app crash với <code>IllegalStateException: Cannot access database on the main thread since it may potentially lock the UI for a long period of time.</code> Builder có hàm <code>allowMainThreadQueries()</code> để tắt kiểm tra; đừng dùng nó trong app.</p>
+
+<h3>Quan hệ một–nhiều và @Relation</h3>
+<p>Một dự án có nhiều việc. Cách của cơ sở dữ liệu quan hệ không phải là nhét danh sách việc vào trong dự án, mà là để mỗi việc ghi <code>projectId</code> trỏ về dự án của nó. Cột trỏ sang bảng khác gọi là <b>foreign key</b> (khóa ngoại). Khai báo <code>ForeignKey</code> khiến SQLite từ chối một việc trỏ tới dự án không tồn tại, và với <code>onDelete = CASCADE</code>, xóa dự án sẽ xóa luôn việc của nó thay vì để lại dòng mồ côi.</p>
+<p>Khi cần đọc “dự án kèm danh sách việc”, bạn khai báo một class không phải entity, gồm <code>@Embedded</code> (lấy nguyên các cột của dự án) và <code>@Relation</code> (lấy các dòng bảng tasks có <code>projectId</code> bằng <code>id</code> của dự án). Room chạy một câu lấy dự án, rồi một câu lấy việc của tất cả dự án đó, và ghép lại trong bộ nhớ.</p>
+<figure class="diagram">
+<svg viewBox="0 0 660 300" width="660" role="img" aria-label="Bảng projects và tasks nối bằng projectId, ghép thành hai object ProjectWithTasks" font-family="sans-serif">
+<defs><marker id="f3-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8a93a6"/></marker></defs>
+<text x="10" y="18" text-anchor="start" font-size="14" fill="currentColor" font-weight="700">projects</text><text x="290" y="18" text-anchor="start" font-size="14" fill="currentColor" font-weight="700">tasks</text><rect x="10" y="30" width="40" height="30" fill="#eef0f4" stroke="#8a93a6"/><text x="30.0" y="50" text-anchor="middle" font-size="12" fill="#1d2330" font-weight="700">id</text><rect x="50" y="30" width="130" height="30" fill="#eef0f4" stroke="#8a93a6"/><text x="115.0" y="50" text-anchor="middle" font-size="12" fill="#1d2330" font-weight="700">name</text><rect x="10" y="60" width="40" height="30" fill="#cfe9dc" stroke="#2e7d5b"/><text x="30.0" y="80" text-anchor="middle" font-size="12" fill="#1d2330">1</text><rect x="50" y="60" width="130" height="30" fill="#cfe9dc" stroke="#2e7d5b"/><text x="115.0" y="80" text-anchor="middle" font-size="12" fill="#1d2330">Học Android</text><rect x="10" y="90" width="40" height="30" fill="#cfe9dc" stroke="#2e7d5b"/><text x="30.0" y="110" text-anchor="middle" font-size="12" fill="#1d2330">2</text><rect x="50" y="90" width="130" height="30" fill="#cfe9dc" stroke="#2e7d5b"/><text x="115.0" y="110" text-anchor="middle" font-size="12" fill="#1d2330">Việc nhà</text><rect x="290" y="30" width="40" height="30" fill="#eef0f4" stroke="#8a93a6"/><text x="310.0" y="50" text-anchor="middle" font-size="12" fill="#1d2330" font-weight="700">id</text><rect x="330" y="30" width="90" height="30" fill="#eef0f4" stroke="#8a93a6"/><text x="375.0" y="50" text-anchor="middle" font-size="12" fill="#1d2330" font-weight="700">projectId</text><rect x="420" y="30" width="190" height="30" fill="#eef0f4" stroke="#8a93a6"/><text x="515.0" y="50" text-anchor="middle" font-size="12" fill="#1d2330" font-weight="700">title</text><rect x="290" y="60" width="40" height="30" fill="#d6e4fb" stroke="#2f6fd6"/><text x="310.0" y="80" text-anchor="middle" font-size="12" fill="#1d2330">1</text><rect x="330" y="60" width="90" height="30" fill="#d6e4fb" stroke="#2f6fd6"/><text x="375.0" y="80" text-anchor="middle" font-size="12" fill="#1d2330">1</text><rect x="420" y="60" width="190" height="30" fill="#d6e4fb" stroke="#2f6fd6"/><text x="515.0" y="80" text-anchor="middle" font-size="12" fill="#1d2330">Đọc bài Flow</text><rect x="290" y="90" width="40" height="30" fill="#d6e4fb" stroke="#2f6fd6"/><text x="310.0" y="110" text-anchor="middle" font-size="12" fill="#1d2330">2</text><rect x="330" y="90" width="90" height="30" fill="#d6e4fb" stroke="#2f6fd6"/><text x="375.0" y="110" text-anchor="middle" font-size="12" fill="#1d2330">1</text><rect x="420" y="90" width="190" height="30" fill="#d6e4fb" stroke="#2f6fd6"/><text x="515.0" y="110" text-anchor="middle" font-size="12" fill="#1d2330">Viết Entity</text><rect x="290" y="120" width="40" height="30" fill="#d6e4fb" stroke="#2f6fd6"/><text x="310.0" y="140" text-anchor="middle" font-size="12" fill="#1d2330">4</text><rect x="330" y="120" width="90" height="30" fill="#d6e4fb" stroke="#2f6fd6"/><text x="375.0" y="140" text-anchor="middle" font-size="12" fill="#1d2330">2</text><rect x="420" y="120" width="190" height="30" fill="#d6e4fb" stroke="#2f6fd6"/><text x="515.0" y="140" text-anchor="middle" font-size="12" fill="#1d2330">Mua sữa</text><line x1="330" y1="75" x2="182" y2="75" stroke="#8a93a6" stroke-width="2" marker-end="url(#f3-a)"/><line x1="330" y1="105" x2="182" y2="80" stroke="#8a93a6" stroke-width="2" marker-end="url(#f3-a)"/><line x1="330" y1="135" x2="182" y2="105" stroke="#8a93a6" stroke-width="2" marker-end="url(#f3-a)"/><text x="330" y="172" text-anchor="middle" font-size="12" fill="#8a93a6">ghép theo projectId = id</text><line x1="330" y1="180" x2="330" y2="204" stroke="#8a93a6" stroke-width="2" marker-end="url(#f3-a)"/><rect x="60" y="208" width="240" height="84" rx="9" fill="#f8e6c4" stroke="#b7791f" stroke-width="2"/><text x="180.0" y="235.0" text-anchor="middle" font-size="13" fill="#1d2330" font-weight="700">ProjectWithTasks</text><text x="180.0" y="255.0" text-anchor="middle" font-size="13" fill="#1d2330">project: Học Android</text><text x="180.0" y="275.0" text-anchor="middle" font-size="13" fill="#1d2330">tasks: [Flow, Entity]</text><rect x="360" y="208" width="240" height="84" rx="9" fill="#f8e6c4" stroke="#b7791f" stroke-width="2"/><text x="480.0" y="235.0" text-anchor="middle" font-size="13" fill="#1d2330" font-weight="700">ProjectWithTasks</text><text x="480.0" y="255.0" text-anchor="middle" font-size="13" fill="#1d2330">project: Việc nhà</text><text x="480.0" y="275.0" text-anchor="middle" font-size="13" fill="#1d2330">tasks: [Mua sữa]</text>
+</svg>
+<figcaption><b>Hình 3.</b> Trong database là hai bảng phẳng; object lồng nhau chỉ xuất hiện khi đọc ra.</figcaption>
+</figure>
+
+<h3>Index: mục lục của bảng</h3>
+<p>Không có index, muốn tìm các việc có <code>projectId = 2</code>, SQLite phải đọc từng dòng của bảng (full scan). <b>Index</b> là một cấu trúc phụ đã sắp xếp theo cột đó, giống mục lục cuối sách: tra mục lục rồi nhảy thẳng tới trang. Chạy <code>EXPLAIN QUERY PLAN</code> trên đúng bảng của bài cho thấy khác biệt:</p>
+<div class="code terminal"><div class="file">sqlite3: SELECT * FROM tasks WHERE projectId = 2</div><pre><code>
+-- khi chưa có index
+`--SCAN tasks
+
+-- sau CREATE INDEX index_tasks_projectId ON tasks(projectId)
+`--SEARCH tasks USING INDEX index_tasks_projectId (projectId=?)
+</code></pre></div>
+<p>Index không miễn phí: nó tốn dung lượng, và mỗi lần thêm hay sửa dòng SQLite phải cập nhật cả nó. Đánh index cho cột foreign key và cột thường xuyên nằm trong <code>WHERE</code>; đừng đánh cho mọi cột. Với vài trăm dòng bạn sẽ không đo được khác biệt, nhưng foreign key không index còn khiến việc xóa bảng cha phải quét bảng con, và Room cảnh báo bạn lúc build.</p>
+
+<h3>Transaction: được cả, hoặc không gì cả</h3>
+<p>Tạo dự án mẫu gồm hai lệnh ghi: thêm dự án, rồi thêm ba việc. Nếu app bị kill giữa hai lệnh, bạn có một dự án rỗng mà người dùng không hề tạo. <b>Transaction</b> gom nhiều thao tác thành một đơn vị: hoặc tất cả được ghi (commit), hoặc không có gì thay đổi (rollback) khi có exception hay process chết giữa chừng.</p>
+<figure class="diagram">
+<svg viewBox="0 0 650 210" width="650" role="img" aria-label="Không transaction thì còn lại dữ liệu nửa vời, có transaction thì mọi thay đổi bị hủy" font-family="sans-serif">
+<defs><marker id="f4-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8a93a6"/></marker></defs>
+<text x="10" y="20" text-anchor="start" font-size="14" fill="currentColor" font-weight="700">Không có transaction</text><rect x="10" y="34" width="170" height="50" rx="9" fill="#cfe9dc" stroke="#2e7d5b" stroke-width="2"/><text x="95.0" y="64.0" text-anchor="middle" font-size="13" fill="#1d2330">insert dự án ✓</text><rect x="220" y="34" width="170" height="50" rx="9" fill="#f6d5d0" stroke="#c0392b" stroke-width="2"/><text x="305.0" y="64.0" text-anchor="middle" font-size="13" fill="#1d2330">process bị kill ✗</text><rect x="430" y="34" width="210" height="50" rx="9" fill="#f6d5d0" stroke="#c0392b" stroke-width="2"/><text x="535.0" y="64.0" text-anchor="middle" font-size="13" fill="#1d2330">còn dự án rỗng</text><line x1="180" y1="59" x2="218" y2="59" stroke="#8a93a6" stroke-width="2" marker-end="url(#f4-a)"/><line x1="390" y1="59" x2="428" y2="59" stroke="#8a93a6" stroke-width="2" marker-end="url(#f4-a)"/><text x="10" y="122" text-anchor="start" font-size="14" fill="currentColor" font-weight="700">Trong @Transaction</text><rect x="4" y="132" width="404" height="70" rx="10" fill="none" stroke="#2f6fd6" stroke-width="2" stroke-dasharray="6 4"/><rect x="14" y="142" width="170" height="50" rx="9" fill="#cfe9dc" stroke="#2e7d5b" stroke-width="2"/><text x="99.0" y="172.0" text-anchor="middle" font-size="13" fill="#1d2330">insert dự án ✓</text><rect x="218" y="142" width="180" height="50" rx="9" fill="#f6d5d0" stroke="#c0392b" stroke-width="2"/><text x="308.0" y="172.0" text-anchor="middle" font-size="13" fill="#1d2330">process bị kill ✗</text><rect x="430" y="142" width="210" height="50" rx="9" fill="#cfe9dc" stroke="#2e7d5b" stroke-width="2"/><text x="535.0" y="172.0" text-anchor="middle" font-size="13" fill="#1d2330">rollback: như chưa có gì</text><line x1="184" y1="167" x2="216" y2="167" stroke="#8a93a6" stroke-width="2" marker-end="url(#f4-a)"/><line x1="408" y1="167" x2="428" y2="167" stroke="#8a93a6" stroke-width="2" marker-end="url(#f4-a)"/>
+</svg>
+<figcaption><b>Hình 4.</b> Transaction không ngăn lỗi xảy ra; nó ngăn lỗi để lại dữ liệu nửa vời.</figcaption>
+</figure>
+<p>Trong Room, gắn <code>@Transaction</code> lên một hàm có thân trong DAO. Mỗi lệnh <code>@Insert</code>, <code>@Update</code>, <code>@Delete</code> đơn lẻ đã tự là một transaction, bạn chỉ cần annotation này khi gộp <i>nhiều</i> lệnh. Nó cũng cần cho truy vấn có <code>@Relation</code>: đó là hai câu <code>SELECT</code>, và nếu ai đó ghi vào giữa hai câu, kết quả ghép sẽ lệch nhau.</p>
+
+<h3>Migration: đổi schema khi người dùng đã có dữ liệu</h3>
+<p>Bản 1 của app có bảng <code>tasks</code> không có cột ưu tiên. Bản 2 thêm cột <code>priority</code>. Trên máy bạn, gỡ app cài lại là xong. Trên máy người dùng, file database version 1 vẫn nằm đó với hàng trăm việc. Khi mở, Room so version trong file (1) với version trong code (2) và cần biết cách đi từ 1 sang 2. Bạn cung cấp đường đi đó bằng object <code>Migration(1, 2)</code> chứa lệnh SQL.</p>
+<figure class="diagram">
+<svg viewBox="0 0 660 215" width="660" role="img" aria-label="Database version 1 đi qua migration để thành version 2; thiếu migration thì crash" font-family="sans-serif">
+<defs><marker id="f5-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8a93a6"/></marker></defs>
+<rect x="10" y="30" width="180" height="100" rx="9" fill="#eef0f4" stroke="#8a93a6" stroke-width="2"/><text x="100.0" y="55.0" text-anchor="middle" font-size="12" fill="#1d2330" font-weight="700">File trên máy</text><text x="100.0" y="75.0" text-anchor="middle" font-size="12" fill="#1d2330">version 1</text><text x="100.0" y="95.0" text-anchor="middle" font-size="12" fill="#1d2330">id, title, done</text><text x="100.0" y="115.0" text-anchor="middle" font-size="12" fill="#1d2330">hàng trăm dòng</text><rect x="240" y="45" width="180" height="70" rx="9" fill="#f8e6c4" stroke="#b7791f" stroke-width="2"/><text x="330.0" y="65.0" text-anchor="middle" font-size="12" fill="#1d2330" font-weight="700">MIGRATION_1_2</text><text x="330.0" y="85.0" text-anchor="middle" font-size="12" fill="#1d2330">ALTER TABLE</text><text x="330.0" y="105.0" text-anchor="middle" font-size="12" fill="#1d2330">ADD COLUMN priority</text><rect x="470" y="30" width="180" height="100" rx="9" fill="#cfe9dc" stroke="#2e7d5b" stroke-width="2"/><text x="560.0" y="55.0" text-anchor="middle" font-size="12" fill="#1d2330" font-weight="700">Sau khi mở</text><text x="560.0" y="75.0" text-anchor="middle" font-size="12" fill="#1d2330">version 2</text><text x="560.0" y="95.0" text-anchor="middle" font-size="12" fill="#1d2330">id, title, done,</text><text x="560.0" y="115.0" text-anchor="middle" font-size="12" fill="#1d2330">priority = 0</text><line x1="190" y1="80" x2="238" y2="80" stroke="#8a93a6" stroke-width="2" marker-end="url(#f5-a)"/><line x1="420" y1="80" x2="468" y2="80" stroke="#8a93a6" stroke-width="2" marker-end="url(#f5-a)"/><rect x="240" y="160" width="180" height="46" rx="9" fill="#f6d5d0" stroke="#c0392b" stroke-width="2"/><text x="330.0" y="178.0" text-anchor="middle" font-size="13" fill="#1d2330" font-weight="700">Không có đường đi</text><text x="330.0" y="198.0" text-anchor="middle" font-size="13" fill="#1d2330">→ crash</text><line x1="100" y1="130" x2="238" y2="183" stroke="#8a93a6" stroke-width="2" marker-end="url(#f5-a)" stroke-dasharray="5 4"/><text x="330" y="22" text-anchor="middle" font-size="12" fill="#8a93a6">Room mở file, thấy version cũ hơn code</text>
+</svg>
+<figcaption><b>Hình 5.</b> Migration là cây cầu cho dữ liệu cũ; máy cài mới thì tạo thẳng version 2, không chạy nó.</figcaption>
+</figure>
+<p>Room kiểm tra kỹ. Đổi entity mà quên tăng version: app crash với <code>Room cannot verify the data integrity…</code> vì “dấu vân tay” của schema lưu trong file không khớp code. Tăng version mà không có migration: crash với <code>A migration from 1 to 2 was required but not found…</code>. Migration chạy xong nhưng bảng kết quả khác entity: <code>Migration didn't properly handle: …</code>. Ba lỗi này đều là Room đang bảo vệ dữ liệu người dùng.</p>
+<p>Có lối tắt <code>fallbackToDestructiveMigration(dropAllTables = true)</code>: không tìm thấy đường đi thì xóa bảng làm lại. Chỉ chấp nhận được khi database là cache tải lại được từ server. Với dữ liệu người dùng tự nhập, đó là xóa dữ liệu của họ.</p>
+<p>Để quản lý lịch sử schema, dự án thật bật <code>exportSchema = true</code>: mỗi lần build, Room ghi một file JSON mô tả schema của version hiện tại, và bạn commit nó vào git. Có các file này, Room còn tự viết được migration đơn giản (thêm cột, thêm bảng) qua <code>autoMigrations</code>, và thư viện <code>room-testing</code> dựng được database ở đúng version cũ để test. Bài này để <code>exportSchema = false</code> cho gọn và tự dựng database cũ bằng SQL trong test.</p>
+
+<h3>Khi nào không cần Room</h3>
+<p>Vài giá trị cấu hình như theme hay cỡ chữ không cần bảng; đó là việc của DataStore ở <a href="05-datastore.html">bài 2.5</a>. Ảnh và file lớn nên lưu thành file, database chỉ giữ đường dẫn. Dữ liệu chỉ cần sống qua xoay màn hình thì ViewModel là đủ. Room đáng dùng khi bạn có nhiều bản ghi, cần lọc, sắp xếp, sửa từng phần, hoặc cần app hoạt động không có mạng.</p>
+
+<h2>2. Thực hành từng bước</h2>
+<p>Demo là danh sách công việc theo dự án. Code nằm trong <code>course/p2/room/</code> và <code>course/p2/Lesson0204.kt</code>.</p>
+<ol class="steps">
+<li><b>Kiểm tra dependency.</b> Project khóa học đã khai báo sẵn; project của bạn thì thêm plugin KSP và hai thư viện (số phiên bản nằm trong <code>gradle/libs.versions.toml</code>):
+<div class="code"><div class="file">app/build.gradle.kts</div><pre><code>
+plugins {
+    alias(libs.plugins.ksp)
+}
+dependencies {
+    implementation(libs.androidx.room.runtime)
+    ksp(libs.androidx.room.compiler)        // chỉ chạy lúc build, không nằm trong APK
+}
+</code></pre></div>
+<p>Bạn sẽ thấy nhiều hướng dẫn thêm cả <code>room-ktx</code>; từ Room 2.7, phần Kotlin (coroutines, Flow, <code>withTransaction</code>) đã nằm trong <code>room-runtime</code>. Dòng <code>ksp(...)</code> là thứ hay bị quên nhất: thiếu nó code vẫn biên dịch, nhưng không ai sinh ra class cài đặt và app crash khi mở database.</p></li>
+
+<li><b>Entity.</b> Hai bảng, foreign key và index.
+<div class="code" data-src="course/p2/room/TaskEntities.kt#entities"><div class="file">TaskEntities.kt</div><pre><code>
+import androidx.room.ColumnInfo
+import androidx.room.Embedded
+import androidx.room.Entity
+import androidx.room.ForeignKey
+import androidx.room.Index
+import androidx.room.PrimaryKey
+import androidx.room.Relation
+
+@Entity(tableName = "projects")
+data class ProjectEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val name: String,
+)
+
+@Entity(
+    tableName = "tasks",
+    foreignKeys = [
+        ForeignKey(
+            entity = ProjectEntity::class,
+            parentColumns = ["id"],
+            childColumns = ["projectId"],
+            onDelete = ForeignKey.CASCADE, // xóa dự án thì việc của nó bị xóa theo
+        ),
+    ],
+    indices = [Index("projectId")], // tìm việc theo dự án không phải quét cả bảng
+)
+data class TaskEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val projectId: Long,
+    val title: String,
+    val done: Boolean = false,
+    // Cột thêm ở version 2. defaultValue giúp bảng tạo mới và bảng migrate giống hệt nhau.
+    @ColumnInfo(defaultValue = "0") val priority: Int = 0,
+)
+</code></pre></div>
+<p><code>done</code> là <code>Boolean</code> trong Kotlin nhưng SQLite không có kiểu boolean; Room lưu thành số 0 hoặc 1. Kiểu phức tạp hơn (ví dụ <code>List</code> hay <code>Instant</code>) thì Room không tự lưu được, bạn phải viết <code>@TypeConverter</code>.</p></li>
+
+<li><b>Class cho quan hệ.</b>
+<div class="code" data-src="course/p2/room/TaskEntities.kt#relation"><div class="file">TaskEntities.kt</div><pre><code>
+/** Không phải bảng: chỉ là hình dạng kết quả "một dự án kèm mọi việc của nó". */
+data class ProjectWithTasks(
+    @Embedded val project: ProjectEntity,
+    @Relation(parentColumn = "id", entityColumn = "projectId")
+    val tasks: List&lt;TaskEntity&gt;,
+)
+</code></pre></div></li>
+
+<li><b>DAO.</b> Đọc kỹ chỗ nào có <code>suspend</code>, chỗ nào không.
+<div class="code" data-src="course/p2/room/TaskDao.kt#dao"><div class="file">TaskDao.kt</div><pre><code>
+@Dao
+interface TaskDao {
+    // Trả Flow: không có suspend. Room phát lại danh sách mỗi khi bảng tasks đổi.
+    @Query("SELECT * FROM tasks ORDER BY done, priority DESC, id DESC")
+    fun observeTasks(): Flow&lt;List&lt;TaskEntity&gt;&gt;
+
+    // Ghi/đọc một lần: suspend. Room tự chạy ngoài main thread.
+    @Insert
+    suspend fun insert(task: TaskEntity): Long
+
+    @Query("UPDATE tasks SET done = :done WHERE id = :id")
+    suspend fun setDone(id: Long, done: Boolean)
+
+    @Delete
+    suspend fun delete(task: TaskEntity)
+
+    // @Relation chạy hai câu SELECT; @Transaction để hai câu nhìn cùng một trạng thái dữ liệu.
+    @Transaction
+    @Query("SELECT * FROM projects ORDER BY id")
+    fun observeProjects(): Flow&lt;List&lt;ProjectWithTasks&gt;&gt;
+
+    @Insert
+    suspend fun insertProject(project: ProjectEntity): Long
+
+    @Insert
+    suspend fun insertAll(tasks: List&lt;TaskEntity&gt;)
+
+    // Hoặc cả dự án và các việc cùng được lưu, hoặc không có gì được lưu.
+    @Transaction
+    suspend fun addProjectWithTasks(name: String, titles: List&lt;String&gt;): Long {
+        val projectId = insertProject(ProjectEntity(name = name))
+        insertAll(titles.map { TaskEntity(projectId = projectId, title = it) })
+        return projectId
+    }
+}
+</code></pre></div>
+<p><code>:id</code> và <code>:done</code> trong câu SQL lấy giá trị từ tham số cùng tên. Room truyền chúng như tham số chứ không nối chuỗi, nên chữ người dùng gõ không thể biến thành lệnh SQL (SQL injection). <code>setDone</code> chỉ sửa một cột; dùng <code>@Update</code> thì phải đưa cả object và ghi đè mọi cột.</p></li>
+
+<li><b>Migration.</b> Một lệnh SQL thêm cột, có giá trị mặc định để các dòng cũ có dữ liệu hợp lệ.
+<div class="code" data-src="course/p2/room/TaskDatabase.kt#migration"><div class="file">TaskDatabase.kt</div><pre><code>
+/** Version 1 chưa có cột priority. Migration giữ nguyên dữ liệu cũ và thêm cột. */
+val MIGRATION_1_2 = object : Migration(1, 2) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE tasks ADD COLUMN priority INTEGER NOT NULL DEFAULT 0")
+    }
+}
+</code></pre></div>
+<p>Cột <code>NOT NULL</code> thêm vào bảng đã có dòng bắt buộc phải kèm <code>DEFAULT</code>, nếu không SQLite từ chối. Trong lệnh SQL, đừng dùng hằng số Kotlin hay tên class: migration mô tả quá khứ, sau này code đổi tên thì nó vẫn phải chạy đúng như cũ.</p></li>
+
+<li><b>Database và singleton.</b>
+<div class="code" data-src="course/p2/room/TaskDatabase.kt#database"><div class="file">TaskDatabase.kt</div><pre><code>
+// exportSchema = false để giữ bài học gọn; dự án thật nên bật (xem mục migration của bài).
+@Database(entities = [ProjectEntity::class, TaskEntity::class], version = 2, exportSchema = false)
+abstract class TaskDatabase : RoomDatabase() {
+    abstract fun taskDao(): TaskDao
+
+    companion object {
+        @Volatile private var instance: TaskDatabase? = null
+
+        // Một instance cho cả app: Flow chỉ được báo khi ghi qua cùng instance.
+        fun get(context: Context): TaskDatabase = instance ?: synchronized(this) {
+            instance ?: Room.databaseBuilder(
+                context.applicationContext,
+                TaskDatabase::class.java,
+                "lesson0204.db",
+            )
+                .addMigrations(MIGRATION_1_2)
+                .addCallback(SeedCallback)
+                .build()
+                .also { instance = it }
+        }
+    }
+}
+</code></pre></div>
+<p><code>synchronized</code> và <code>@Volatile</code> bảo đảm hai thread gọi cùng lúc vẫn chỉ tạo một instance. Ta đưa <code>applicationContext</code> vào builder vì database sống lâu hơn mọi Activity; giữ Activity context sẽ rò bộ nhớ. Ở <a href="07-hilt.html">bài 2.7</a>, Hilt thay đoạn viết tay này.</p></li>
+
+<li><b>Dữ liệu ban đầu.</b> Để màn hình có gì đó khi mở lần đầu:
+<div class="code" data-src="course/p2/room/TaskDatabase.kt#seed"><div class="file">TaskDatabase.kt</div><pre><code>
+/** onCreate chạy đúng một lần: lúc file database được tạo. Xóa hết việc rồi mở lại sẽ không bị chèn lại. */
+private object SeedCallback : RoomDatabase.Callback() {
+    override fun onCreate(db: SupportSQLiteDatabase) {
+        db.execSQL("INSERT INTO projects (id, name) VALUES (1, 'Học Android'), (2, 'Việc nhà')")
+        db.execSQL(
+            """
+            INSERT INTO tasks (projectId, title, done, priority) VALUES
+                (1, 'Đọc bài Flow &amp; StateFlow', 1, 0),
+                (1, 'Viết Entity đầu tiên', 0, 1),
+                (1, 'Thử Database Inspector', 0, 0),
+                (2, 'Mua sữa', 0, 0),
+                (2, 'Tưới cây', 1, 0)
+            """,
+        )
+    }
+}
+</code></pre></div></li>
+
+<li><b>Luật thuần Kotlin.</b> Tách phần không cần database ra hàm riêng để test nhanh trên JVM.
+<div class="code" data-src="course/p2/room/TaskRules.kt#rules"><div class="file">TaskRules.kt</div><pre><code>
+/** Luật thuần Kotlin, test được trên JVM mà không cần database. */
+fun normalizeTitle(input: String): String? =
+    input.trim().replace(Regex("\\s+"), " ").takeIf { it.isNotEmpty() }
+
+val ProjectWithTasks.doneCount: Int get() = tasks.count { it.done }
+
+val ProjectWithTasks.progress: Float
+    get() = if (tasks.isEmpty()) 0f else doneCount.toFloat() / tasks.size
+</code></pre></div></li>
+
+<li><b>ViewModel.</b> Đổi Flow thành StateFlow bằng <code>stateIn</code> như <a href="03-flow.html">bài 2.3</a>.
+<div class="code" data-src="course/p2/room/TaskViewModel.kt#viewmodel"><div class="file">TaskViewModel.kt</div><pre><code>
+class TaskViewModel(private val dao: TaskDao) : ViewModel() {
+    // null = chưa đọc xong; danh sách rỗng = đọc xong và không có gì.
+    val tasks = dao.observeTasks()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+
+    val projects = dao.observeProjects()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+
+    fun add(input: String) {
+        val title = normalizeTitle(input) ?: return
+        // Không cần cập nhật tasks bằng tay: Flow ở trên tự phát danh sách mới.
+        viewModelScope.launch { dao.insert(TaskEntity(projectId = 1, title = title)) }
+    }
+
+    fun toggle(task: TaskEntity) {
+        viewModelScope.launch { dao.setDone(task.id, !task.done) }
+    }
+
+    fun delete(task: TaskEntity) {
+        viewModelScope.launch { dao.delete(task) }
+    }
+
+    fun addSampleProject() {
+        viewModelScope.launch {
+            dao.addProjectWithTasks("Du lịch Đà Lạt", listOf("Đặt vé xe", "Đặt phòng", "Xem thời tiết"))
+        }
+    }
+}
+</code></pre></div>
+<p>Hãy để ý hàm <code>add</code>: chỉ có <code>insert</code>. Không có dòng nào thêm vào list. Nếu màn hình vẫn cập nhật, đó là Flow của Room đang làm việc.</p></li>
+
+<li><b>Đưa DAO vào ViewModel.</b> ViewModel cần tham số nên ta dùng <code>viewModel { … }</code> với lambda tạo nó:
+<div class="code" data-src="course/p2/Lesson0204.kt#wiring"><div class="file">Lesson0204.kt</div><pre><code>
+// Chưa có Hilt (bài 2.7): tự lấy database rồi đưa DAO vào ViewModel.
+@Composable
+private fun taskViewModel(): TaskViewModel {
+    val context = LocalContext.current.applicationContext
+    return viewModel { TaskViewModel(TaskDatabase.get(context).taskDao()) }
+}
+</code></pre></div></li>
+
+<li><b>Màn hình.</b>
+<div class="code" data-src="course/p2/Lesson0204.kt#screen"><div class="file">Lesson0204.kt</div><pre><code>
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun TasksScreen() {
+    val viewModel = taskViewModel()
+    val tasks by viewModel.tasks.collectAsStateWithLifecycle()
+
+    Scaffold(topBar = { TopAppBar(title = { Text("Công việc (Room)") }) }) { padding -&gt;
+        Column(Modifier.padding(padding).fillMaxSize()) {
+            AddTaskRow(onAdd = viewModel::add)
+            val list = tasks ?: return@Column // đang đọc lần đầu: chưa vẽ gì
+            Text(
+                "Còn ${list.count { !it.done }} / ${list.size} việc",
+                Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                style = MaterialTheme.typography.titleMedium,
+            )
+            LazyColumn {
+                items(list, key = { it.id }) { task -&gt;
+                    TaskRow(task, onToggle = { viewModel.toggle(task) }, onDelete = { viewModel.delete(task) })
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TaskRow(task: TaskEntity, onToggle: () -&gt; Unit, onDelete: () -&gt; Unit) {
+    ListItem(
+        leadingContent = { Checkbox(checked = task.done, onCheckedChange = { onToggle() }) },
+        headlineContent = {
+            Text(task.title, textDecoration = if (task.done) TextDecoration.LineThrough else null)
+        },
+        supportingContent = if (task.priority &gt; 0) ({ Text("Ưu tiên") }) else null,
+        trailingContent = {
+            IconButton(onClick = onDelete) { Icon(Icons.Default.Delete, contentDescription = "Xóa ${task.title}") }
+        },
+    )
+}
+</code></pre></div>
+<p><code>key = { it.id }</code> (bài 1.7) dùng chính primary key. Trạng thái <code>null</code> được tách khỏi danh sách rỗng, nên màn hình không nháy chữ “không có việc” trong lúc đang đọc đĩa. <code>AddTaskRow</code> và màn hình dự án nằm trong cùng file.</p></li>
+
+<li><b>Test luật trên JVM.</b> <code>app/src/test/java/…/course/p2/TaskRulesTest.kt</code>, chạy bằng:
+<div class="code terminal"><div class="file">Terminal</div><pre><code>
+./gradlew :app:testDebugUnitTest --tests "com.example.myapplication.course.p2.TaskRulesTest"
+</code></pre></div></li>
+
+<li><b>Test DAO trên thiết bị.</b> Room cần SQLite của Android, nên test này nằm ở <code>app/src/androidTest</code> và cần emulator đang chạy. <b>In-memory database</b> chỉ tồn tại trong RAM, đóng là mất:
+<div class="code" data-src="/app/src/androidTest/java/com/example/myapplication/course/p2/TaskDaoTest.kt#setup"><div class="file">TaskDaoTest.kt — chuẩn bị</div><pre><code>
+import androidx.room.Room
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import com.example.myapplication.course.p2.room.TaskDao
+import com.example.myapplication.course.p2.room.TaskDatabase
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.test.runTest
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+
+@RunWith(AndroidJUnit4::class)
+class TaskDaoTest {
+    private lateinit var db: TaskDatabase
+    private lateinit var dao: TaskDao
+
+    @Before
+    fun openDatabase() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        // Database nằm trong RAM: mỗi test bắt đầu trống, không đụng dữ liệu thật của app.
+        db = Room.inMemoryDatabaseBuilder(context, TaskDatabase::class.java).build()
+        dao = db.taskDao()
+    }
+
+    @After
+    fun closeDatabase() = db.close()
+</code></pre></div>
+<div class="code" data-src="/app/src/androidTest/java/com/example/myapplication/course/p2/TaskDaoTest.kt#tests"><div class="file">TaskDaoTest.kt — test</div><pre><code>
+@Test
+fun addProjectWithTasks_isReadBackThroughRelation() = runTest {
+    dao.addProjectWithTasks("Test", listOf("A", "B"))
+
+    val project = dao.observeProjects().first().single()
+
+    assertEquals("Test", project.project.name)
+    assertEquals(listOf("A", "B"), project.tasks.map { it.title }.sorted())
+}
+
+@Test
+fun setDone_movesTaskToBottom() = runTest {
+    dao.addProjectWithTasks("Test", listOf("A", "B"))
+    val newest = dao.observeTasks().first().first() // id lớn nhất đứng đầu: "B"
+
+    dao.setDone(newest.id, true)
+
+    assertEquals(listOf("A", "B"), dao.observeTasks().first().map { it.title })
+}
+</code></pre></div>
+<div class="code terminal"><div class="file">Terminal (cần emulator)</div><pre><code>
+./gradlew :app:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.package=com.example.myapplication.course.p2
+</code></pre></div>
+<p><code>first()</code> lấy giá trị đầu tiên của Flow rồi dừng collect. Lưu ý: khi chạy xong, Gradle thường gỡ app khỏi thiết bị, kéo theo dữ liệu bạn đã nhập trong demo.</p></li>
+
+<li><b>Test migration.</b> Dựng database version 1 bằng SQL, rồi để Room mở nó:
+<div class="code" data-src="/app/src/androidTest/java/com/example/myapplication/course/p2/TaskMigrationTest.kt#migration-test"><div class="file">TaskMigrationTest.kt</div><pre><code>
+@Test
+fun migrate1To2_keepsDataAndAddsPriority() = runTest {
+    context.deleteDatabase(name)
+    createVersion1()
+
+    // Mở bằng Room: chạy MIGRATION_1_2 rồi so schema thật với các @Entity, lệch là ném lỗi.
+    val db = Room.databaseBuilder(context, TaskDatabase::class.java, name)
+        .addMigrations(MIGRATION_1_2)
+        .build()
+    val task = db.taskDao().observeTasks().first().single()
+    db.close()
+    context.deleteDatabase(name)
+
+    assertEquals("Việc cũ", task.title)
+    assertEquals(0, task.priority)
+}
+
+/** Dựng tay database như app version 1 đã tạo (chưa có cột priority). */
+private fun createVersion1() {
+    context.openOrCreateDatabase(name, Context.MODE_PRIVATE, null).use { db -&gt;
+        db.execSQL("CREATE TABLE projects (id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, name TEXT NOT NULL)")
+        db.execSQL(
+            "CREATE TABLE tasks (id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, projectId INTEGER NOT NULL, " +
+                "title TEXT NOT NULL, done INTEGER NOT NULL, FOREIGN KEY(projectId) REFERENCES projects(id) " +
+                "ON UPDATE NO ACTION ON DELETE CASCADE)",
+        )
+        db.execSQL("CREATE INDEX index_tasks_projectId ON tasks (projectId)")
+        db.execSQL("INSERT INTO projects (id, name) VALUES (1, 'P')")
+        db.execSQL("INSERT INTO tasks (projectId, title, done) VALUES (1, 'Việc cũ', 0)")
+        db.version = 1
+    }
+}
+</code></pre></div>
+<p>Cách dựng tay có nhược điểm: bạn phải chép đúng schema cũ. Khi dự án đã bật <code>exportSchema</code> và đưa thư mục schema vào assets của androidTest (cấu hình trong file Gradle), <code>MigrationTestHelper</code> làm việc đó từ file JSON:</p>
+<div class="code"><div class="file">Dạng dùng MigrationTestHelper (cần exportSchema)</div><pre><code>
+@get:Rule
+val helper = MigrationTestHelper(
+    InstrumentationRegistry.getInstrumentation(),
+    TaskDatabase::class.java,
+)
+
+@Test
+fun migrate1To2() {
+    helper.createDatabase("t.db", 1).apply {
+        execSQL("INSERT INTO projects (id, name) VALUES (1, 'P')")
+        close()
+    }
+    // true: báo lỗi nếu migration để sót bảng lẽ ra phải bị xóa
+    helper.runMigrationsAndValidate("t.db", 2, true, MIGRATION_1_2)
+}
+</code></pre></div>
+<p>Đoạn này không chạy được với cấu hình hiện tại của khóa học vì schema chưa được export; nó ở đây để bạn nhận ra khi gặp.</p></li>
+</ol>
+
+<h2>3. Chạy thử</h2>
+<p>Cài app và mở thẳng demo:</p>
+<div class="code terminal"><div class="file">Terminal</div><pre><code>
+./gradlew installDebug
+adb shell am start -n com.example.myapplication/.MainActivity --es demo 0204-tasks
+</code></pre></div>
+<div class="phones">
+<figure class="phone-wrap"><div class="phone"><img src="../assets/img/0204-tasks.png" alt="Danh sách công việc đọc từ Room, có ô tick và nút xóa"></div><figcaption><b>Hình 6.</b> Năm việc mẫu; việc đã xong bị gạch và đẩy xuống dưới.</figcaption></figure>
+<figure class="phone-wrap"><div class="phone"><video src="../assets/video/0204-tasks.mp4" controls muted loop playsinline></video></div><figcaption><b>Hình 7.</b> Thêm một việc rồi xóa nó: danh sách đổi mà không có dòng code nào sửa list.</figcaption></figure>
+<figure class="phone-wrap"><div class="phone"><img src="../assets/img/0204-relation.png" alt="Hai thẻ dự án kèm việc và thanh tiến độ"></div><figcaption><b>Hình 8.</b> <code>@Relation</code>: mỗi thẻ là một <code>ProjectWithTasks</code>.</figcaption></figure>
+</div>
+<p><b>Thí nghiệm 1: sống qua việc kill process.</b> Thêm một việc, rồi tắt hẳn app và mở lại:</p>
+<div class="code terminal"><div class="file">Terminal</div><pre><code>
+adb shell am force-stop com.example.myapplication
+adb shell am start -n com.example.myapplication/.MainActivity --es demo 0204-tasks
+</code></pre></div>
+<p>Việc bạn thêm vẫn còn. ViewModel là mới hoàn toàn; nó chỉ đọc lại từ file <code>lesson0204.db</code>.</p>
+<p><b>Thí nghiệm 2: Database Inspector.</b> Trong Android Studio, chạy app, mở <i>View → Tool Windows → App Inspection</i> rồi chọn tab <b>Database Inspector</b> (tên menu có thể khác tùy phiên bản). Chọn process của app, mở <code>lesson0204.db</code>, bấm vào bảng <code>tasks</code>. Sửa trực tiếp ô <code>title</code> của một dòng: màn hình điện thoại đổi theo, vì Inspector báo cho Room và Flow chạy lại. Bạn cũng có thể gõ truy vấn riêng, ví dụ <code>SELECT projectId, COUNT(*) FROM tasks GROUP BY projectId</code>.</p>
+<p><b>Thí nghiệm 3: đụng vào rào chắn main thread.</b> Thêm vào DAO một hàm không <code>suspend</code>: <code>@Query("SELECT COUNT(*) FROM tasks") fun countNow(): Int</code>, rồi gọi nó trong <code>onClick</code> của một nút. App crash với thông báo “Cannot access database on the main thread…”. Thêm <code>suspend</code> và gọi từ <code>viewModelScope</code> là hết. Xong nhớ xóa đoạn thử.</p>
+
+<h2>4. Lỗi thường gặp</h2>
+<details class="error"><summary>Cannot find implementation for …TaskDatabase (crash ngay khi mở màn hình)</summary><p>Thông báo đầy đủ: <code>Cannot find implementation for …TaskDatabase. TaskDatabase_Impl does not exist. Is Room annotation processor correctly configured?</code> Thiếu <code>ksp(libs.androidx.room.compiler)</code> hoặc plugin KSP, nên không có class nào được sinh ra. Thêm vào, sync Gradle rồi build lại.</p></details>
+<details class="error"><summary>Dao functions that have a suspend modifier must not return a deferred/async type (kotlinx.coroutines.flow.Flow)</summary><p>Lỗi KSP lúc build: bạn viết <code>suspend fun observeTasks(): Flow&lt;…&gt;</code>. Flow tự nó đã là thứ bất đồng bộ, lấy nó ra không tốn thời gian gì. Bỏ <code>suspend</code>.</p></details>
+<details class="error"><summary>[SQLITE_ERROR] … (no such column: idd)</summary><p>Lỗi lúc build, chỉ vào đúng hàm trong DAO. Ví dụ viết <code>WHERE idd = :id</code>: câu SQL gõ sai tên cột hoặc bảng. Nhớ rằng SQL dùng tên bảng ở <code>tableName</code> (<code>tasks</code>), không phải tên class (<code>TaskEntity</code>).</p></details>
+<details class="error"><summary>Room cannot verify the data integrity</summary><p>Bạn sửa entity (thêm, đổi, xóa cột) nhưng giữ nguyên <code>version</code>. Khi đang phát triển và chưa phát hành, xóa dữ liệu app (<code>adb shell pm clear com.example.myapplication</code>) là đủ. Đã phát hành thì tăng version và viết migration.</p></details>
+<details class="error"><summary>A migration from 1 to 2 was required but not found</summary><p>Đã tăng version nhưng quên <code>addMigrations(MIGRATION_1_2)</code>, hoặc số trong <code>Migration(a, b)</code> không nối được từ version trong máy tới version trong code.</p></details>
+<details class="error"><summary>Thêm xong mà danh sách không đổi</summary><p>Ba nguyên nhân hay gặp: hàm đọc là <code>suspend fun … : List</code> nên chỉ đọc một lần (đổi sang <code>Flow&lt;List&gt;</code>); mỗi nơi tạo một instance database riêng; hoặc giao diện gọi <code>first()</code> thay vì <code>collectAsStateWithLifecycle()</code>.</p></details>
+<details class="error"><summary>FOREIGN KEY constraint failed</summary><p>Thêm một việc với <code>projectId</code> không tồn tại, ví dụ <code>0</code>. Thêm dự án trước và dùng id mà <code>insert</code> trả về, như <code>addProjectWithTasks</code>.</p></details>
+<details class="error"><summary>Dùng @Insert(onConflict = REPLACE) và dữ liệu con biến mất</summary><p><code>REPLACE</code> xóa dòng cũ rồi chèn dòng mới. Với bảng cha có <code>CASCADE</code>, bước xóa kéo theo mọi dòng con. Muốn “có thì sửa, chưa có thì thêm”, dùng <code>@Upsert</code>.</p></details>
+
+<h2>5. Bài tập</h2>
+<div class="exercise"><div class="lv">Dễ</div><p>Thêm nút “Xóa việc đã xong” trên thanh trên cùng. <b>Kiểm tra:</b> bấm một lần, mọi dòng gạch ngang biến mất và số “Còn x / y” cập nhật.</p>
+<details><summary>Gợi ý</summary><p>Một <code>@Query</code> có thể là câu <code>DELETE</code>.</p></details>
+<details><summary>Lời giải</summary><div class="code"><pre><code>
+// TaskDao
+@Query("DELETE FROM tasks WHERE done = 1")
+suspend fun deleteDone(): Int   // số dòng đã xóa
+
+// TaskViewModel
+fun deleteDone() { viewModelScope.launch { dao.deleteDone() } }
+
+// TopAppBar
+actions = { TextButton(onClick = viewModel::deleteDone) { Text("Xóa việc đã xong") } }
+</code></pre></div></details></div>
+
+<div class="exercise"><div class="lv">Trung bình</div><p>Thêm ô tìm kiếm lọc theo tiêu đề <i>bằng SQL</i>, kết hợp <code>MutableStateFlow</code> và <code>flatMapLatest</code> (bài 2.3). <b>Kiểm tra:</b> gõ “sữa” chỉ còn “Mua sữa”; xóa ô tìm thì đủ danh sách.</p>
+<details><summary>Gợi ý</summary><p>Trong SQLite, <code>||</code> là nối chuỗi. Chuỗi rỗng khớp mọi tiêu đề.</p></details>
+<details><summary>Lời giải</summary><div class="code"><pre><code>
+// TaskDao
+@Query("SELECT * FROM tasks WHERE title LIKE '%' || :query || '%' ORDER BY done, priority DESC, id DESC")
+fun search(query: String): Flow&lt;List&lt;TaskEntity&gt;&gt;
+
+// TaskViewModel
+val query = MutableStateFlow("")
+
+@OptIn(ExperimentalCoroutinesApi::class)
+val tasks = query.flatMapLatest { dao.search(it) }
+    .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+</code></pre></div>
+<p>Giới hạn cần biết: <code>LIKE</code> không bỏ dấu, gõ “sua” không khớp “sữa”. Chuyện hoa thường với chữ có dấu thì tùy bản SQLite: theo tài liệu SQLite, bản mặc định chỉ bỏ qua hoa thường với chữ ASCII, còn bản build thêm ICU thì gồm cả “Ữ” và “ữ”. Đừng đoán, hãy chạy <code>SELECT 'SỮA' LIKE 'sữa'</code> trong Database Inspector. Muốn tìm tiếng Việt chắc chắn đúng trên mọi máy, lưu thêm một cột tiêu đề đã bỏ dấu và viết thường (hàm <code>foldAccents</code> ở bài 1.11) rồi tìm trên cột đó.</p></details></div>
+
+<div class="exercise"><div class="lv">Khó</div><p>Thêm hạn chót <code>dueDay: Long?</code> (số ngày kể từ 1970-01-01) cho việc, lên version 3, không mất dữ liệu. Viết test migration đi thẳng từ 1 lên 3. <b>Kiểm tra:</b> cài bản cũ, thêm vài việc, cài đè bản mới, việc vẫn còn; test xanh.</p>
+<details><summary>Gợi ý</summary><p>Cột cho phép <code>NULL</code> không cần <code>DEFAULT</code>. Room ghép được hai migration 1→2 và 2→3.</p></details>
+<details><summary>Lời giải</summary><div class="code"><pre><code>
+// TaskEntity thêm: val dueDay: Long? = null
+// @Database(..., version = 3)
+val MIGRATION_2_3 = object : Migration(2, 3) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE tasks ADD COLUMN dueDay INTEGER")
+    }
+}
+// Builder: .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+
+// Test: giữ createVersion1(), mở bằng
+Room.databaseBuilder(context, TaskDatabase::class.java, name)
+    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+    .build()
+// rồi assertNull(task.dueDay)
+</code></pre></div></details></div>
+
+<h2>6. Tự kiểm tra</h2>
+<ul class="checklist">
+<li><label><input type="checkbox"> Tôi nói được Entity, DAO, Database là gì và KSP sinh ra gì.</label></li>
+<li><label><input type="checkbox"> Tôi giải thích được vì sao sau <code>insert</code> danh sách tự đổi.</label></li>
+<li><label><input type="checkbox"> Tôi biết khi nào dùng <code>suspend</code>, khi nào trả <code>Flow</code>, và vì sao không query trên main thread.</label></li>
+<li><label><input type="checkbox"> Tôi viết được quan hệ một–nhiều và biết index, <code>@Transaction</code> để làm gì.</label></li>
+<li><label><input type="checkbox"> Tôi thêm được một cột bằng migration mà không mất dữ liệu.</label></li>
+<li><label><input type="checkbox"> Tôi mở được Database Inspector và xem bảng của app.</label></li>
+</ul>
+
+<div class="pager" id="pager"></div>
+</main>
+<script src="../assets/course.js"></script>
+</body>
+</html>

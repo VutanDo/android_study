@@ -1,0 +1,698 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bài 2.3 · Flow &amp; StateFlow — Khóa học Android</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body data-root="../" data-lesson="0203">
+<nav class="sidebar" id="sidebar"></nav>
+<main>
+<div class="breadcrumb">Phần 2 · Trung cấp › Bài 3</div>
+<h1>Flow &amp; StateFlow</h1>
+<p class="lead">Xử lý dữ liệu đến nhiều lần theo thời gian: biến đổi, kết hợp, chia sẻ nó, rồi dựng một ô tìm kiếm chỉ gọi server khi thật sự cần.</p>
+<div class="meta"><span class="tag">Trung cấp</span><span class="tag">⏱ 150 phút</span></div>
+
+<div class="goals"><h3>🎯 Sau bài này bạn sẽ</h3><ul>
+<li>Phân biệt cold flow và hot flow, đoán được khi nào khối <code>flow</code> chạy.</li>
+<li>Dùng được <code>map</code>, <code>filter</code>, <code>combine</code>, <code>debounce</code>, <code>flatMapLatest</code>.</li>
+<li>Chọn giữa <code>StateFlow</code> và <code>SharedFlow</code>, giải thích được <code>stateIn(WhileSubscribed(5000))</code>.</li>
+<li>Bọc một API kiểu listener bằng <code>callbackFlow</code> mà không rò rỉ.</li>
+<li>Dựng ô tìm kiếm thực tế và test nó bằng Turbine với đồng hồ ảo.</li>
+</ul></div>
+
+<h2>1. Khái niệm</h2>
+
+<h3>Vấn đề: một hàm chỉ trả lời được một lần</h3>
+<p>Ở <a href="02-coroutines.html">bài 2.2</a>, hàm <code>suspend</code> chờ rồi trả về <b>một</b> kết quả. Nhiều thứ trong app không như vậy: chữ trong ô tìm kiếm đổi theo từng phím, giỏ hàng đổi mỗi lần bấm, database báo lại khi bảng được sửa, cảm biến gửi số liệu liên tục. Bạn có thể gọi lại hàm <code>suspend</code> theo chu kỳ (tốn kém mà vẫn trễ), hoặc đăng ký listener (phải nhớ gỡ, khó ghép hai nguồn lại, không theo structured concurrency).</p>
+<p><b>Flow</b> là một dòng giá trị đến dần theo thời gian, được xử lý bằng coroutine. Nó có hai đầu: bên <b>phát</b> gọi <code>emit(value)</code>, bên <b>thu thập</b> gọi <code>collect { }</code>. Giống <code>List</code> ở bài 1.2 bạn có <code>map</code>, <code>filter</code>; khác ở chỗ phần tử của List đã nằm sẵn cả, còn phần tử của Flow chưa tồn tại lúc bạn viết code.</p>
+
+<h3>Cold flow: công thức, chưa phải món ăn</h3>
+<p>Flow tạo bằng <code>flow { }</code> là <b>cold</b> (lạnh): khối lệnh không chạy lúc tạo, chỉ chạy khi có người <code>collect</code>, và chạy <b>lại từ đầu cho mỗi người</b>. Hãy hình dung công thức nấu ăn: viết ra chưa có gì để ăn; hai người cùng làm theo thì được hai nồi riêng.</p>
+<div class="code" data-src="course/p2/flow/FlowExamples.kt#cold"><div class="file">FlowExamples.kt</div><pre><code>
+suspend fun coldDemo(log: (String) -&gt; Unit) {
+    val numbers: Flow&lt;Int&gt; = flow {
+        log("  khối flow bắt đầu chạy")
+        for (i in 1..2) {
+            delay(100)
+            log("  phát $i")
+            emit(i)
+        }
+    }
+    log("đã tạo flow, chưa có gì chạy")
+    numbers.collect { log("A nhận $it") }
+    numbers.collect { log("B nhận $it") }
+}
+</code></pre></div>
+<div class="code terminal"><div class="file">Output thật (JVM)</div><pre><code>
+đã tạo flow, chưa có gì chạy
+  khối flow bắt đầu chạy
+  phát 1
+A nhận 1
+  phát 2
+A nhận 2
+  khối flow bắt đầu chạy
+  phát 1
+B nhận 1
+  phát 2
+B nhận 2
+</code></pre></div>
+<p>Hai điều đọc được từ output. <code>collect</code> là hàm <code>suspend</code>: B chỉ bắt đầu khi flow của A đã kết thúc. Và <code>emit</code> chờ bên nhận xử lý xong mới đi tiếp (phát 1, nhận 1, rồi mới phát 2): mặc định bên phát và bên nhận chạy trong cùng một coroutine, bên nhận chậm thì bên phát chậm theo.</p>
+<p>Hệ quả thực tế: nếu khối <code>flow</code> gọi mạng và bạn collect ở ba nơi, bạn gọi mạng ba lần.</p>
+
+<h3>Toán tử: dựng đường ống</h3>
+<p><b>Toán tử trung gian</b> (<code>map</code>, <code>filter</code>…) nhận một flow và trả về flow mới. Chúng cũng lười: chỉ mô tả việc cần làm. <b>Toán tử cuối</b> (<code>collect</code>, <code>first</code>, <code>toList</code>) mới kích hoạt cả chuỗi. Từng giá trị đi hết chuỗi rồi mới tới giá trị kế:</p>
+<div class="code" data-src="course/p2/flow/FlowExamples.kt#operators"><div class="file">FlowExamples.kt</div><pre><code>
+suspend fun operatorsDemo(log: (String) -&gt; Unit) {
+    flow {
+        for (i in 1..4) {
+            log("phát $i")
+            emit(i)
+        }
+    }
+        .filter { it % 2 == 0 }
+        .map { "số $it" }
+        .collect { log("nhận $it") }
+}
+</code></pre></div>
+<div class="code terminal"><div class="file">Output thật (JVM)</div><pre><code>
+phát 1
+phát 2
+nhận số 2
+phát 3
+phát 4
+nhận số 4
+</code></pre></div>
+<p><code>combine</code> ghép nhiều flow: mỗi khi <i>một</i> nguồn có giá trị mới, nó tính lại từ giá trị mới nhất của <i>mọi</i> nguồn. Nó chờ cho đến khi mỗi nguồn đã phát ít nhất một lần.</p>
+<div class="code" data-src="course/p2/flow/FlowExamples.kt#combine"><div class="file">FlowExamples.kt</div><pre><code>
+suspend fun combineDemo(log: (String) -&gt; Unit) {
+    val price = flow {
+        emit(10)
+        delay(200)
+        emit(12)
+    }
+    val quantity = flow {
+        delay(100)
+        emit(1)
+        delay(200)
+        emit(2)
+    }
+    combine(price, quantity) { p, q -&gt; "$p × $q = ${p * q}" }
+        .collect { log(it) }
+}
+</code></pre></div>
+<div class="code terminal"><div class="file">Output thật (JVM)</div><pre><code>
+10 × 1 = 10
+12 × 1 = 12
+12 × 2 = 24
+</code></pre></div>
+<p>Muốn đổi thread cho phần phía trên đường ống, dùng <code>flowOn(Dispatchers.IO)</code>. Nó chỉ ảnh hưởng những gì đứng <i>trước</i> nó; khối <code>collect</code> vẫn chạy ở dispatcher của người gọi. Đừng bọc <code>emit</code> trong <code>withContext</code>: Flow cấm việc đó và ném lỗi.</p>
+
+<h3>debounce và flatMapLatest</h3>
+<p>Ô tìm kiếm gọi server mỗi phím có hai vấn đề. Một: gõ “cà phê” tốn sáu, bảy request mà chỉ request cuối có ích. Hai, nghiêm trọng hơn: request của “cà” chậm có thể về <i>sau</i> request của “cà phê” và ghi đè kết quả đúng bằng kết quả cũ. Đó là <b>race condition</b> (tranh chấp thứ tự).</p>
+<p><code>debounce(300)</code> chỉ cho một giá trị đi tiếp khi 300 ms trôi qua mà không có giá trị mới hơn.</p>
+<div class="code" data-src="course/p2/flow/FlowExamples.kt#debounce"><div class="file">FlowExamples.kt</div><pre><code>
+@OptIn(FlowPreview::class)
+suspend fun debounceDemo(log: (String) -&gt; Unit) {
+    typing(0L to "c", 100L to "cà", 100L to "cà p", 500L to "cà ph")
+        .debounce(300) // chỉ cho đi tiếp giá trị đã "yên" đủ 300 ms
+        .collect { log("tìm \"$it\"") }
+}
+</code></pre></div>
+<div class="code terminal"><div class="file">Output thật (JVM)</div><pre><code>
+tìm "cà p"
+tìm "cà ph"
+</code></pre></div>
+<p>“c” và “cà” bị bỏ vì có chữ mới sau 100 ms. “cà p” đứng yên đủ lâu nên được đi. “cà ph” là giá trị cuối, được phát khi flow nguồn kết thúc.</p>
+<p><code>flatMapLatest { }</code> đổi mỗi giá trị thành một flow con (ở đây là một lượt tìm) và khi có giá trị mới thì <b>hủy flow con đang chạy</b> trước khi mở cái mới. Kết quả cũ không còn cơ hội về muộn.</p>
+<div class="code" data-src="course/p2/flow/FlowExamples.kt#latest"><div class="file">FlowExamples.kt</div><pre><code>
+@OptIn(ExperimentalCoroutinesApi::class)
+suspend fun flatMapLatestDemo(log: (String) -&gt; Unit) {
+    typing(0L to "a", 100L to "ab")
+        .flatMapLatest { query -&gt;
+            flow {
+                log("bắt đầu tìm \"$query\"")
+                delay(300) // server chậm
+                emit("kết quả cho \"$query\"")
+            }
+        }
+        .collect { log(it) }
+}
+
+suspend fun collectLatestDemo(log: (String) -&gt; Unit) {
+    typing(0L to "a", 100L to "ab").collectLatest { query -&gt;
+        log("xử lý \"$query\"")
+        delay(300)
+        log("xong \"$query\"")
+    }
+}
+</code></pre></div>
+<div class="code terminal"><div class="file">Output thật (JVM)</div><pre><code>
+--- flatMapLatest
+bắt đầu tìm "a"
+bắt đầu tìm "ab"
+kết quả cho "ab"
+--- collectLatest
+xử lý "a"
+xử lý "ab"
+xong "ab"
+</code></pre></div>
+<p>“kết quả cho a” không bao giờ xuất hiện. <code>collectLatest</code> là phiên bản ở đầu cuối: hủy khối xử lý đang dở khi giá trị mới đến. Cả hai dựa trên việc hủy hợp tác ở bài 2.2: một hàm tìm kiếm chặn thread và không kiểm tra hủy thì <code>flatMapLatest</code> cũng không dừng nó sớm được. Dùng <code>flatMapLatest</code> khi chỉ kết quả mới nhất có ý nghĩa; đừng dùng cho việc ghi (gửi đơn hàng) vì hủy giữa chừng có thể để lại trạng thái dở dang.</p>
+<figure class="diagram"><svg viewBox="0 0 720 270" width="720" role="img" aria-label="Trục thời gian: ba lần gõ sát nhau chỉ sinh một lượt tìm; chữ mới khi đang tìm sẽ hủy lượt cũ"><defs><marker id="f3-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8a93a6"/></marker></defs><g font-family="sans-serif">
+<text x="20" y="30" text-anchor="start" font-size="13" fill="currentColor" font-weight="700">Gõ</text>
+<text x="20" y="120" text-anchor="start" font-size="13" fill="currentColor" font-weight="700">Sau debounce</text>
+<text x="20" y="200" text-anchor="start" font-size="13" fill="currentColor" font-weight="700">Tìm (500 ms)</text>
+<rect x="132" y="15" width="36" height="24" rx="9" fill="#d6e4fb" stroke="#2f6fd6" stroke-width="2"/>
+<text x="150.0" y="32.0" text-anchor="middle" font-size="14" fill="#1d2330" font-weight="700">c</text>
+<line x1="150" y1="40" x2="150" y2="58" stroke="#8a93a6" stroke-width="2"/>
+<rect x="172" y="15" width="36" height="24" rx="9" fill="#d6e4fb" stroke="#2f6fd6" stroke-width="2"/>
+<text x="190.0" y="32.0" text-anchor="middle" font-size="14" fill="#1d2330" font-weight="700">cà</text>
+<line x1="190" y1="40" x2="190" y2="58" stroke="#8a93a6" stroke-width="2"/>
+<rect x="212" y="15" width="36" height="24" rx="9" fill="#d6e4fb" stroke="#2f6fd6" stroke-width="2"/>
+<text x="230.0" y="32.0" text-anchor="middle" font-size="14" fill="#1d2330" font-weight="700">cà </text>
+<line x1="230" y1="40" x2="230" y2="58" stroke="#8a93a6" stroke-width="2"/>
+<rect x="372" y="15" width="36" height="24" rx="9" fill="#d6e4fb" stroke="#2f6fd6" stroke-width="2"/>
+<text x="390.0" y="32.0" text-anchor="middle" font-size="14" fill="#1d2330" font-weight="700">cà p</text>
+<line x1="390" y1="40" x2="390" y2="58" stroke="#8a93a6" stroke-width="2"/>
+<line x1="150" y1="58" x2="700" y2="58" stroke="#8a93a6" stroke-width="2" marker-end="url(#f3-a)"/>
+<text x="235" y="90" text-anchor="middle" font-size="12" fill="currentColor">yên 300 ms</text>
+<text x="510" y="90" text-anchor="middle" font-size="12" fill="currentColor">yên 300 ms</text>
+<line x1="230" y1="58" x2="350" y2="103" stroke="#8a93a6" stroke-width="2" marker-end="url(#f3-a)"/>
+<line x1="390" y1="58" x2="510" y2="103" stroke="#8a93a6" stroke-width="2" marker-end="url(#f3-a)"/>
+<rect x="322" y="105" width="56" height="30" rx="9" fill="#f8e6c4" stroke="#b7791f" stroke-width="2"/>
+<text x="350.0" y="125.0" text-anchor="middle" font-size="14" fill="#1d2330" font-weight="700">cà</text>
+<rect x="482" y="105" width="56" height="30" rx="9" fill="#f8e6c4" stroke="#b7791f" stroke-width="2"/>
+<text x="510.0" y="125.0" text-anchor="middle" font-size="14" fill="#1d2330" font-weight="700">cà p</text>
+<rect x="350" y="185" width="160" height="34" rx="9" fill="#f6d5d0" stroke="#c0392b" stroke-width="2"/>
+<text x="430.0" y="207.0" text-anchor="middle" font-size="14" fill="#1d2330" font-weight="700">“cà”: bị hủy</text>
+<rect x="510" y="185" width="200" height="34" rx="9" fill="#cfe9dc" stroke="#2e7d5b" stroke-width="2"/>
+<text x="610.0" y="207.0" text-anchor="middle" font-size="14" fill="#1d2330" font-weight="700">tìm “cà p”</text>
+<line x1="350" y1="137" x2="352" y2="183" stroke="#8a93a6" stroke-width="2" marker-end="url(#f3-a)"/>
+<line x1="510" y1="137" x2="512" y2="183" stroke="#8a93a6" stroke-width="2" marker-end="url(#f3-a)"/>
+<text x="360" y="250" text-anchor="middle" font-size="12" fill="currentColor">“cà ” được trim thành “cà”; chữ mới đến khi lượt cũ chưa xong thì lượt cũ bị hủy</text>
+</g></svg><figcaption><b>Hình 1.</b> <code>debounce</code> giảm số lượt bắt đầu; <code>flatMapLatest</code> dọn những lượt đã lỡ bắt đầu nhưng không còn cần.</figcaption></figure>
+
+<h3>Hot flow: StateFlow và SharedFlow</h3>
+<p>Flow <b>hot</b> (nóng) tồn tại độc lập với người nghe: giá trị được phát vào đó dù có ai nhận hay không, và mọi người nghe cùng thấy một nguồn. <code>collect</code> trên hot flow không bao giờ tự kết thúc.</p>
+<figure class="diagram"><svg viewBox="0 0 720 300" width="720" role="img" aria-label="Cold flow chạy riêng cho từng người thu thập, hot flow có một nguồn chung cho mọi người"><defs><marker id="f1-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8a93a6"/></marker></defs><g font-family="sans-serif">
+<text x="170" y="22" text-anchor="middle" font-size="15" fill="currentColor" font-weight="700">Cold (flow { … })</text>
+<text x="550" y="22" text-anchor="middle" font-size="15" fill="currentColor" font-weight="700">Hot (StateFlow, SharedFlow)</text>
+<rect x="20" y="45" width="120" height="50" rx="9" fill="#d6e4fb" stroke="#2f6fd6" stroke-width="2"/>
+<text x="80.0" y="75.0" text-anchor="middle" font-size="14" fill="#1d2330" font-weight="700">nguồn #1</text>
+<line x1="140" y1="70" x2="208" y2="70" stroke="#8a93a6" stroke-width="2" marker-end="url(#f1-a)"/>
+<rect x="210" y="45" width="120" height="50" rx="9" fill="#cfe9dc" stroke="#2e7d5b" stroke-width="2"/>
+<text x="270.0" y="75.0" text-anchor="middle" font-size="14" fill="#1d2330" font-weight="700">người nghe 1</text>
+<rect x="20" y="125" width="120" height="50" rx="9" fill="#d6e4fb" stroke="#2f6fd6" stroke-width="2"/>
+<text x="80.0" y="155.0" text-anchor="middle" font-size="14" fill="#1d2330" font-weight="700">nguồn #2</text>
+<line x1="140" y1="150" x2="208" y2="150" stroke="#8a93a6" stroke-width="2" marker-end="url(#f1-a)"/>
+<rect x="210" y="125" width="120" height="50" rx="9" fill="#cfe9dc" stroke="#2e7d5b" stroke-width="2"/>
+<text x="270.0" y="155.0" text-anchor="middle" font-size="14" fill="#1d2330" font-weight="700">người nghe 2</text>
+<rect x="390" y="85" width="120" height="50" rx="9" fill="#f8e6c4" stroke="#b7791f" stroke-width="2"/>
+<text x="450.0" y="115.0" text-anchor="middle" font-size="14" fill="#1d2330" font-weight="700">một nguồn</text>
+<rect x="580" y="45" width="120" height="50" rx="9" fill="#cfe9dc" stroke="#2e7d5b" stroke-width="2"/>
+<text x="640.0" y="75.0" text-anchor="middle" font-size="14" fill="#1d2330" font-weight="700">người nghe 1</text>
+<rect x="580" y="125" width="120" height="50" rx="9" fill="#cfe9dc" stroke="#2e7d5b" stroke-width="2"/>
+<text x="640.0" y="155.0" text-anchor="middle" font-size="14" fill="#1d2330" font-weight="700">người nghe 2</text>
+<line x1="510" y1="100" x2="578" y2="72" stroke="#8a93a6" stroke-width="2" marker-end="url(#f1-a)"/>
+<line x1="510" y1="120" x2="578" y2="148" stroke="#8a93a6" stroke-width="2" marker-end="url(#f1-a)"/>
+<text x="170" y="215" text-anchor="middle" font-size="12" fill="currentColor">không ai collect → không có gì chạy</text>
+<text x="550" y="215" text-anchor="middle" font-size="12" fill="currentColor">tồn tại được cả khi chưa ai nghe</text>
+<rect x="20" y="235" width="310" height="45" rx="9" fill="#eef0f4" stroke="#8a93a6" stroke-width="2"/>
+<text x="175.0" y="262.5" text-anchor="middle" font-size="14" fill="#1d2330" font-weight="700">ví dụ: một request, một lần đọc file</text>
+<rect x="390" y="235" width="310" height="45" rx="9" fill="#eef0f4" stroke="#8a93a6" stroke-width="2"/>
+<text x="545.0" y="262.5" text-anchor="middle" font-size="14" fill="#1d2330" font-weight="700">ví dụ: state màn hình, sự kiện từ nút</text>
+</g></svg><figcaption><b>Hình 2.</b> Cold: mỗi người thu thập được một lần chạy riêng của khối <code>flow</code>. Hot: nguồn chạy một lần, mọi người cùng nhìn vào đó.</figcaption></figure>
+<p><code>StateFlow</code> (bài 2.1) giữ đúng một giá trị hiện tại: người mới đến nhận ngay giá trị đó; giá trị bằng giá trị cũ bị bỏ qua; người nhận chậm chỉ thấy giá trị mới nhất, các giá trị trung gian bị <b>gộp</b> mất (conflation). Đúng cho <i>trạng thái</i>: cái cần biết là “bây giờ thế nào”.</p>
+<p><code>SharedFlow</code> là dạng tổng quát, dùng cho <i>sự kiện</i>: không có giá trị hiện tại, không bỏ giá trị trùng, và tham số <code>replay</code> (mặc định 0) quyết định người mới đến được nghe lại bao nhiêu giá trị cũ.</p>
+<div class="code" data-src="course/p2/flow/FlowExamples.kt#hot"><div class="file">FlowExamples.kt</div><pre><code>
+suspend fun stateVsShared(log: (String) -&gt; Unit) = coroutineScope {
+    val state = MutableStateFlow(0)
+    val events = MutableSharedFlow&lt;String&gt;() // replay = 0
+
+    events.emit("sự kiện 1") // chưa ai nghe
+    state.value = 1
+    state.value = 2
+
+    val a = launch(start = CoroutineStart.UNDISPATCHED) { state.collect { log("state: $it") } }
+    val b = launch(start = CoroutineStart.UNDISPATCHED) { events.collect { log("event: $it") } }
+
+    events.emit("sự kiện 2")
+    delay(10)
+    state.value = 2 // bằng giá trị cũ: bỏ qua
+    state.value = 3
+    delay(10)
+    a.cancel() // hot flow không tự kết thúc, phải hủy
+    b.cancel()
+}
+</code></pre></div>
+<div class="code terminal"><div class="file">Output thật (JVM)</div><pre><code>
+state: 2
+event: sự kiện 2
+state: 3
+</code></pre></div>
+<p>“sự kiện 1” mất vì lúc đó chưa ai nghe và <code>replay = 0</code>. Người nghe state không thấy 0 và 1 mà thấy ngay 2. Gán lại 2 không sinh dòng nào. Vì sự kiện có thể mất như vậy, bài 2.1 khuyên biểu diễn việc ViewModel cần giao diện làm bằng state.</p>
+<table><tr><th></th><th>StateFlow</th><th>SharedFlow (mặc định)</th></tr>
+<tr><td>Giá trị ban đầu</td><td>bắt buộc</td><td>không có</td></tr>
+<tr><td>Người đến muộn</td><td>nhận giá trị hiện tại</td><td>không nhận giá trị cũ</td></tr>
+<tr><td>Giá trị trùng</td><td>bỏ qua</td><td>phát bình thường</td></tr>
+<tr><td>Đọc <code>.value</code></td><td>được</td><td>không</td></tr></table>
+
+<h3>stateIn: biến cold thành hot</h3>
+<p>Đường ống <code>map … flatMapLatest</code> là cold: mỗi người collect sẽ tìm riêng, và xoay máy (người nghe cũ đi, người mới đến) sẽ tìm lại từ đầu. <code>stateIn</code> collect đường ống <b>một lần</b> trong một scope và phát lại cho mọi người dưới dạng <code>StateFlow</code>. Ba tham số: <code>scope</code> (ở đâu, thường là <code>viewModelScope</code>), <code>started</code> (khi nào chạy), <code>initialValue</code> (giá trị trong lúc chưa có gì).</p>
+<p><code>SharingStarted.WhileSubscribed(5_000)</code> nghĩa là: chạy nguồn khi có người nghe đầu tiên; khi người cuối rời đi, đợi 5 giây rồi mới dừng. Kết hợp với <code>collectAsStateWithLifecycle</code> (ngừng nghe khi app xuống nền), ta được hành vi như hình:</p>
+<figure class="diagram"><svg viewBox="0 0 720 250" width="720" role="img" aria-label="WhileSubscribed 5000: xoay máy ngắn hơn 5 giây thì nguồn chạy tiếp, ở nền lâu hơn thì nguồn dừng"><defs><marker id="f4-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8a93a6"/></marker></defs><g font-family="sans-serif">
+<text x="20" y="25" text-anchor="start" font-size="13" fill="currentColor" font-weight="700">Xoay máy</text>
+<rect x="20" y="38" width="220" height="40" rx="9" fill="#cfe9dc" stroke="#2e7d5b" stroke-width="2"/>
+<text x="130.0" y="63.0" text-anchor="middle" font-size="14" fill="#1d2330" font-weight="700">UI đang nghe</text>
+<rect x="240" y="38" width="60" height="40" rx="9" fill="#eef0f4" stroke="#8a93a6" stroke-width="2"/>
+<text x="270.0" y="63.0" text-anchor="middle" font-size="14" fill="#1d2330" font-weight="700">xoay</text>
+<rect x="300" y="38" width="400" height="40" rx="9" fill="#cfe9dc" stroke="#2e7d5b" stroke-width="2"/>
+<text x="500.0" y="63.0" text-anchor="middle" font-size="14" fill="#1d2330" font-weight="700">UI mới nghe lại</text>
+<rect x="20" y="84" width="680" height="34" rx="9" fill="#d6e4fb" stroke="#2f6fd6" stroke-width="2"/>
+<text x="360.0" y="106.0" text-anchor="middle" font-size="14" fill="#1d2330" font-weight="700">nguồn chạy liên tục, không tải lại</text>
+<text x="20" y="150" text-anchor="start" font-size="13" fill="currentColor" font-weight="700">Rời app lâu</text>
+<rect x="20" y="163" width="220" height="40" rx="9" fill="#cfe9dc" stroke="#2e7d5b" stroke-width="2"/>
+<text x="130.0" y="188.0" text-anchor="middle" font-size="14" fill="#1d2330" font-weight="700">UI đang nghe</text>
+<rect x="240" y="163" width="340" height="40" rx="9" fill="#eef0f4" stroke="#8a93a6" stroke-width="2"/>
+<text x="410.0" y="188.0" text-anchor="middle" font-size="14" fill="#1d2330" font-weight="700">không ai nghe</text>
+<rect x="580" y="163" width="120" height="40" rx="9" fill="#cfe9dc" stroke="#2e7d5b" stroke-width="2"/>
+<text x="640.0" y="188.0" text-anchor="middle" font-size="14" fill="#1d2330" font-weight="700">quay lại</text>
+<rect x="20" y="209" width="420" height="34" rx="9" fill="#d6e4fb" stroke="#2f6fd6" stroke-width="2"/>
+<text x="230.0" y="231.0" text-anchor="middle" font-size="14" fill="#1d2330" font-weight="700">nguồn còn chạy thêm 5 giây</text>
+<rect x="440" y="209" width="140" height="34" rx="9" fill="#f6d5d0" stroke="#c0392b" stroke-width="2"/>
+<text x="510.0" y="231.0" text-anchor="middle" font-size="14" fill="#1d2330" font-weight="700">dừng</text>
+<rect x="580" y="209" width="120" height="34" rx="9" fill="#d6e4fb" stroke="#2f6fd6" stroke-width="2"/>
+<text x="640.0" y="231.0" text-anchor="middle" font-size="14" fill="#1d2330" font-weight="700">chạy lại</text>
+</g></svg><figcaption><b>Hình 3.</b> Năm giây là khoảng đệm: đủ cho một lần xoay máy, đủ ngắn để app ở nền không tiếp tục tốn tài nguyên.</figcaption></figure>
+<p>Hai lựa chọn khác: <code>Eagerly</code> chạy ngay và không bao giờ dừng cho tới khi scope bị hủy; <code>Lazily</code> đợi người đầu tiên rồi cũng không dừng. Khi nguồn đã dừng, StateFlow vẫn giữ giá trị cuối, nên quay lại app thấy ngay dữ liệu cũ trong lúc nguồn khởi động lại.</p>
+
+<h3>callbackFlow: nối với thế giới listener</h3>
+<p>Nhiều API Android báo tin bằng listener. <code>callbackFlow</code> bọc chúng thành Flow: trong khối, bạn đăng ký listener, đẩy giá trị bằng <code>trySend</code> (gọi được từ code thường, khác <code>emit</code>), và <b>bắt buộc</b> kết thúc bằng <code>awaitClose { gỡ listener }</code>. <code>awaitClose</code> giữ flow mở đến khi người thu thập bị hủy, rồi chạy phần dọn dẹp.</p>
+<div class="code" data-src="course/p2/flow/CallbackFlowDemo.kt#callback-flow"><div class="file">CallbackFlowDemo.kt</div><pre><code>
+fun SharedPreferences.intFlow(key: String, default: Int): Flow&lt;Int&gt; = callbackFlow {
+    val listener = SharedPreferences.OnSharedPreferenceChangeListener { prefs, changed -&gt;
+        if (changed == key) trySend(prefs.getInt(key, default))
+    }
+    Log.d("Lesson0203", "đăng ký listener")
+    registerOnSharedPreferenceChangeListener(listener)
+    trySend(getInt(key, default)) // giá trị hiện tại, để người nghe không phải chờ
+
+    awaitClose { // chạy khi collector bị hủy: bắt buộc gỡ listener
+        Log.d("Lesson0203", "gỡ listener")
+        unregisterOnSharedPreferenceChangeListener(listener)
+    }
+}.distinctUntilChanged()
+</code></pre></div>
+<figure class="diagram"><svg viewBox="0 0 720 200" width="720" role="img" aria-label="callbackFlow nối API kiểu listener với Flow: đăng ký khi bắt đầu thu thập, trySend trong callback, gỡ trong awaitClose"><defs><marker id="f5-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8a93a6"/></marker></defs><g font-family="sans-serif">
+<rect x="20" y="60" width="170" height="70" rx="9" fill="#eef0f4" stroke="#8a93a6" stroke-width="2"/>
+<text x="105.0" y="90.0" text-anchor="middle" font-size="14" fill="#1d2330" font-weight="700">SDK có listener</text>
+<text x="105.0" y="110.0" text-anchor="middle" font-size="12" fill="#1d2330">SharedPreferences</text>
+<rect x="275" y="30" width="180" height="130" rx="9" fill="#d6e4fb" stroke="#2f6fd6" stroke-width="2"/>
+<text x="365.0" y="70.0" text-anchor="middle" font-size="14" fill="#1d2330" font-weight="700">callbackFlow</text>
+<text x="365.0" y="90.0" text-anchor="middle" font-size="12" fill="#1d2330">đăng ký listener</text>
+<text x="365.0" y="110.0" text-anchor="middle" font-size="12" fill="#1d2330">trySend(giá trị)</text>
+<text x="365.0" y="130.0" text-anchor="middle" font-size="12" fill="#1d2330">awaitClose { gỡ }</text>
+<rect x="540" y="60" width="160" height="70" rx="9" fill="#cfe9dc" stroke="#2e7d5b" stroke-width="2"/>
+<text x="620.0" y="90.0" text-anchor="middle" font-size="14" fill="#1d2330" font-weight="700">collect</text>
+<text x="620.0" y="110.0" text-anchor="middle" font-size="12" fill="#1d2330">màn hình</text>
+<line x1="190" y1="95" x2="273" y2="95" stroke="#8a93a6" stroke-width="2" marker-end="url(#f5-a)"/>
+<line x1="455" y1="80" x2="538" y2="80" stroke="#8a93a6" stroke-width="2" marker-end="url(#f5-a)"/>
+<line x1="538" y1="115" x2="457" y2="115" stroke="#8a93a6" stroke-width="2" stroke-dasharray="6 4" marker-end="url(#f5-a)"/>
+<text x="232" y="85" text-anchor="middle" font-size="12" fill="currentColor">callback</text>
+<text x="497" y="70" text-anchor="middle" font-size="12" fill="currentColor">giá trị</text>
+<text x="497" y="135" text-anchor="middle" font-size="12" fill="currentColor">hủy</text>
+</g></svg><figcaption><b>Hình 4.</b> Cặp đăng ký và gỡ nằm trong cùng một khối, nên không thể đăng ký mà quên gỡ.</figcaption></figure>
+<p><code>SharedPreferences</code> chỉ giữ listener bằng weak reference (tham chiếu yếu, không ngăn bộ dọn rác). Ở đây biến <code>listener</code> còn được khối <code>awaitClose</code> dùng tới, nên nó sống đúng bằng thời gian flow được thu thập. Code mới lưu cài đặt nên dùng DataStore (bài 2.5), vốn đã trả Flow sẵn.</p>
+
+<h3>Flow trong Compose</h3>
+<p>Composable chỉ tự vẽ lại theo Compose <code>State</code>, nên phải chuyển: <code>collectAsStateWithLifecycle()</code>. Với <code>StateFlow</code> không cần giá trị ban đầu; với flow thường phải đưa <code>initialValue</code>. Một lỗi tinh vi: gọi hàm <i>tạo</i> flow ngay trong thân composable (<code>prefs.intFlow(…).collectAsStateWithLifecycle(…)</code>). Mỗi lần recomposition sinh ra một flow mới, hủy việc thu thập cũ và đăng ký lại. Hãy <code>remember</code> flow, hoặc tốt hơn là tạo nó trong ViewModel.</p>
+
+<h2>2. Thực hành từng bước</h2>
+<p>Ta dựng màn “Tìm món”: gõ để tìm trong danh sách giả lập (trả lời sau 500 ms), có công tắc “chỉ món còn hàng”, và một dòng đếm số lần repository bị gọi để bạn thấy debounce làm việc.</p>
+<figure class="diagram"><svg viewBox="0 0 720 330" width="720" role="img" aria-label="Đường ống tìm kiếm: chữ gõ đi qua map, debounce, distinctUntilChanged, flatMapLatest, combine rồi stateIn"><defs><marker id="f2-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8a93a6"/></marker></defs><g font-family="sans-serif">
+<rect x="180" y="10" width="260" height="34" rx="9" fill="#d6e4fb" stroke="#2f6fd6" stroke-width="2"/>
+<text x="310.0" y="32.0" text-anchor="middle" font-size="14" fill="#1d2330" font-weight="700">_query</text>
+<text x="460" y="32" text-anchor="start" font-size="13" fill="currentColor">mỗi phím một giá trị</text>
+<rect x="180" y="56" width="260" height="34" rx="9" fill="#eef0f4" stroke="#8a93a6" stroke-width="2"/>
+<text x="310.0" y="78.0" text-anchor="middle" font-size="14" fill="#1d2330" font-weight="700">map { it.trim() }</text>
+<text x="460" y="78" text-anchor="start" font-size="13" fill="currentColor">bỏ khoảng trắng thừa</text>
+<line x1="310" y1="44" x2="310" y2="54" stroke="#8a93a6" stroke-width="2" marker-end="url(#f2-a)"/>
+<rect x="180" y="102" width="260" height="34" rx="9" fill="#f8e6c4" stroke="#b7791f" stroke-width="2"/>
+<text x="310.0" y="124.0" text-anchor="middle" font-size="14" fill="#1d2330" font-weight="700">debounce(300)</text>
+<text x="460" y="124" text-anchor="start" font-size="13" fill="currentColor">đợi ngừng gõ</text>
+<line x1="310" y1="90" x2="310" y2="100" stroke="#8a93a6" stroke-width="2" marker-end="url(#f2-a)"/>
+<rect x="180" y="148" width="260" height="34" rx="9" fill="#eef0f4" stroke="#8a93a6" stroke-width="2"/>
+<text x="310.0" y="170.0" text-anchor="middle" font-size="14" fill="#1d2330" font-weight="700">distinctUntilChanged()</text>
+<text x="460" y="170" text-anchor="start" font-size="13" fill="currentColor">bỏ giá trị lặp</text>
+<line x1="310" y1="136" x2="310" y2="146" stroke="#8a93a6" stroke-width="2" marker-end="url(#f2-a)"/>
+<rect x="180" y="194" width="260" height="34" rx="9" fill="#cfe9dc" stroke="#2e7d5b" stroke-width="2"/>
+<text x="310.0" y="216.0" text-anchor="middle" font-size="14" fill="#1d2330" font-weight="700">flatMapLatest { tìm }</text>
+<text x="460" y="216" text-anchor="start" font-size="13" fill="currentColor">hủy lượt cũ, chạy lượt mới</text>
+<line x1="310" y1="182" x2="310" y2="192" stroke="#8a93a6" stroke-width="2" marker-end="url(#f2-a)"/>
+<rect x="180" y="240" width="260" height="34" rx="9" fill="#cfe9dc" stroke="#2e7d5b" stroke-width="2"/>
+<text x="310.0" y="262.0" text-anchor="middle" font-size="14" fill="#1d2330" font-weight="700">combine(…, inStockOnly)</text>
+<text x="460" y="262" text-anchor="start" font-size="13" fill="currentColor">lọc theo công tắc</text>
+<line x1="310" y1="228" x2="310" y2="238" stroke="#8a93a6" stroke-width="2" marker-end="url(#f2-a)"/>
+<rect x="180" y="286" width="260" height="34" rx="9" fill="#d6e4fb" stroke="#2f6fd6" stroke-width="2"/>
+<text x="310.0" y="308.0" text-anchor="middle" font-size="14" fill="#1d2330" font-weight="700">stateIn(…)</text>
+<text x="460" y="308" text-anchor="start" font-size="13" fill="currentColor">StateFlow cho giao diện</text>
+<line x1="310" y1="274" x2="310" y2="284" stroke="#8a93a6" stroke-width="2" marker-end="url(#f2-a)"/>
+<rect x="20" y="240" width="130" height="34" rx="9" fill="#f8e6c4" stroke="#b7791f" stroke-width="2"/>
+<text x="85.0" y="262.0" text-anchor="middle" font-size="14" fill="#1d2330" font-weight="700">inStockOnly</text>
+<line x1="150" y1="257" x2="178" y2="257" stroke="#8a93a6" stroke-width="2" marker-end="url(#f2-a)"/>
+</g></svg><figcaption><b>Hình 5.</b> Mỗi toán tử là một trạm biến đổi. Dữ liệu chảy từ trên xuống, và chỉ chảy khi cuối đường ống có người nghe.</figcaption></figure>
+<ol class="steps">
+<li><b>Dữ liệu giả.</b> Interface một hàm để test thay được.
+<div class="code" data-src="course/p2/flow/SearchViewModel.kt#repo"><div class="file">SearchViewModel.kt</div><pre><code>
+data class Product(val name: String, val inStock: Boolean = true)
+
+fun interface ProductRepository {
+    suspend fun search(query: String): List&lt;Product&gt;
+}
+
+/** Dữ liệu giả, trả lời chậm 500 ms. Gõ "lỗi" để thử nhánh thất bại. */
+class FakeProductRepository : ProductRepository {
+    private val products = listOf(
+        Product("Cà phê sữa"), Product("Cà phê đen"), Product("Cà rốt", inStock = false),
+        Product("Cacao nóng"), Product("Cam vắt"), Product("Chanh muối", inStock = false),
+        Product("Trà đào"), Product("Trà sữa"), Product("Sữa chua"), Product("Bánh mì"),
+    )
+
+    override suspend fun search(query: String): List&lt;Product&gt; {
+        delay(500)
+        if (query.fold() == "loi") throw IOException("Máy chủ không phản hồi")
+        return products.filter { query.fold() in it.name.fold() }
+    }
+
+    // Bỏ dấu để "ca" tìm được "Cà" (kỹ thuật ở bài 1.11).
+    private fun String.fold(): String = Normalizer.normalize(lowercase(), Normalizer.Form.NFD)
+        .replace(Regex("\\p{Mn}+"), "")
+        .replace('đ', 'd')
+}
+</code></pre></div></li>
+<li><b>Trạng thái kết quả.</b> <code>sealed interface</code> (bài 1.2) làm cho ba tình huống loại trừ nhau, và <code>when</code> buộc bạn xử lý đủ.
+<div class="code" data-src="course/p2/flow/SearchViewModel.kt#search-state"><div class="file">SearchViewModel.kt</div><pre><code>
+sealed interface SearchResult {
+    data object Loading : SearchResult
+    data class Success(val products: List&lt;Product&gt;) : SearchResult
+    data class Failure(val message: String) : SearchResult
+}
+</code></pre></div></li>
+<li><b>Đầu vào.</b> Mỗi thứ người dùng đổi được là một <code>MutableStateFlow</code>.
+<div class="code" data-src="course/p2/flow/SearchViewModel.kt#inputs"><div class="file">SearchViewModel.kt</div><pre><code>
+private val _query = MutableStateFlow(INITIAL_QUERY)
+val query: StateFlow&lt;String&gt; = _query.asStateFlow()
+
+private val _inStockOnly = MutableStateFlow(false)
+val inStockOnly: StateFlow&lt;Boolean&gt; = _inStockOnly.asStateFlow()
+
+private val _searchCount = MutableStateFlow(0)
+val searchCount: StateFlow&lt;Int&gt; = _searchCount.asStateFlow()
+
+fun onQueryChange(text: String) {
+    _query.value = text
+}
+
+fun onInStockOnlyChange(value: Boolean) {
+    _inStockOnly.value = value
+}
+</code></pre></div></li>
+<li><b>Đường ống.</b> Đây là trái tim của bài. Thứ tự có ý nghĩa: <code>trim</code> trước <code>distinctUntilChanged</code> để “cà ” không tìm lại; công tắc lọc được <code>combine</code> <i>sau</i> bước tìm để bật tắt nó không gọi repository; <code>catch</code> nằm trong flow con để một lượt lỗi không kết thúc cả đường ống. <code>catch</code> chỉ bắt lỗi phát sinh phía trên nó.
+<div class="code" data-src="course/p2/flow/SearchViewModel.kt#pipeline"><div class="file">SearchViewModel.kt</div><pre><code>
+private val searched = _query
+    .map { it.trim() }
+    .debounce(300) // đợi ngừng gõ
+    .distinctUntilChanged() // "cà" rồi "cà " không tìm lại
+    .flatMapLatest { query -&gt; searchOnce(query) } // có chữ mới thì hủy lượt cũ
+
+val result: StateFlow&lt;SearchResult&gt; =
+    combine(searched, _inStockOnly) { result, onlyInStock -&gt;
+        if (result is SearchResult.Success &amp;&amp; onlyInStock) {
+            SearchResult.Success(result.products.filter { it.inStock })
+        } else {
+            result
+        }
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5_000),
+        initialValue = SearchResult.Loading,
+    )
+
+private fun searchOnce(query: String) = flow {
+    emit(SearchResult.Loading)
+    _searchCount.update { it + 1 }
+    emit(SearchResult.Success(repository.search(query)) as SearchResult)
+}.catch { e -&gt;
+    // catch nằm trong luồng con: lỗi của một lượt không giết cả đường ống.
+    if (e !is IOException) throw e
+    emit(SearchResult.Failure(e.message ?: "Lỗi không rõ"))
+}
+</code></pre></div>
+<code>debounce</code> và <code>flatMapLatest</code> còn gắn nhãn thử nghiệm trong coroutines 1.10, nên lớp cần <code>@OptIn(FlowPreview::class, ExperimentalCoroutinesApi::class)</code>.</li>
+<li><b>Thu thập trên giao diện.</b> Chữ trong ô nhập được collect trên <code>Main.immediate</code> (lý do ở bài 2.1); phần còn lại dùng mặc định.
+<div class="code" data-src="course/p2/flow/SearchScreen.kt#collect"><div class="file">SearchScreen.kt</div><pre><code>
+// Chữ trong ô nhập phải về ngay, nên collect trên Main.immediate (xem bài 2.1).
+val query by viewModel.query.collectAsStateWithLifecycle(context = Dispatchers.Main.immediate)
+val inStockOnly by viewModel.inStockOnly.collectAsStateWithLifecycle()
+val searchCount by viewModel.searchCount.collectAsStateWithLifecycle()
+val result by viewModel.result.collectAsStateWithLifecycle()
+</code></pre></div></li>
+<li><b>Vẽ theo kết quả.</b>
+<div class="code" data-src="course/p2/flow/SearchScreen.kt#render"><div class="file">SearchScreen.kt</div><pre><code>
+when (val current = result) {
+    SearchResult.Loading -&gt; LinearProgressIndicator(Modifier.fillMaxWidth())
+    is SearchResult.Failure -&gt; Text(current.message, color = MaterialTheme.colorScheme.error)
+    is SearchResult.Success -&gt;
+        if (current.products.isEmpty()) {
+            Text("Không có món nào")
+        } else {
+            LazyColumn {
+                items(current.products, key = { it.name }) { product -&gt;
+                    ListItem(
+                        headlineContent = { Text(product.name) },
+                        supportingContent = {
+                            Text(if (product.inStock) "Còn hàng" else "Hết hàng")
+                        },
+                    )
+                }
+            }
+        }
+}
+</code></pre></div></li>
+<li><b>Test với Turbine.</b> Turbine là thư viện thêm hàm <code>test { }</code> cho Flow: bên trong, <code>awaitItem()</code> lấy giá trị kế tiếp, <code>expectNoEvents()</code> khẳng định đang im lặng, <code>cancelAndIgnoreRemainingEvents()</code> đóng lại. Ví dụ nhỏ nhất:
+<div class="code" data-src="/app/src/test/java/com/example/myapplication/course/p2/flow/FlowExamplesTest.kt#turbine-basic"><div class="file">FlowExamplesTest.kt</div><pre><code>
+@Test
+fun `StateFlow phat gia tri hien tai truoc`() = runTest {
+    val count = MutableStateFlow(0)
+    count.test {
+        assertEquals(0, awaitItem()) // có ngay, không cần ai đổi
+        count.value = 1
+        assertEquals(1, awaitItem())
+        count.value = 1 // bằng giá trị cũ
+        expectNoEvents()
+    }
+}
+</code></pre></div>
+Với ViewModel, dùng lại <code>MainDispatcherRule</code> của bài 2.1 để <code>delay</code> và <code>debounce</code> chạy trên đồng hồ ảo. Repository giả ghi lại mọi truy vấn:
+<div class="code" data-src="/app/src/test/java/com/example/myapplication/course/p2/flow/SearchViewModelTest.kt#fake"><div class="file">SearchViewModelTest.kt</div><pre><code>
+private val calls = mutableListOf&lt;String&gt;()
+private val repository = ProductRepository { query -&gt;
+    calls += query
+    delay(500)
+    if (query == "lỗi") throw IOException("sập")
+    listOf(Product("món $query"), Product("hết $query", inStock = false))
+}
+
+private fun success(query: String) =
+    SearchResult.Success(listOf(Product("món $query"), Product("hết $query", inStock = false)))
+</code></pre></div>
+<div class="code" data-src="/app/src/test/java/com/example/myapplication/course/p2/flow/SearchViewModelTest.kt#search-test"><div class="file">SearchViewModelTest.kt</div><pre><code>
+@Test
+fun `go lien tuc chi tim mot lan`() = runTest {
+    val vm = SearchViewModel(repository)
+    vm.result.test {
+        assertEquals(SearchResult.Loading, awaitItem())
+        vm.onQueryChange("t")
+        advanceTimeBy(100)
+        vm.onQueryChange("tr")
+        advanceTimeBy(100)
+        vm.onQueryChange("trà")
+
+        assertEquals(success("trà"), awaitItem())
+        assertEquals(listOf("trà"), calls)
+        assertEquals(1_000, currentTime) // 200 gõ + 300 debounce + 500 tìm
+    }
+}
+</code></pre></div>
+<div class="code" data-src="/app/src/test/java/com/example/myapplication/course/p2/flow/SearchViewModelTest.kt#latest-test"><div class="file">SearchViewModelTest.kt</div><pre><code>
+@Test
+fun `chu moi huy luot tim cu`() = runTest {
+    val vm = SearchViewModel(repository)
+    vm.result.test {
+        assertEquals(SearchResult.Loading, awaitItem())
+        vm.onQueryChange("a")
+        advanceTimeBy(400) // qua debounce, đang tìm "a" dở
+        vm.onQueryChange("ab")
+
+        assertEquals(success("ab"), awaitItem()) // không hề thấy kết quả của "a"
+        assertEquals(listOf("a", "ab"), calls)
+    }
+}
+</code></pre></div>
+<div class="code" data-src="/app/src/test/java/com/example/myapplication/course/p2/flow/SearchViewModelTest.kt#error-test"><div class="file">SearchViewModelTest.kt</div><pre><code>
+@Test
+fun `loi mot luot khong giet duong ong`() = runTest {
+    val vm = SearchViewModel(repository)
+    vm.result.test {
+        assertEquals(SearchResult.Loading, awaitItem())
+        vm.onQueryChange("lỗi")
+        assertEquals(SearchResult.Failure("sập"), awaitItem())
+
+        vm.onQueryChange("trà")
+        assertEquals(SearchResult.Loading, awaitItem())
+        assertEquals(success("trà"), awaitItem())
+    }
+}
+</code></pre></div>
+Test lỗi không thấy <code>Loading</code> thứ hai ngay sau khi gõ “lỗi”: state lúc đó vẫn đang là <code>Loading</code> từ đầu, giá trị trùng bị StateFlow bỏ qua.</li>
+<li><b>Test cả chính sách chia sẻ.</b>
+<div class="code" data-src="/app/src/test/java/com/example/myapplication/course/p2/flow/SearchViewModelTest.kt#subscribed-test"><div class="file">SearchViewModelTest.kt</div><pre><code>
+@Test
+fun `WhileSubscribed giu nguon 5 giay sau khi het nguoi nghe`() = runTest {
+    val vm = SearchViewModel(repository)
+    suspend fun visit() = vm.result.test {
+        while (awaitItem() == SearchResult.Loading) Unit
+    }
+
+    visit()
+    advanceTimeBy(4_000) // quay lại trước hạn: nguồn còn chạy
+    visit()
+    assertEquals(1, calls.size)
+
+    advanceTimeBy(6_000) // quá 5 giây: nguồn đã dừng, lần sau tìm lại
+    vm.result.test {
+        advanceTimeBy(1_000)
+        cancelAndIgnoreRemainingEvents()
+    }
+    assertEquals(2, calls.size)
+}
+</code></pre></div></li>
+</ol>
+<div class="code terminal"><div class="file">Terminal</div><pre><code>
+./gradlew :app:testDebugUnitTest --tests "com.example.myapplication.course.p2.flow.*"
+</code></pre></div>
+
+<h2>3. Chạy thử</h2>
+<div class="phones"><figure class="phone-wrap"><div class="phone"><img src="../assets/img/0203-search.png" alt="Màn tìm món với từ khóa cà, công tắc chỉ món còn hàng đang tắt, đã gọi repository 1 lần và năm kết quả từ Cà phê sữa đến Cam vắt"></div><figcaption><b>Hình 6.</b> Gõ “cà” mà Cacao nóng, Cam vắt cũng hiện: repository giả bỏ dấu trước khi so, nên có dấu hay không dấu đều khớp.<br><code>0203-search</code></figcaption></figure><figure class="phone-wrap"><div class="phone"><video src="../assets/video/0203-search.mp4" controls muted loop playsinline></video></div><figcaption><b>Hình 7.</b> Gõ thêm chữ: thanh tiến trình hiện, số lần gọi repository chỉ tăng khi bạn ngừng tay.<br><code>0203-search</code></figcaption></figure></div>
+<p><b>Tìm kiếm.</b> Mở <code>0203-search</code>, đã có sẵn “cà” và một lượt gọi. Gõ liền tay vài chữ: số đếm chỉ tăng thêm khi bạn ngừng hơn 300 ms. Bật “chỉ món còn hàng”: danh sách đổi ngay, số đếm đứng yên. Gõ <code>loi</code> để thấy nhánh lỗi, rồi xóa đi gõ tiếp: đường ống vẫn sống. Thử bỏ dòng <code>debounce</code>, chạy lại và so số đếm.</p>
+<div class="phones"><figure class="phone-wrap"><div class="phone"><img src="../assets/img/0203-hot-cold.png" alt="Bốn thẻ đếm tick: hai người nghe cold lệch nhau, hai người nghe stateIn bằng nhau"></div><figcaption><b>Hình 8.</b> Cold: hai con số lệch nhau, nguồn khởi động 2 lần. stateIn: cùng con số, 1 lần.<br><code>0203-hot-cold</code></figcaption></figure><figure class="phone-wrap"><div class="phone"><img src="../assets/img/0203-callback.png" alt="Số ly đã bán và nút Bán thêm 1 ly"></div><figcaption><b>Hình 9.</b> Nút chỉ ghi vào SharedPreferences; con số đổi nhờ Flow.<br><code>0203-callback</code></figcaption></figure></div>
+<p><b>Cold và hot.</b> Người nghe thứ hai của flow cold bắt đầu đếm từ 0 nên luôn thua người đầu khoảng hai, ba tick; hai người nghe của <code>shared</code> luôn bằng nhau. Bấm Home, đợi hơn 5 giây rồi quay lại: số của stateIn bắt đầu lại từ 0 và số lần khởi động tăng. Quay lại trong vòng vài giây thì không.</p>
+<p><b>callbackFlow.</b> Mở Logcat lọc tag <code>Lesson0203</code>. Mở demo thấy “đăng ký listener”; bấm Home thấy “gỡ listener” vì <code>collectAsStateWithLifecycle</code> ngừng thu thập; quay lại thì đăng ký lại. Bấm nút vài lần rồi đóng hẳn app và mở lại: con số còn nguyên vì nằm trên đĩa.</p>
+
+<h2>4. Lỗi thường gặp</h2>
+<details class="error"><summary><code>IllegalStateException: Flow invariant is violated: Flow was collected in […], but emission happened in […]</code></summary>
+<p>Bạn gọi <code>emit</code> bên trong <code>withContext(Dispatchers.IO)</code> trong khối <code>flow</code>. Sửa: emit bình thường và đặt <code>.flowOn(Dispatchers.IO)</code> sau khối, đúng như thông báo gợi ý.</p></details>
+<details class="error"><summary><code>IllegalStateException: 'awaitClose { yourCallbackOrListener.cancel() }' should be used in the end of callbackFlow block.</code></summary>
+<p>Khối <code>callbackFlow</code> chạy tới cuối mà không có <code>awaitClose</code>. Thêm nó, và đặt việc gỡ listener vào trong đó.</p></details>
+<details class="error"><summary>Code sau <code>collect</code> không bao giờ chạy</summary>
+<div class="code"><div class="file">Kotlin</div><pre><code>
+viewModelScope.launch {
+    repository.cart.collect { … }   // StateFlow không bao giờ kết thúc
+    repository.user.collect { … }   // không tới được dòng này
+}
+</code></pre></div>
+<p>Sửa: mỗi collect một <code>launch</code>, hoặc ghép hai nguồn bằng <code>combine</code>.</p></details>
+<details class="error"><summary><code>stateFlow.value</code> cứ trả về <code>initialValue</code></summary>
+<p>Với <code>WhileSubscribed</code>, chưa có ai collect thì đường ống chưa chạy, <code>.value</code> chỉ là giá trị ban đầu. Trong test, hãy collect (bằng Turbine hoặc <code>backgroundScope.launch</code>) trước khi đọc. Trong app, đừng viết logic dựa vào <code>.value</code> của một flow loại này.</p></details>
+<details class="error"><summary>Màn hình không đổi dù đã cập nhật <code>MutableStateFlow</code></summary>
+<p>Bạn sửa tại chỗ một list đang nằm trong đó rồi gán lại chính nó. <code>equals</code> bằng nhau nên không ai được báo. Tạo list mới (bài 2.1).</p></details>
+<details class="error"><summary><code>app.cash.turbine.TurbineAssertionError: Unconsumed events found</code> hoặc <code>No value produced in 3s</code></summary>
+<p>Cái đầu: flow phát nhiều hơn số lần bạn <code>awaitItem()</code>; hãy đọc hết hoặc gọi <code>cancelAndIgnoreRemainingEvents()</code>. Cái sau: bạn chờ một giá trị không bao giờ đến, thường vì giá trị mới bằng giá trị cũ nên StateFlow bỏ qua, hoặc đã bị gộp mất.</p></details>
+<details class="error"><summary>Mỗi lần gõ, danh sách lại chớp và tải lại từ đầu; log đăng ký listener in liên tục</summary>
+<p>Flow được tạo mới trong thân composable (hoặc <code>val x get() = … .stateIn(…)</code> trong ViewModel, mỗi lần đọc sinh một StateFlow mới). Khai báo bằng <code>val x = …</code> một lần.</p></details>
+
+<h2>5. Bài tập</h2>
+<div class="exercise"><div class="lv">Dễ</div><p>Đổi đường ống để từ khóa dưới 2 ký tự không gọi repository mà trả danh sách rỗng ngay. Viết test: gõ “a”, chờ, số lần gọi không tăng.</p>
+<details><summary>Gợi ý</summary><p>Rẽ nhánh trong <code>flatMapLatest</code>; <code>flowOf(…)</code> tạo flow một giá trị.</p></details>
+<details><summary>Lời giải</summary><div class="code"><div class="file">Kotlin</div><pre><code>
+.flatMapLatest { query -&gt;
+    if (query.length &lt; 2) flowOf(SearchResult.Success(emptyList())) else searchOnce(query)
+}
+
+@Test
+fun `tu khoa ngan khong goi repository`() = runTest {
+    val vm = SearchViewModel(repository)
+    vm.result.test {
+        assertEquals(SearchResult.Loading, awaitItem())
+        assertEquals(success("cà"), awaitItem())
+        vm.onQueryChange("a")
+        assertEquals(SearchResult.Success(emptyList()), awaitItem())
+        assertEquals(1, calls.size)
+    }
+}
+</code></pre></div></details></div>
+<div class="exercise"><div class="lv">Trung bình</div><p>Với màn Todo ở bài 2.1, tách <code>items</code> và <code>filter</code> thành hai <code>MutableStateFlow</code> và dựng <code>uiState</code> bằng <code>combine</code> + <code>stateIn</code>. Bộ lọc dùng <code>savedStateHandle.getStateFlow("filter", TodoFilter.ALL)</code>. Kiểm tra: test lọc “Đã xong” chỉ còn việc id 1.</p>
+<details><summary>Gợi ý</summary><p><code>getStateFlow</code> tự phát giá trị mới khi bạn ghi <code>handle["filter"] = …</code>. Test phải collect trước khi đọc.</p></details>
+<details><summary>Lời giải</summary><div class="code"><div class="file">Kotlin</div><pre><code>
+private val items = MutableStateFlow(seed)
+private val filter = savedStateHandle.getStateFlow("filter", TodoFilter.ALL)
+
+val uiState: StateFlow&lt;TodoUiState&gt; =
+    combine(items, filter) { list, f -&gt; TodoUiState(items = list, filter = f) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), TodoUiState(items = seed))
+
+fun onFilterChange(value: TodoFilter) { savedStateHandle["filter"] = value }
+
+@Test
+fun `loc da xong`() = runTest {
+    val vm = viewModel()
+    vm.uiState.test {
+        skipItems(1)
+        vm.onFilterChange(TodoFilter.DONE)
+        assertEquals(listOf(1), awaitItem().visibleItems.map { it.id })
+    }
+}
+</code></pre></div><p><code>seed</code> là danh sách ba việc ban đầu. Cờ <code>isSaving</code> và <code>message</code> cũng làm tương tự bằng một flow thứ ba.</p></details></div>
+<div class="exercise"><div class="lv">Khó</div><p>Thêm nút “Thử lại” khi tìm lỗi: bấm vào thì tìm lại <b>cùng từ khóa</b>. Chỉ gọi lại <code>onQueryChange</code> với chuỗi cũ không có tác dụng, vì sao? Sửa và test.</p>
+<details><summary>Gợi ý</summary><p>Hai chỗ chặn giá trị trùng: <code>MutableStateFlow</code> và <code>distinctUntilChanged</code>. Thêm một nguồn thứ hai: bộ đếm lượt thử.</p></details>
+<details><summary>Lời giải</summary><div class="code"><div class="file">Kotlin</div><pre><code>
+private val retries = MutableStateFlow(0)
+fun onRetry() = retries.update { it + 1 }
+
+private val searched = combine(
+    _query.map { it.trim() }.debounce(300).distinctUntilChanged(),
+    retries,
+) { query, attempt -&gt; query to attempt }          // cặp mới dù query giữ nguyên
+    .flatMapLatest { (query, _) -&gt; searchOnce(query) }
+
+@Test
+fun `thu lai goi repository lan nua`() = runTest {
+    val vm = SearchViewModel(repository)
+    vm.result.test {
+        assertEquals(SearchResult.Loading, awaitItem())
+        vm.onQueryChange("lỗi")
+        assertEquals(SearchResult.Failure("sập"), awaitItem())
+        vm.onRetry()
+        assertEquals(SearchResult.Loading, awaitItem())
+        assertEquals(SearchResult.Failure("sập"), awaitItem())
+        assertEquals(listOf("lỗi", "lỗi"), calls)
+    }
+}
+</code></pre></div><p>Chuỗi cũ bị MutableStateFlow bỏ ngay từ đầu nên đường ống không hề biết bạn bấm gì. Bộ đếm luôn khác giá trị trước, nên <code>combine</code> phát một cặp mới.</p></details></div>
+
+<h2>6. Tự kiểm tra</h2>
+<ul class="checklist">
+<li><label><input type="checkbox"> Tôi giải thích được vì sao collect một cold flow hai lần là chạy nguồn hai lần.</label></li>
+<li><label><input type="checkbox"> Tôi đoán được output của <code>debounce</code> và <code>flatMapLatest</code> trên một trục thời gian.</label></li>
+<li><label><input type="checkbox"> Tôi chọn đúng <code>StateFlow</code> hay <code>SharedFlow</code> và nói được cái giá của mỗi loại.</label></li>
+<li><label><input type="checkbox"> Tôi giải thích được ba tham số của <code>stateIn</code> và con số 5000.</label></li>
+<li><label><input type="checkbox"> Tôi viết được <code>callbackFlow</code> có <code>awaitClose</code> gỡ listener.</label></li>
+<li><label><input type="checkbox"> Tôi test được một đường ống có debounce bằng Turbine và đồng hồ ảo.</label></li>
+</ul>
+
+<div class="pager" id="pager"></div>
+</main>
+<script src="../assets/course.js"></script>
+</body>
+</html>

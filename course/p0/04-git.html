@@ -1,0 +1,439 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bài 0.4 · Git cho lập trình viên Android — Khóa học Android</title>
+<link rel="stylesheet" href="../assets/style.css">
+<style>
+  /* SVG đổi màu theo nền sáng/tối */
+  figure.diagram svg text { fill: var(--text); }
+  figure.diagram .mono { font-family: var(--mono); white-space: pre; }
+  figure.diagram .g { fill: var(--accent-soft); stroke: var(--accent); stroke-width: 2; }
+  figure.diagram .b { fill: var(--info-soft); stroke: var(--info); stroke-width: 2; }
+  figure.diagram .w { fill: var(--warn-soft); stroke: var(--warn); stroke-width: 2; }
+  figure.diagram .bad { fill: var(--bad-soft); stroke: var(--bad); stroke-width: 2; }
+  figure.diagram .s { fill: var(--surface); stroke: var(--muted); stroke-width: 1.5; }
+  figure.diagram .ln { stroke: var(--muted); stroke-width: 2; }
+  figure.diagram .head { fill: var(--muted); }
+</style>
+</head>
+<body data-root="../" data-lesson="0004">
+<nav class="sidebar" id="sidebar"></nav>
+<main>
+  <div class="breadcrumb">Phần 0 · Chuẩn bị › Bài 4</div>
+  <h1>Git cho lập trình viên Android</h1>
+  <p class="lead">Lưu lại từng mốc của dự án, thử ý tưởng mà không sợ hỏng, gộp công việc của nhiều người, và không bao giờ để lộ khóa bí mật.</p>
+  <div class="meta"><span class="tag">Chuẩn bị</span><span class="tag">⏱ 90 phút</span></div>
+
+  <div class="goals">
+    <h3>🎯 Sau bài này bạn sẽ</h3>
+    <ul>
+      <li>Giải thích được working tree, staging area và repository, và một commit thật ra là gì.</li>
+      <li>Viết <code>.gitignore</code> đúng cho dự án Android và tạo các commit nhỏ, có nghĩa.</li>
+      <li>Làm việc với branch, merge, rebase, và tự giải quyết conflict trong <code>libs.versions.toml</code>.</li>
+      <li>Gắn tag cho bản phát hành, hoàn tác đúng cách, dùng được giao diện Git trong Android Studio.</li>
+      <li>Giữ keystore và API key ngoài Git, và biết phải làm gì khi lỡ commit chúng.</li>
+    </ul>
+  </div>
+
+  <h2>1. Khái niệm</h2>
+
+  <h3>Vấn đề: thư mục <code>du-an-final-v3-sua</code></h3>
+  <p>Ai cũng từng chép cả dự án thành <code>app-ban-chay-duoc</code> trước khi thử một thay đổi lớn. Cách này hỏng rất nhanh: không biết bản nào khác bản nào ở dòng nào, không biết vì sao đổi, và hai người cùng sửa thì phải gộp bằng mắt. <b>Version control</b> (quản lý phiên bản) giải quyết bằng cách ghi lại lịch sử thay đổi. <b>Git</b> là công cụ phổ biến nhất, chạy ngay trên máy bạn; <b>GitHub</b>, GitLab là dịch vụ lưu một bản kho trên mạng để chia sẻ. Git và GitHub không phải một.</p>
+
+  <h3>Cơ chế: ba vùng</h3>
+  <p>Git chia công việc thành ba vùng:</p>
+  <ul>
+    <li><b>Working tree</b> (thư mục làm việc): các file bạn đang mở và sửa.</li>
+    <li><b>Staging area</b> (còn gọi là index, vùng chờ): danh sách những thay đổi bạn <i>chọn</i> cho mốc kế tiếp.</li>
+    <li><b>Repository</b> (kho, nằm trong thư mục ẩn <code>.git/</code>): nơi lưu các mốc đã chốt.</li>
+  </ul>
+  <p>Một mốc gọi là <b>commit</b>. Commit không phải "danh sách thay đổi" mà là <b>ảnh chụp toàn bộ dự án</b> tại thời điểm đó (file không đổi được dùng lại nên không tốn chỗ), kèm tác giả, thời gian, lời nhắn, và trỏ tới commit cha. Mã định danh (<b>hash</b>, như <code>62a4a7c</code>) được tính từ nội dung đó: đổi bất cứ thứ gì thì ra hash khác. Phần thay đổi bạn thấy trong <code>git diff</code> là Git so hai ảnh chụp.</p>
+  <figure class="diagram">
+    <svg viewBox="0 0 660 230" width="660" role="img" aria-label="Ba vùng của Git: working tree, staging area, repository và các lệnh chuyển giữa chúng">
+      <defs><marker id="t1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path class="head" d="M0,0 L10,5 L0,10 z"/></marker></defs>
+      <rect class="w" x="10" y="80" width="170" height="70" rx="10"/><text x="95" y="110" text-anchor="middle" font-weight="700">Working tree</text><text x="95" y="132" text-anchor="middle" font-size="12">file bạn đang sửa</text>
+      <rect class="b" x="245" y="80" width="170" height="70" rx="10"/><text x="330" y="110" text-anchor="middle" font-weight="700">Staging area</text><text x="330" y="132" text-anchor="middle" font-size="12">chọn cho commit sau</text>
+      <rect class="g" x="480" y="80" width="170" height="70" rx="10"/><text x="565" y="110" text-anchor="middle" font-weight="700">Repository</text><text x="565" y="132" text-anchor="middle" font-size="12">lịch sử commit</text>
+      <line class="ln" x1="180" y1="100" x2="243" y2="100" marker-end="url(#t1)"/><text x="212" y="90" text-anchor="middle" font-size="12" class="mono">git add</text>
+      <line class="ln" x1="415" y1="100" x2="478" y2="100" marker-end="url(#t1)"/><text x="446" y="90" text-anchor="middle" font-size="12" class="mono">commit</text>
+      <path class="ln" fill="none" d="M330,150 C330,185 95,185 95,152" marker-end="url(#t1)"/><text x="212" y="198" text-anchor="middle" font-size="12" class="mono">git restore --staged → bỏ chọn</text>
+      <path class="ln" fill="none" d="M565,80 C565,25 95,25 95,78" marker-end="url(#t1)"/><text x="330" y="30" text-anchor="middle" font-size="12" class="mono">git restore --source=&lt;commit&gt; &lt;file&gt;</text>
+    </svg>
+    <figcaption><b>Hình 1.</b> <code>add</code> chọn, <code>commit</code> chốt. Nhờ vùng chờ, bạn chốt được từng phần công việc một cách tách bạch.</figcaption>
+  </figure>
+  <p>Vì sao cần vùng chờ? Giả sử trong một buổi bạn vừa sửa lỗi tính tiền, vừa đổi màu nút. Nhờ staging, bạn đưa riêng file sửa lỗi vào một commit, file đổi màu vào commit khác. Sau này muốn hoàn tác màu nút, lỗi tính tiền vẫn được giữ.</p>
+
+  <h3>Branch: một cái nhãn di động</h3>
+  <p><b>Branch</b> (nhánh) không phải bản sao thư mục. Nó chỉ là một <b>nhãn trỏ vào một commit</b>, và khi bạn commit thêm, nhãn tự nhích lên. <code>HEAD</code> là "bạn đang đứng ở đây", thường trỏ vào một branch. Vì vậy tạo nhánh rất rẻ: hãy tạo một nhánh cho mỗi việc.</p>
+  <figure class="diagram">
+    <svg viewBox="0 0 660 340" width="660" role="img" aria-label="Đồ thị nhánh: trước khi gộp, kết quả merge và kết quả rebase">
+      <text x="10" y="20" font-weight="700">Trước khi gộp</text>
+      <line class="ln" x1="60" y1="60" x2="250" y2="60"/><line class="ln" x1="150" y1="60" x2="230" y2="100"/><line class="ln" x1="230" y1="100" x2="300" y2="100"/>
+      <circle class="s" cx="60" cy="60" r="12"/><circle class="s" cx="150" cy="60" r="12"/><circle class="g" cx="250" cy="60" r="12"/><circle class="b" cx="230" cy="100" r="12"/><circle class="b" cx="300" cy="100" r="12"/>
+      <text x="270" y="55" font-size="12">main (vá Coil)</text><text x="320" y="105" font-size="12">feature/coil</text>
+      <text x="10" y="155" font-weight="700">Sau git merge (đứng ở main)</text>
+      <line class="ln" x1="60" y1="195" x2="360" y2="195"/><line class="ln" x1="150" y1="195" x2="220" y2="235"/><line class="ln" x1="220" y1="235" x2="300" y2="235"/><line class="ln" x1="300" y1="235" x2="360" y2="195"/>
+      <circle class="s" cx="60" cy="195" r="12"/><circle class="s" cx="150" cy="195" r="12"/><circle class="g" cx="250" cy="195" r="12"/><circle class="b" cx="220" cy="235" r="12"/><circle class="b" cx="300" cy="235" r="12"/><circle class="w" cx="360" cy="195" r="14"/>
+      <text x="385" y="200" font-size="12">merge commit (2 cha), main trỏ vào đây</text>
+      <text x="10" y="285" font-weight="700">Sau git rebase main (đứng ở feature/coil)</text>
+      <line class="ln" x1="60" y1="315" x2="330" y2="315"/>
+      <circle class="s" cx="60" cy="315" r="12"/><circle class="s" cx="150" cy="315" r="12"/><circle class="g" cx="210" cy="315" r="12"/><circle class="b" cx="270" cy="315" r="12"/><circle class="b" cx="330" cy="315" r="12"/>
+      <text x="355" y="320" font-size="12">2 commit được viết lại, hash mới</text>
+    </svg>
+    <figcaption><b>Hình 2.</b> Merge giữ nguyên lịch sử và thêm một nút gộp; rebase "cắt rồi dán lại" commit của bạn lên đầu <code>main</code>, tạo đường thẳng.</figcaption>
+  </figure>
+
+  <h3>Ranh giới: merge hay rebase?</h3>
+  <p>Cả hai đều đưa hai dòng công việc về một. <b>Merge</b> không sửa gì đã có, an toàn cho nhánh nhiều người dùng chung. <b>Rebase</b> viết lại commit nên lịch sử gọn, nhưng commit cũ bị thay bằng commit mới. Quy tắc: <b>đừng rebase commit mà người khác đã lấy về</b>; chỉ rebase nhánh của riêng bạn, trước khi gộp. Git cũng không phải nơi chứa mọi thứ: file sinh ra khi build, thư viện tải về, và bí mật đều phải ở ngoài.</p>
+
+  <h2>2. Thực hành từng bước</h2>
+  <p>Mọi output dưới đây là thật, chạy trong một dự án thử tên <code>notes</code> có cấu trúc giống dự án Android (bạn đã biết cấu trúc này ở bài 0.2). Hash trên máy bạn sẽ khác. Hãy thực hành trong một thư mục thử, không phải trong dự án khóa học.</p>
+  <ol class="steps">
+    <li><b>Cài đặt một lần, rồi tạo kho.</b> Git cần biết bạn là ai để ghi vào mỗi commit:
+      <div class="code terminal"><div class="file">Terminal</div><pre><code>
+git --version
+git config --global user.name "Lan Nguyen"
+git config --global user.email "lan@example.com"
+git config --global init.defaultBranch main
+
+git init                # biến thư mục hiện tại thành kho
+# hoặc lấy kho có sẵn về:
+git clone &lt;địa-chỉ-kho&gt; notes
+      </code></pre></div>
+      <p><code>init</code> dùng cho dự án mới của bạn; <code>clone</code> chép cả kho (kèm toàn bộ lịch sử) từ nơi khác và tự đặt tên nơi đó là <code>origin</code>.</p>
+    </li>
+    <li><b>Viết <code>.gitignore</code> trước commit đầu tiên.</b> File này liệt kê những gì Git phải lờ đi. Một dự án Android có ba loại rác: <i>đầu ra build</i> (<code>build/</code>, <code>.gradle</code>, <code>.kotlin</code>) tái tạo được và rất nặng; <i>thứ riêng của máy bạn</i> (<code>local.properties</code> chứa đường dẫn SDK, bố cục cửa sổ Studio); và <i>bí mật</i> (keystore, mật khẩu).
+      <div class="code"><div class="file">.gitignore</div><pre><code class="no-hl">
+*.iml
+.gradle
+/local.properties
+/.idea/caches
+/.idea/libraries
+/.idea/modules.xml
+/.idea/workspace.xml
+.DS_Store
+/build
+.kotlin
+
+# bí mật
+*.jks
+*.keystore
+keystore.properties
+      </code></pre></div>
+      <div class="code"><div class="file">app/.gitignore</div><pre><code class="no-hl">
+/build
+      </code></pre></div>
+      <p>Dấu <code>/</code> ở đầu nghĩa là "chỉ ở thư mục chứa file <code>.gitignore</code> này"; không có nó thì khớp ở mọi cấp. Về <code>.idea/</code>: đừng bỏ cả thư mục. Cấu hình dùng chung cho nhóm (code style, inspection, run configuration) nên commit; những thứ cá nhân như <code>workspace.xml</code> thì không. Kiểm tra xem một file có bị lờ không, và vì dòng nào:</p>
+      <div class="code terminal"><div class="file">Terminal</div><pre><code>
+$ git check-ignore -v local.properties app/build/outputs/app-debug.apk .idea/workspace.xml
+.gitignore:3:/local.properties	local.properties
+app/.gitignore:1:/build	app/build/outputs/app-debug.apk
+.gitignore:7:/.idea/workspace.xml	.idea/workspace.xml
+      </code></pre></div>
+      <p>Nhớ điểm này: <code>.gitignore</code> chỉ có tác dụng với file Git <b>chưa theo dõi</b>. File đã commit thì thêm vào ignore cũng vô ích.</p>
+    </li>
+    <li><b>Commit nhỏ.</b> Xem tình trạng, chọn, chốt:
+      <div class="code terminal"><div class="file">Terminal</div><pre><code>
+git status
+git add .
+git commit -m "Khởi tạo dự án Notes"
+      </code></pre></div>
+      <p>Sau khi sửa tiếp, xem đúng những gì đã đổi trước khi chọn. <code>git diff</code> so working tree với staging; <code>git diff --staged</code> so staging với commit cuối.</p>
+      <div class="code terminal"><div class="file">Terminal</div><pre><code>
+$ git diff
+diff --git a/app/build.gradle.kts b/app/build.gradle.kts
+index bf639aa..7cbafc8 100644
+--- a/app/build.gradle.kts
++++ b/app/build.gradle.kts
+@@ -1 +1 @@
+-plugins {}
++plugins { id("com.android.application") }
+$ git add app/build.gradle.kts
+$ git status --short
+M  app/build.gradle.kts
+?? README.md
+      </code></pre></div>
+      <p><code>M</code> là đã sửa và đã chọn, <code>??</code> là file mới chưa được theo dõi. Một commit tốt chứa <b>một ý</b>, build được, và lời nhắn nói <i>đã làm gì và để làm gì</i>: "Sửa lỗi bỏ sót món cuối trong giỏ hàng" hơn hẳn "update". Dùng <code>git add -p</code> để chọn từng đoạn trong một file.</p>
+    </li>
+    <li><b>Làm việc trên nhánh.</b>
+      <div class="code terminal"><div class="file">Terminal</div><pre><code>
+git switch -c feature/coil          # tạo nhánh và chuyển sang
+# ... sửa libs.versions.toml: coil = "3.7.0", thêm coil-compose, commit hai lần
+git switch main
+# ... trong lúc đó trên main có bản vá: coil = "3.6.1"
+git log --oneline --graph --all
+      </code></pre></div>
+      <div class="code terminal"><div class="file">Terminal</div><pre><code>
+* bc7a857 Thêm coil-compose vào catalog
+* 726c68e Nâng Coil lên 3.7.0
+| * 128feff Vá Coil 3.6.1
+|/
+* 0cc7d81 Thêm README
+* b123450 Bật plugin Android cho module app
+* 62a4a7c Khởi tạo dự án Notes
+      </code></pre></div>
+      <p>Hai nhánh cùng sửa một dòng phiên bản. Đây chính là công thức tạo conflict.</p>
+    </li>
+    <li><b>Gộp và giải quyết conflict.</b> <b>Conflict</b> xảy ra khi Git không tự quyết được vì hai bên sửa cùng một chỗ theo hai cách.
+      <div class="code terminal"><div class="file">Terminal</div><pre><code>
+$ git merge feature/coil
+Auto-merging gradle/libs.versions.toml
+CONFLICT (content): Merge conflict in gradle/libs.versions.toml
+Automatic merge failed; fix conflicts and then commit the result.
+      </code></pre></div>
+      <p>Git ghi cả hai phiên bản vào file và đánh dấu:</p>
+      <div class="code terminal"><div class="file">gradle/libs.versions.toml</div><pre><code>
+[versions]
+agp = "9.5.3"
+kotlin = "2.5.0"
+composeBom = "2026.02.01"
+navigationCompose = "2.10.2"
+&lt;&lt;&lt;&lt;&lt;&lt;&lt; HEAD
+coil = "3.6.1"
+=======
+coil = "3.7.0"
+&gt;&gt;&gt;&gt;&gt;&gt;&gt; feature/coil
+      </code></pre></div>
+      <figure class="diagram">
+        <svg viewBox="0 0 640 190" width="640" role="img" aria-label="Giải phẫu vùng đánh dấu conflict">
+          <rect class="s" x="10" y="10" width="300" height="170" rx="8"/>
+          <rect class="g" x="20" y="44" width="280" height="44" rx="4"/><rect class="b" x="20" y="116" width="280" height="30" rx="4"/>
+          <g class="mono" font-size="13">
+            <text x="28" y="36">&lt;&lt;&lt;&lt;&lt;&lt;&lt; HEAD</text><text x="28" y="72">coil = "3.6.1"</text><text x="28" y="106">=======</text><text x="28" y="136">coil = "3.7.0"</text><text x="28" y="168">&gt;&gt;&gt;&gt;&gt;&gt;&gt; feature/coil</text>
+          </g>
+          <text x="330" y="72" font-size="13">bản của nhánh đang đứng (main)</text>
+          <text x="330" y="136" font-size="13">bản đang được gộp vào</text>
+        </svg>
+        <figcaption><b>Hình 3.</b> Bạn phải để lại đúng nội dung mong muốn và xóa cả ba dòng đánh dấu.</figcaption>
+      </figure>
+      <p>Cách giải quyết: quyết định đúng nội dung (ở đây giữ 3.7.0 vì mới hơn và tính năng mới cần nó, sau khi đã đọc ghi chú phát hành), sửa file, rồi báo cho Git biết đã xong:</p>
+      <div class="code terminal"><div class="file">Terminal</div><pre><code>
+$ grep -n coil gradle/libs.versions.toml
+6:coil = "3.7.0"
+10:coil-compose = { group = "io.coil-kt.coil3", name = "coil-compose", version.ref = "coil" }
+$ git add gradle/libs.versions.toml
+$ git commit --no-edit
+[main 38d5096] Merge branch 'feature/coil'
+      </code></pre></div>
+      <p>Conflict trong <code>libs.versions.toml</code> rất hay gặp vì ai cũng thêm thư viện vào đó. Hai cách giảm đau: giữ các mục theo thứ tự ổn định, và gộp sớm. Đừng chỉ chọn một bên theo phản xạ: nếu hai người thêm hai thư viện khác nhau, bạn thường phải giữ <b>cả hai</b>. Sau khi giải quyết, hãy chạy <code>./gradlew assembleDebug</code> trước khi commit; Git chỉ biết văn bản, không biết file có còn build được không. Muốn bỏ dở, dùng <code>git merge --abort</code>.</p>
+    </li>
+    <li><b>Cách còn lại: rebase.</b> Đứng ở nhánh tính năng và đặt nó lên đầu <code>main</code>:
+      <div class="code terminal"><div class="file">Terminal</div><pre><code>
+git switch feature/coil
+git rebase main
+# conflict: sửa file, rồi
+git add gradle/libs.versions.toml
+git rebase --continue     # hoặc: git rebase --abort
+git switch main
+git merge feature/coil    # lúc này là fast-forward
+      </code></pre></div>
+      <div class="code terminal"><div class="file">Terminal</div><pre><code>
+$ git merge feature/coil
+Updating 128feff..b9d16ca
+Fast-forward
+ gradle/libs.versions.toml | 3 ++-
+ 1 file changed, 2 insertions(+), 1 deletion(-)
+      </code></pre></div>
+      <p><b>Fast-forward</b> nghĩa là <code>main</code> chỉ cần nhích nhãn tới, không tạo merge commit. Rebase áp từng commit một nên có thể gặp conflict nhiều lần. Trong lúc rebase, <code>HEAD</code> là phía <code>main</code> còn phần dưới dấu <code>=======</code> là commit <i>của bạn</i> đang được áp lại (ngược với cảm giác khi merge), dễ chọn nhầm.</p>
+    </li>
+    <li><b>Đẩy lên, kéo về, và quy trình nhánh tính năng.</b> <b>Remote</b> là bản kho ở nơi khác, thường tên <code>origin</code>.
+      <div class="code terminal"><div class="file">Terminal</div><pre><code>
+git remote add origin &lt;địa-chỉ-kho&gt;   # chỉ khi dùng git init
+git push -u origin feature/coil       # -u: nhớ liên kết cho lần sau
+git fetch                             # tải về, chưa đụng code của bạn
+git pull                              # fetch rồi gộp vào nhánh đang đứng
+      </code></pre></div>
+      <figure class="diagram">
+        <svg viewBox="0 0 660 150" width="660" role="img" aria-label="Luồng làm việc theo nhánh tính năng">
+          <defs><marker id="f4" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path class="head" d="M0,0 L10,5 L0,10 z"/></marker></defs>
+          <rect class="s" x="5" y="40" width="110" height="60" rx="8"/><text x="60" y="66" text-anchor="middle" font-size="12">① switch -c</text><text x="60" y="86" text-anchor="middle" font-size="12">từ main mới</text>
+          <rect class="b" x="140" y="40" width="110" height="60" rx="8"/><text x="195" y="66" text-anchor="middle" font-size="12">② commit</text><text x="195" y="86" text-anchor="middle" font-size="12">nhỏ, nhiều lần</text>
+          <rect class="b" x="275" y="40" width="110" height="60" rx="8"/><text x="330" y="66" text-anchor="middle" font-size="12">③ push</text><text x="330" y="86" text-anchor="middle" font-size="12">lên origin</text>
+          <rect class="w" x="410" y="40" width="110" height="60" rx="8"/><text x="465" y="66" text-anchor="middle" font-size="12">④ pull request</text><text x="465" y="86" text-anchor="middle" font-size="12">review, CI</text>
+          <rect class="g" x="545" y="40" width="110" height="60" rx="8"/><text x="600" y="66" text-anchor="middle" font-size="12">⑤ merge</text><text x="600" y="86" text-anchor="middle" font-size="12">xóa nhánh</text>
+          <line class="ln" x1="115" y1="70" x2="138" y2="70" marker-end="url(#f4)"/><line class="ln" x1="250" y1="70" x2="273" y2="70" marker-end="url(#f4)"/><line class="ln" x1="385" y1="70" x2="408" y2="70" marker-end="url(#f4)"/><line class="ln" x1="520" y1="70" x2="543" y2="70" marker-end="url(#f4)"/>
+          <text x="330" y="132" text-anchor="middle" font-size="12">main luôn ở trạng thái build được</text>
+        </svg>
+        <figcaption><b>Hình 4.</b> Mỗi việc một nhánh ngắn ngày. <b>Pull request</b> là đề nghị gộp trên GitHub, nơi người khác đọc code trước khi nó vào <code>main</code>.</figcaption>
+      </figure>
+    </li>
+    <li><b>Tag cho bản phát hành.</b> <b>Tag</b> là nhãn <i>đứng yên</i> ở một commit, khác branch ở chỗ không nhích đi. Gắn tag đúng commit đã build bản đưa lên Google Play, để khi người dùng báo lỗi ở bản 1.0.0 bạn lấy lại được chính mã đó:
+      <div class="code terminal"><div class="file">Terminal</div><pre><code>
+$ git tag -a v1.0.0 -m "Bản 1.0.0 (versionCode 1)"
+$ git tag
+v1.0.0
+$ git describe
+v1.0.0
+git push origin v1.0.0        # tag không tự đi theo git push
+git switch --detach v1.0.0    # xem lại code đúng bản đó
+      </code></pre></div>
+      <p>Ghi <code>versionCode</code> vào lời nhắn tag (bài 0.2) giúp đối chiếu với bảng điều khiển của Google Play.</p>
+    </li>
+    <li><b>Hoàn tác đúng cách.</b> Chọn theo việc thay đổi đang ở đâu:
+      <table>
+        <tr><th>Tình huống</th><th>Lệnh</th><th>Lưu ý</th></tr>
+        <tr><td>Đã <code>add</code>, muốn bỏ chọn</td><td><code>git restore --staged &lt;file&gt;</code></td><td>Giữ nguyên nội dung file</td></tr>
+        <tr><td>Muốn bỏ sửa đổi chưa commit</td><td><code>git restore &lt;file&gt;</code></td><td><b>Mất hẳn</b>, không lấy lại được</td></tr>
+        <tr><td>Commit cuối sai lời nhắn, chưa push</td><td><code>git commit --amend</code></td><td>Viết lại commit</td></tr>
+        <tr><td>Commit đã push gây lỗi</td><td><code>git revert &lt;hash&gt;</code></td><td>Tạo commit mới đảo ngược, an toàn cho nhánh chung</td></tr>
+        <tr><td>Cất tạm việc dở để làm việc gấp</td><td><code>git stash push -m "ghi chú"</code> rồi <code>git stash pop</code></td><td>Cất file đã theo dõi; thêm <code>-u</code> cho file mới</td></tr>
+        <tr><td>Lỡ tay, "mất" commit</td><td><code>git reflog</code></td><td>Nhật ký mọi vị trí <code>HEAD</code> từng đứng</td></tr>
+      </table>
+      <p><code>git reflog</code> là lưới cứu hộ: commit đã chốt thường vẫn lấy lại được trong một thời gian, kể cả sau rebase hỏng. Thay đổi <i>chưa commit</i> thì không. Đó là lý do nên commit sớm.</p>
+    </li>
+    <li><b>Dùng giao diện trong Android Studio.</b> Studio gọi chính Git, nên mọi khái niệm ở trên giữ nguyên. Tên menu và phím tắt dưới đây là mặc định trên macOS và có thể khác theo phiên bản:
+      <ul>
+        <li>Bật cho dự án chưa có kho: menu <b>VCS → Enable Version Control Integration</b>.</li>
+        <li>Cửa sổ <b>Commit</b> (<kbd>⌘K</kbd>): tick file hoặc từng đoạn, xem diff hai cột, viết lời nhắn, Commit hoặc Commit and Push.</li>
+        <li>Menu nhánh (hiện tên nhánh hiện tại, trên thanh công cụ): tạo, chuyển, merge, rebase.</li>
+        <li>Cửa sổ <b>Git</b> (<kbd>⌘9</kbd>), tab Log: đồ thị lịch sử, chuột phải vào commit để revert hay tạo tag.</li>
+        <li>Khi conflict: hộp thoại <b>Merge</b> ba cột (bản của bạn, kết quả, bản kia), nhận từng khối bằng mũi tên.</li>
+        <li>Chuột phải ở lề trái → <b>Annotate with Git Blame</b>: mỗi dòng do ai sửa, ở commit nào.</li>
+      </ul>
+      <p>Giao diện tiện cho xem diff và giải conflict; dòng lệnh rõ ràng khi cần hiểu chuyện gì đang xảy ra. Dùng cả hai.</p>
+    </li>
+    <li><b>Giữ bí mật ngoài Git.</b> Hai thứ hay lộ nhất: <b>keystore</b> (file khóa ký app; mất hoặc lộ đều rất phiền, xem bài 3.9) và <b>API key</b>. Nguyên tắc: giá trị nằm trong file không được commit, build đọc từ đó.
+      <div class="code"><div class="file">local.properties (không commit)</div><pre><code class="no-hl">
+sdk.dir=/Users/lan/Library/Android/sdk
+API_KEY=sk_demo_KHONG_THAT_123
+      </code></pre></div>
+      <div class="code"><div class="file">app/build.gradle.kts (phần liên quan)</div><pre><code>
+import java.util.Properties
+
+val localProps = Properties().apply {
+    // Đọc qua providers để configuration cache biết file này là đầu vào
+    val text = providers.fileContents(
+        rootProject.layout.projectDirectory.file("local.properties")
+    ).asText
+    if (text.isPresent) load(text.get().reader())
+}
+
+android {
+    buildFeatures { buildConfig = true }
+    defaultConfig {
+        buildConfigField("String", "API_KEY", "\"${localProps.getProperty("API_KEY", "")}\"")
+    }
+}
+      </code></pre></div>
+      <p>Ký bản release làm tương tự với <code>keystore.properties</code> (đã nằm trong <code>.gitignore</code>):</p>
+      <div class="code"><div class="file">app/build.gradle.kts (phần liên quan)</div><pre><code>
+val keystoreProps = Properties().apply {
+    val text = providers.fileContents(
+        rootProject.layout.projectDirectory.file("keystore.properties")
+    ).asText
+    if (text.isPresent) load(text.get().reader())
+}
+
+android {
+    signingConfigs {
+        if (keystoreProps.containsKey("storeFile")) {
+            create("release") {
+                storeFile = file(keystoreProps.getProperty("storeFile"))
+                storePassword = keystoreProps.getProperty("storePassword")
+                keyAlias = keystoreProps.getProperty("keyAlias")
+                keyPassword = keystoreProps.getProperty("keyPassword")
+            }
+        }
+    }
+    buildTypes {
+        release {
+            signingConfig = signingConfigs.findByName("release")
+        }
+    }
+}
+      </code></pre></div>
+      <p>Nhờ <code>if</code>, người không có keystore vẫn build được bản debug. Máy chủ CI lấy các giá trị này từ kho bí mật của nó.</p>
+      <div class="callout bad"><span class="title">⛔ Ngoài Git không có nghĩa là bí mật</span>Giá trị đưa vào <code>BuildConfig</code> được đóng vào APK. Kiểm tra thật trên một bản debug với key giả ở trên: giải nén APK rồi chạy <code>strings</code> trên các file <code>.dex</code> là thấy ngay <code>sk_demo_KHONG_THAT_123</code>. Ai tải app cũng làm được. Key quan trọng (thanh toán, quản trị) phải nằm ở máy chủ của bạn, app chỉ gọi máy chủ.</div>
+    </li>
+  </ol>
+
+  <h2>3. Chạy thử</h2>
+  <p>Bài này không có demo trong app: "chạy thử" là trên terminal. Tạo một thư mục tạm và tái hiện một lần xử lý conflict từ đầu đến cuối:</p>
+  <div class="code terminal"><div class="file">Terminal</div><pre><code>
+mkdir /tmp/git-thu &amp;&amp; cd /tmp/git-thu
+git init -b main
+printf 'coil = "3.6.0"\n' &gt; libs.versions.toml
+git add . &amp;&amp; git commit -m "Bản đầu"
+git switch -c feature/coil
+printf 'coil = "3.7.0"\n' &gt; libs.versions.toml
+git commit -am "Nâng Coil"
+git switch main
+printf 'coil = "3.6.1"\n' &gt; libs.versions.toml
+git commit -am "Vá Coil"
+git merge feature/coil        # phải báo CONFLICT
+cat libs.versions.toml
+  </code></pre></div>
+  <p>Bạn sẽ thấy đúng ba dòng đánh dấu như Hình 3. Sửa file còn một dòng <code>coil = "3.7.0"</code>, chạy <code>git add libs.versions.toml</code> và <code>git commit --no-edit</code>, rồi <code>git log --oneline --graph</code>: đồ thị phải rẽ làm hai rồi nhập lại. <b>Thử nghiệm:</b> xóa thư mục, làm lại nhưng thay merge bằng <code>git switch feature/coil</code> rồi <code>git rebase main</code>, và so hai đồ thị.</p>
+
+  <h2>4. Lỗi thường gặp</h2>
+  <details class="error"><summary><code>! [rejected] main -&gt; main (fetch first)</code> khi push</summary>
+    <div class="code terminal"><pre><code>
+ ! [rejected]        main -&gt; main (fetch first)
+error: failed to push some refs to '../remote.git'
+hint: Updates were rejected because the remote contains work that you do not
+hint: have locally.
+    </code></pre></div>
+    <p>Trên remote có commit bạn chưa có. Chạy <code>git pull --rebase</code> (hoặc <code>git pull</code> rồi giải quyết conflict), build thử, rồi push lại. <b>Đừng</b> dùng <code>git push --force</code> trên nhánh chung: nó xóa công việc của người khác trên remote.</p></details>
+  <details class="error"><summary>Thêm file vào <code>.gitignore</code> mà Git vẫn theo dõi</summary><p>File đã được commit từ trước. Gỡ khỏi danh sách theo dõi nhưng giữ trên đĩa: <code>git rm --cached &lt;file&gt;</code> (thư mục thì thêm <code>-r</code>), rồi commit.</p></details>
+  <details class="error"><summary>Lỡ commit API key hay keystore</summary><p><code>git rm --cached</code> rồi commit <b>không đủ</b>: key vẫn còn trong lịch sử. Thử nghiệm thật, tìm lại bằng nội dung:</p>
+    <div class="code terminal"><pre><code>
+$ git log --oneline -p -S sk_live --format="%h %s"
+33aeb2d Ngừng theo dõi keys.txt
+...
+-API_KEY=sk_live_demo_123
+697f2a2 lỡ tay commit key
+...
++API_KEY=sk_live_demo_123
+    </code></pre></div>
+    <p>Việc <b>đầu tiên</b>: thu hồi và cấp key mới ở nhà cung cấp, vì phải coi key cũ đã lộ (nhất là khi đã push). Sau đó mới dọn lịch sử bằng công cụ như <code>git filter-repo</code> (cài riêng) và phối hợp với cả nhóm vì hash sẽ đổi hết.</p></details>
+  <details class="error"><summary>Commit nhầm cả <code>build/</code>, kho nặng hàng trăm MB</summary><p>Thiếu <code>.gitignore</code> lúc commit đầu. Thêm ignore, <code>git rm -r --cached app/build</code>, commit. Dung lượng cũ vẫn nằm trong lịch sử, nên tốt nhất là làm đúng từ đầu.</p></details>
+  <details class="error"><summary>File còn nguyên <code>&lt;&lt;&lt;&lt;&lt;&lt;&lt;</code> làm Gradle báo lỗi đọc catalog</summary><p>Đã <code>git add</code> khi chưa xóa hết dấu conflict. Tìm bằng <code>git grep -n "^&lt;&lt;&lt;&lt;&lt;&lt;&lt;"</code>, sửa, rồi commit lại. Luôn build trước khi commit kết quả gộp.</p></details>
+  <details class="error"><summary><code>sdk.dir=…/sdkAPI_KEY=…</code>: hai dòng dính vào nhau</summary><p>Bạn thêm key bằng <code>echo 'API_KEY=…' &gt;&gt; local.properties</code> trong khi file không kết thúc bằng dấu xuống dòng. Hậu quả: đường dẫn SDK sai và key rỗng. Gradle cảnh báo <code>sdk.dir property in local.properties file. Problem: Directory does not exist</code>. Mở file và tách thành hai dòng.</p></details>
+  <details class="error"><summary><code>detached HEAD</code></summary><p>Bạn đang đứng ở một commit hay tag chứ không phải branch. Xem thì không sao; muốn commit thì tạo nhánh ngay: <code>git switch -c sua-v1</code>. Quay lại: <code>git switch main</code>.</p></details>
+
+  <h2>5. Bài tập</h2>
+  <div class="exercise"><div class="lv">Dễ</div><p>Tạo một kho thử có <code>local.properties</code> và thư mục <code>app/build/</code>. Viết <code>.gitignore</code> để cả hai không xuất hiện trong <code>git status</code>, rồi chứng minh bằng lệnh dòng nào đang lờ chúng.</p>
+    <details><summary>Gợi ý / lời giải</summary><div class="code terminal"><pre><code>
+git init -b main thu &amp;&amp; cd thu
+mkdir -p app/build &amp;&amp; touch local.properties app/build/a.apk
+printf '/local.properties\nbuild/\n' &gt; .gitignore
+git status --short
+git check-ignore -v local.properties app/build/a.apk
+    </code></pre></div><p>Đạt khi <code>git status</code> chỉ hiện <code>.gitignore</code>, và <code>check-ignore</code> in ra số dòng khớp cho cả hai file.</p></details>
+  </div>
+  <div class="exercise"><div class="lv">Trung bình</div><p>Trong catalog thử, nhánh <code>a</code> thêm thư viện Room, nhánh <code>b</code> thêm DataStore, cả hai thêm vào cuối mục <code>[libraries]</code> (bài 0.2). Gộp cả hai vào <code>main</code>. Kết quả đúng là gì?</p>
+    <details><summary>Gợi ý / lời giải</summary><p>Merge <code>a</code> trước: fast-forward. Merge <code>b</code>: conflict vì cả hai thêm dòng ở cùng vị trí. Kết quả đúng là <b>giữ cả hai dòng</b>, xóa các dấu đánh:</p><div class="code"><pre><code class="no-hl">
+[libraries]
+androidx-room-runtime = { group = "androidx.room", name = "room-runtime", version.ref = "room" }
+androidx-datastore-preferences = { group = "androidx.datastore", name = "datastore-preferences", version.ref = "datastore" }
+    </code></pre></div><p>Đạt khi <code>grep -c androidx libs.versions.toml</code> ra 2 và không còn dòng nào bắt đầu bằng <code>&lt;&lt;&lt;&lt;&lt;&lt;&lt;</code>. Đừng quên khóa <code>room</code>, <code>datastore</code> trong <code>[versions]</code>.</p></details>
+  </div>
+  <div class="exercise"><div class="lv">Khó</div><p>Một lỗi xuất hiện ở đâu đó trong 100 commit gần nhất. Bản gắn tag <code>v1.0.0</code> chạy tốt, <code>HEAD</code> bị lỗi. Tìm commit gây lỗi mà không đọc cả 100 commit.</p>
+    <details><summary>Gợi ý / lời giải</summary><p>Gợi ý: tìm hiểu <code>git bisect</code>, lệnh tìm kiếm nhị phân trên lịch sử.</p><div class="code terminal"><pre><code>
+git bisect start
+git bisect bad HEAD
+git bisect good v1.0.0
+# Git checkout một commit ở giữa; bạn build, thử, rồi trả lời:
+git bisect good        # hoặc: git bisect bad
+# ... lặp tới khi Git chỉ ra commit thủ phạm
+git bisect reset
+    </code></pre></div><p>Khoảng 7 lần thử là đủ cho 100 commit, vì mỗi lần loại một nửa. Nếu lỗi bắt được bằng unit test, tự động hóa bằng <code>git bisect run ./gradlew test</code>. Cách này chỉ hiệu quả khi mỗi commit đều build được, thêm một lý do cho commit nhỏ.</p></details>
+  </div>
+
+  <h2>6. Tự kiểm tra</h2>
+  <ul class="checklist">
+    <li><label><input type="checkbox"> Tôi giải thích được ba vùng và commit là gì.</label></li>
+    <li><label><input type="checkbox"> Tôi biết dự án Android phải ignore những gì và vì sao.</label></li>
+    <li><label><input type="checkbox"> Tôi phân biệt được merge và rebase, và biết khi nào không được rebase.</label></li>
+    <li><label><input type="checkbox"> Tôi giải quyết được conflict trong version catalog và build lại trước khi commit.</label></li>
+    <li><label><input type="checkbox"> Tôi gắn được tag phát hành và chọn đúng lệnh hoàn tác.</label></li>
+    <li><label><input type="checkbox"> Tôi biết giữ key ngoài Git, vì sao như vậy vẫn chưa bí mật trong APK, và phải làm gì khi lỡ commit.</label></li>
+  </ul>
+
+  <div class="pager" id="pager"></div>
+</main>
+<script src="../assets/course.js"></script>
+</body>
+</html>

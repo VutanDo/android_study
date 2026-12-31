@@ -1,0 +1,612 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bài 2.6 · Gọi mạng: Retrofit, Coil — Khóa học Android</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body data-root="../" data-lesson="0206">
+<nav class="sidebar" id="sidebar"></nav>
+<main>
+<div class="breadcrumb">Phần 2 · Trung cấp › Bài 6</div>
+<h1>Gọi mạng: Retrofit, Coil</h1>
+<p class="lead">Lấy dữ liệu và ảnh từ server, và xử lý tử tế khi mạng mất, server lỗi hay dữ liệu sai.</p>
+<div class="meta"><span class="tag">Trung cấp</span><span class="tag">⏱ 150 phút</span></div>
+
+<div class="goals"><h3>🎯 Sau bài này bạn sẽ</h3><ul>
+<li>Đọc được một request, response HTTP và JSON của nó.</li>
+<li>Khai báo API bằng Retrofit và chuyển JSON thành data class bằng kotlinx-serialization.</li>
+<li>Cấu hình OkHttp: interceptor, log, header, timeout.</li>
+<li>Phân loại lỗi mạng thành một <code>sealed</code> kết quả mà giao diện hiểu được.</li>
+<li>Hiển thị ảnh từ URL bằng Coil, và test tầng mạng không cần internet.</li>
+</ul></div>
+
+<h2>1. Khái niệm</h2>
+
+<h3>HTTP: hỏi và trả lời</h3>
+<p>App tin tức không mang bài viết trong APK; nó hỏi một máy chủ (server). Cuộc hỏi đáp dùng giao thức <b>HTTP</b>: app gửi một <b>request</b> (yêu cầu), server trả một <b>response</b> (phản hồi). Giống gọi món ở quán: bạn nói muốn gì, bếp trả món hoặc báo hết.</p>
+<p>Request gồm <b>method</b> (động từ: <code>GET</code> để đọc, <code>POST</code> để tạo, <code>PUT</code>/<code>PATCH</code> để sửa, <code>DELETE</code> để xóa), <b>URL</b> (địa chỉ, gồm path và query sau dấu <code>?</code>), các <b>header</b> (thông tin kèm theo, dạng tên: giá trị) và có thể có <b>body</b>. Response gồm <b>status code</b>, header và body. Nhớ theo trăm: 2xx là thành công, 4xx là request của bạn có vấn đề (401 chưa đăng nhập, 404 không có), 5xx là server hỏng.</p>
+<figure class="diagram">
+<svg viewBox="0 0 650 195" width="650" role="img" aria-label="App gửi request GET, server trả response 200 kèm JSON" font-family="sans-serif">
+<defs><marker id="f1-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8a93a6"/></marker></defs>
+<rect x="10" y="30" width="110" height="150" rx="9" fill="#d6e4fb" stroke="#2f6fd6" stroke-width="2"/><text x="65.0" y="110.0" text-anchor="middle" font-size="13" fill="#1d2330">App</text><rect x="530" y="30" width="110" height="150" rx="9" fill="#cfe9dc" stroke="#2e7d5b" stroke-width="2"/><text x="585.0" y="110.0" text-anchor="middle" font-size="13" fill="#1d2330">Server</text><line x1="120" y1="60" x2="528" y2="60" stroke="#8a93a6" stroke-width="2" marker-end="url(#f1-a)"/><text x="325" y="50" text-anchor="middle" font-size="12" fill="#8a93a6">request: GET /posts?_limit=8</text><text x="325" y="78" text-anchor="middle" font-size="12" fill="#8a93a6">header: X-Client: khoa-hoc-android</text><line x1="530" y1="135" x2="122" y2="135" stroke="#8a93a6" stroke-width="2" marker-end="url(#f1-a)"/><text x="325" y="125" text-anchor="middle" font-size="12" fill="#8a93a6">response: 200 OK</text><text x="325" y="153" text-anchor="middle" font-size="12" fill="#8a93a6">Content-Type: application/json</text><text x="325" y="173" text-anchor="middle" font-size="12" fill="#8a93a6">body: [ {"id":1, "title":"…"} ]</text>
+</svg>
+<figcaption><b>Hình 1.</b> Mọi lời gọi là một cặp: request đi, response về.</figcaption>
+</figure>
+<p>Body của các API hiện nay thường là <b>JSON</b>: văn bản mô tả object bằng <code>{ }</code> và danh sách bằng <code>[ ]</code>. HTTPS là HTTP đi trong một kênh mã hóa. Từ Android 9 (API 28), app mặc định không được gọi HTTP trần.</p>
+
+<h3>Vấn đề: tự làm hết thì dài và dễ sai</h3>
+<p>Java có sẵn <code>HttpURLConnection</code>. Dùng nó, mỗi lời gọi bạn phải tự ghép URL và mã hóa ký tự đặc biệt, mở kết nối, đặt timeout, đọc stream, đóng stream, phân tích JSON từng trường, chuyển sang thread nền, và hủy khi người dùng rời màn hình. Mười API là mười lần lặp lại. Hai thư viện của Square chia nhau công việc này.</p>
+<ul>
+<li><b>OkHttp</b> là HTTP client: quản lý kết nối, dùng lại kết nối, timeout, cache, và cho bạn chen vào đường đi của mọi request.</li>
+<li><b>Retrofit</b> nằm trên OkHttp: bạn khai báo API thành một interface Kotlin, nó dựng request và chuyển body thành object.</li>
+</ul>
+<figure class="diagram">
+<svg viewBox="0 0 560 310" width="560" role="img" aria-label="Các tầng: ViewModel, Repository, Retrofit, OkHttp, mạng" font-family="sans-serif">
+<defs><marker id="f2-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8a93a6"/></marker></defs>
+<rect x="40" y="10" width="160" height="42" rx="9" fill="#cfe9dc" stroke="#2e7d5b" stroke-width="2"/><text x="120.0" y="36.0" text-anchor="middle" font-size="13" fill="#1d2330">ViewModel</text><text x="230" y="36" text-anchor="start" font-size="13" fill="currentColor">cần: danh sách bài</text><line x1="120" y1="52" x2="120" y2="70" stroke="#8a93a6" stroke-width="2" marker-end="url(#f2-a)"/><rect x="40" y="72" width="160" height="42" rx="9" fill="#cfe9dc" stroke="#2e7d5b" stroke-width="2"/><text x="120.0" y="98.0" text-anchor="middle" font-size="13" fill="#1d2330">Repository</text><text x="230" y="98" text-anchor="start" font-size="13" fill="currentColor">NetworkResult, DTO → model</text><line x1="120" y1="114" x2="120" y2="132" stroke="#8a93a6" stroke-width="2" marker-end="url(#f2-a)"/><rect x="40" y="134" width="160" height="42" rx="9" fill="#d6e4fb" stroke="#2f6fd6" stroke-width="2"/><text x="120.0" y="160.0" text-anchor="middle" font-size="13" fill="#1d2330">Retrofit</text><text x="230" y="160" text-anchor="start" font-size="13" fill="currentColor">interface ↔ request, JSON ↔ object</text><line x1="120" y1="176" x2="120" y2="194" stroke="#8a93a6" stroke-width="2" marker-end="url(#f2-a)"/><rect x="40" y="196" width="160" height="42" rx="9" fill="#d6e4fb" stroke="#2f6fd6" stroke-width="2"/><text x="120.0" y="222.0" text-anchor="middle" font-size="13" fill="#1d2330">OkHttp</text><text x="230" y="222" text-anchor="start" font-size="13" fill="currentColor">interceptor, timeout, kết nối</text><line x1="120" y1="238" x2="120" y2="256" stroke="#8a93a6" stroke-width="2" marker-end="url(#f2-a)"/><rect x="40" y="258" width="160" height="42" rx="9" fill="#eef0f4" stroke="#8a93a6" stroke-width="2"/><text x="120.0" y="284.0" text-anchor="middle" font-size="13" fill="#1d2330">Mạng</text><text x="230" y="284" text-anchor="start" font-size="13" fill="currentColor">hoặc server giả</text>
+</svg>
+<figcaption><b>Hình 2.</b> Mỗi tầng lo một việc; thay tầng dưới cùng bằng server giả thì các tầng trên không biết.</figcaption>
+</figure>
+
+<h3>Retrofit: interface mô tả API</h3>
+<p>Mỗi hàm trong interface là một endpoint (điểm cuối, tức một địa chỉ API). <code>@GET("posts/{id}")</code> nói method và path; <code>@Path("id")</code> điền vào chỗ <code>{id}</code>; <code>@Query("_limit")</code> thêm <code>?_limit=…</code>; <code>@Body</code> gửi một object làm body. Bạn không viết phần cài đặt: <code>retrofit.create(PostsApi::class.java)</code> tạo một object thực hiện interface lúc chạy.</p>
+<p>Với hàm <code>suspend</code>, coroutine tạm dừng trong khi OkHttp làm việc trên thread của nó, nên gọi từ <code>viewModelScope</code> không chặn main thread. Hủy coroutine (người dùng rời màn hình) thì request cũng bị hủy.</p>
+<p>Bản Retrofit 3 giữ nguyên package <code>retrofit2</code>, nên ví dụ bạn tìm thấy cho Retrofit 2 phần lớn vẫn dùng được. Với OkHttp 5, package vẫn là <code>okhttp3</code>, nhưng server giả để test chuyển sang package mới <code>mockwebserver3</code>.</p>
+
+<h3>JSON thành object: DTO và model</h3>
+<p>Thư viện <b>kotlinx-serialization</b> đọc annotation <code>@Serializable</code> và sinh code chuyển đổi lúc biên dịch. Một <b>converter</b> nối nó vào Retrofit. Class mô tả đúng hình dạng JSON gọi là <b>DTO</b> (Data Transfer Object). Đừng đưa DTO thẳng lên giao diện: server đổi tên trường thì mọi composable phải sửa theo. Chuyển DTO sang model của app ở một chỗ duy nhất.</p>
+<figure class="diagram">
+<svg viewBox="0 0 660 205" width="660" role="img" aria-label="JSON thành PostDto rồi thành Post" font-family="sans-serif">
+<defs><marker id="f3-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8a93a6"/></marker></defs>
+<rect x="20" y="30" width="130" height="140" rx="9" fill="#d6e4fb" stroke="#2f6fd6" stroke-width="2"/><text x="85.0" y="65.0" text-anchor="middle" font-size="13" fill="#1d2330" font-weight="700">JSON</text><text x="85.0" y="85.0" text-anchor="middle" font-size="13" fill="#1d2330">userId</text><text x="85.0" y="105.0" text-anchor="middle" font-size="13" fill="#1d2330">id</text><text x="85.0" y="125.0" text-anchor="middle" font-size="13" fill="#1d2330">title</text><text x="85.0" y="145.0" text-anchor="middle" font-size="13" fill="#1d2330">body</text><rect x="260" y="30" width="130" height="140" rx="9" fill="#f8e6c4" stroke="#b7791f" stroke-width="2"/><text x="325.0" y="65.0" text-anchor="middle" font-size="13" fill="#1d2330" font-weight="700">PostDto</text><text x="325.0" y="85.0" text-anchor="middle" font-size="13" fill="#1d2330">userId: Int</text><text x="325.0" y="105.0" text-anchor="middle" font-size="13" fill="#1d2330">id: Int</text><text x="325.0" y="125.0" text-anchor="middle" font-size="13" fill="#1d2330">title: String</text><text x="325.0" y="145.0" text-anchor="middle" font-size="13" fill="#1d2330">body: String</text><rect x="500" y="30" width="140" height="140" rx="9" fill="#cfe9dc" stroke="#2e7d5b" stroke-width="2"/><text x="570.0" y="65.0" text-anchor="middle" font-size="13" fill="#1d2330" font-weight="700">Post</text><text x="570.0" y="85.0" text-anchor="middle" font-size="13" fill="#1d2330">id</text><text x="570.0" y="105.0" text-anchor="middle" font-size="13" fill="#1d2330">title</text><text x="570.0" y="125.0" text-anchor="middle" font-size="13" fill="#1d2330">excerpt</text><text x="570.0" y="145.0" text-anchor="middle" font-size="13" fill="#1d2330">coverUrl</text><line x1="150" y1="100" x2="258" y2="100" stroke="#8a93a6" stroke-width="2" marker-end="url(#f3-a)"/><text x="204" y="90" text-anchor="middle" font-size="12" fill="#8a93a6">converter</text><line x1="390" y1="100" x2="498" y2="100" stroke="#8a93a6" stroke-width="2" marker-end="url(#f3-a)"/><text x="444" y="90" text-anchor="middle" font-size="12" fill="#8a93a6">toPost()</text><text x="330" y="195" text-anchor="middle" font-size="12" fill="#8a93a6">server đổi JSON → chỉ sửa DTO và toPost()</text>
+</svg>
+<figcaption><b>Hình 3.</b> Model của app đứng cách JSON một bước để server đổi không lan khắp giao diện.</figcaption>
+</figure>
+<p>Hai mặc định của <code>Json</code> cần biết. Thứ nhất, JSON có trường lạ thì nó ném lỗi <code>Encountered an unknown key</code>. Server thêm một trường mới là app cũ hỏng, nên gần như luôn bật <code>ignoreUnknownKeys = true</code>. Thứ hai, thiếu một trường mà property không có giá trị mặc định thì ném <code>MissingFieldException</code>. Trường server có thể bỏ qua thì khai báo nullable kèm <code>= null</code>. Tên trường JSON khác tên Kotlin (<code>cover_url</code>) thì dùng <code>@SerialName("cover_url")</code>.</p>
+
+<h3>OkHttp interceptor: trạm kiểm soát trên đường</h3>
+<p><b>Interceptor</b> là một hàm nhận request, có thể sửa nó, gọi <code>chain.proceed(request)</code> để chuyển tiếp, rồi nhận response trên đường về. Các interceptor xếp thành chuỗi theo thứ tự bạn thêm. Công dụng quen thuộc: gắn header chung (token đăng nhập, phiên bản app), ghi log, và, vì nó có quyền <i>không</i> gọi <code>proceed</code>, tự trả lời thay server. Demo của bài dùng đúng khả năng cuối này để chạy không cần internet.</p>
+<figure class="diagram">
+<svg viewBox="0 0 690 160" width="690" role="img" aria-label="Chuỗi interceptor: header, logging, fake, mạng" font-family="sans-serif">
+<defs><marker id="f4-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8a93a6"/></marker></defs>
+<rect x="10" y="45" width="112" height="50" rx="9" fill="#eef0f4" stroke="#8a93a6" stroke-width="2"/><text x="66.0" y="75.0" text-anchor="middle" font-size="12" fill="#1d2330">Retrofit</text><line x1="122" y1="58" x2="144" y2="58" stroke="#8a93a6" stroke-width="2" marker-end="url(#f4-a)"/><line x1="146" y1="82" x2="124" y2="82" stroke="#8a93a6" stroke-width="2" marker-end="url(#f4-a)" stroke-dasharray="5 4"/><rect x="146" y="45" width="112" height="50" rx="9" fill="#f8e6c4" stroke="#b7791f" stroke-width="2"/><text x="202.0" y="75.0" text-anchor="middle" font-size="12" fill="#1d2330">Header</text><line x1="258" y1="58" x2="280" y2="58" stroke="#8a93a6" stroke-width="2" marker-end="url(#f4-a)"/><line x1="282" y1="82" x2="260" y2="82" stroke="#8a93a6" stroke-width="2" marker-end="url(#f4-a)" stroke-dasharray="5 4"/><rect x="282" y="45" width="112" height="50" rx="9" fill="#f8e6c4" stroke="#b7791f" stroke-width="2"/><text x="338.0" y="75.0" text-anchor="middle" font-size="12" fill="#1d2330">Logging</text><line x1="394" y1="58" x2="416" y2="58" stroke="#8a93a6" stroke-width="2" marker-end="url(#f4-a)"/><line x1="418" y1="82" x2="396" y2="82" stroke="#8a93a6" stroke-width="2" marker-end="url(#f4-a)" stroke-dasharray="5 4"/><rect x="418" y="45" width="112" height="50" rx="9" fill="#cfe9dc" stroke="#2e7d5b" stroke-width="2"/><text x="474.0" y="75.0" text-anchor="middle" font-size="12" fill="#1d2330">Fake (tùy chọn)</text><line x1="530" y1="58" x2="552" y2="58" stroke="#8a93a6" stroke-width="2" marker-end="url(#f4-a)"/><line x1="554" y1="82" x2="532" y2="82" stroke="#8a93a6" stroke-width="2" marker-end="url(#f4-a)" stroke-dasharray="5 4"/><rect x="554" y="45" width="112" height="50" rx="9" fill="#eef0f4" stroke="#8a93a6" stroke-width="2"/><text x="610.0" y="75.0" text-anchor="middle" font-size="12" fill="#1d2330">Mạng</text><text x="340" y="25" text-anchor="middle" font-size="12" fill="#8a93a6">request đi sang phải →</text><text x="340" y="125" text-anchor="middle" font-size="12" fill="#8a93a6">← response về (nét đứt)</text><text x="474" y="148" text-anchor="middle" font-size="12" fill="#8a93a6">Fake trả lời luôn: không bao giờ tới Mạng</text>
+</svg>
+<figcaption><b>Hình 4.</b> Thứ tự thêm là thứ tự chạy; interceptor nào không gọi proceed thì chuỗi dừng ở đó.</figcaption>
+</figure>
+<p><code>HttpLoggingInterceptor</code> có bốn mức: <code>NONE</code>, <code>BASIC</code> (dòng request và status), <code>HEADERS</code>, <code>BODY</code>. Đây là log thật của mức <code>BASIC</code> khi chạy test của bài:</p>
+<div class="code terminal"><div class="file">Log</div><pre><code>
+--> GET http://localhost:62334/posts?_limit=8
+<-- 200 OK http://localhost:62334/posts?_limit=8 (3ms, 44-byte body)
+</code></pre></div>
+<p><code>BODY</code> tiện khi debug nhưng in cả token và dữ liệu cá nhân ra Logcat, và đọc toàn bộ response vào bộ nhớ. Chỉ bật ở bản debug. Demo dùng <code>BASIC</code> vì client còn tải ảnh.</p>
+
+<h3>Timeout: đừng chờ mãi</h3>
+<p>Mạng di động có thể “treo”: kết nối còn đó mà không có byte nào tới. OkHttp mặc định cho mỗi bước 10 giây: <code>connectTimeout</code> (bắt tay kết nối), <code>readTimeout</code> (khoảng im lặng tối đa giữa hai lần nhận dữ liệu), <code>writeTimeout</code>. <code>readTimeout</code> không giới hạn tổng thời gian: server nhỏ giọt mỗi 9 giây một byte vẫn không hết hạn. Muốn có trần cho cả lời gọi, đặt <code>callTimeout</code>; mặc định nó không giới hạn.</p>
+
+<h3>Lỗi mạng là chuyện bình thường</h3>
+<p>Trên điện thoại, mất mạng không phải ngoại lệ hiếm: thang máy, hầm xe, chế độ máy bay. Một lời gọi Retrofit <code>suspend</code> trả về body có thể thất bại theo mấy kiểu khác hẳn nhau:</p>
+<table>
+<tr><th>Exception</th><th>Nghĩa là</th><th>Nói gì với người dùng</th></tr>
+<tr><td><code>HttpException</code></td><td>Server đã trả lời, mã không phải 2xx</td><td>Tùy mã: thử lại sau, đăng nhập lại…</td></tr>
+<tr><td><code>InterruptedIOException</code> (gồm <code>SocketTimeoutException</code>)</td><td>Quá hạn</td><td>Máy chủ chậm, thử lại</td></tr>
+<tr><td><code>IOException</code> khác</td><td>Không tới được server</td><td>Kiểm tra mạng</td></tr>
+<tr><td><code>SerializationException</code></td><td>Body không khớp DTO</td><td>Lỗi của app hoặc server, cần ghi lại</td></tr>
+</table>
+<figure class="diagram">
+<svg viewBox="0 0 800 235" width="800" role="img" aria-label="Một lời gọi có thể thành công hoặc rơi vào bốn loại lỗi" font-family="sans-serif">
+<defs><marker id="f5-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8a93a6"/></marker></defs>
+<rect x="230" y="10" width="180" height="40" rx="9" fill="#d6e4fb" stroke="#2f6fd6" stroke-width="2"/><text x="320.0" y="35.0" text-anchor="middle" font-size="13" fill="#1d2330">api.posts()</text><line x1="320" y1="50" x2="80" y2="98" stroke="#8a93a6" stroke-width="2" marker-end="url(#f5-a)"/><rect x="10" y="100" width="140" height="60" rx="9" fill="#cfe9dc" stroke="#2e7d5b" stroke-width="2"/><text x="80.0" y="125.0" text-anchor="middle" font-size="12" fill="#1d2330" font-weight="700">Success</text><text x="80.0" y="145.0" text-anchor="middle" font-size="12" fill="#1d2330">danh sách bài</text><line x1="320" y1="50" x2="240" y2="98" stroke="#8a93a6" stroke-width="2" marker-end="url(#f5-a)"/><rect x="170" y="100" width="140" height="60" rx="9" fill="#f8e6c4" stroke="#b7791f" stroke-width="2"/><text x="240.0" y="125.0" text-anchor="middle" font-size="12" fill="#1d2330" font-weight="700">HttpException</text><text x="240.0" y="145.0" text-anchor="middle" font-size="12" fill="#1d2330">Http(code)</text><line x1="320" y1="50" x2="400" y2="98" stroke="#8a93a6" stroke-width="2" marker-end="url(#f5-a)"/><rect x="330" y="100" width="140" height="60" rx="9" fill="#f8e6c4" stroke="#b7791f" stroke-width="2"/><text x="400.0" y="125.0" text-anchor="middle" font-size="12" fill="#1d2330" font-weight="700">Interrupted…</text><text x="400.0" y="145.0" text-anchor="middle" font-size="12" fill="#1d2330">Timeout</text><line x1="320" y1="50" x2="560" y2="98" stroke="#8a93a6" stroke-width="2" marker-end="url(#f5-a)"/><rect x="490" y="100" width="140" height="60" rx="9" fill="#f6d5d0" stroke="#c0392b" stroke-width="2"/><text x="560.0" y="125.0" text-anchor="middle" font-size="12" fill="#1d2330" font-weight="700">IOException</text><text x="560.0" y="145.0" text-anchor="middle" font-size="12" fill="#1d2330">NoConnection</text><line x1="320" y1="50" x2="720" y2="98" stroke="#8a93a6" stroke-width="2" marker-end="url(#f5-a)"/><rect x="650" y="100" width="140" height="60" rx="9" fill="#f6d5d0" stroke="#c0392b" stroke-width="2"/><text x="720.0" y="125.0" text-anchor="middle" font-size="12" fill="#1d2330" font-weight="700">Serialization…</text><text x="720.0" y="145.0" text-anchor="middle" font-size="12" fill="#1d2330">BadData</text><rect x="230" y="190" width="340" height="36" rx="9" fill="#eef0f4" stroke="#8a93a6" stroke-width="2"/><text x="400.0" y="213.0" text-anchor="middle" font-size="13" fill="#1d2330">ViewModel: when (result) → UiState</text>
+</svg>
+<figcaption><b>Hình 5.</b> Đổi exception thành giá trị có kiểu ở một chỗ, giao diện chỉ cần when.</figcaption>
+</figure>
+<p>Thay vì để mỗi ViewModel tự viết <code>try/catch</code>, ta gom lại thành một <code>sealed interface</code> <code>NetworkResult</code> (bài 1.1). Nơi gọi dùng <code>when</code> và compiler bắt phải xử lý cả hai nhánh. Một cái bẫy: <code>catch (e: Exception)</code> hay <code>runCatching</code> bắt luôn <code>CancellationException</code>, tín hiệu mà coroutine dùng để hủy (bài 2.2). Hãy bắt đúng các loại lỗi bạn hiểu.</p>
+<p>Nếu cần đọc body lỗi hay header, khai báo hàm trả <code>Response&lt;T&gt;</code>: khi đó mã 4xx/5xx không ném exception và bạn tự kiểm tra <code>isSuccessful</code>.</p>
+
+<h3>Coil: ảnh từ URL</h3>
+<p>Ảnh không phải thứ bạn tự tải bằng Retrofit. Phải giải mã file thành bitmap đúng kích thước hiển thị, cache trong bộ nhớ và trên đĩa, hủy khi mục cuộn khỏi màn hình. <b>Coil</b> làm việc đó, và với Compose chỉ là một composable <code>AsyncImage</code>. Nó có ba trạng thái bạn nên chỉ định: <code>placeholder</code> (đang tải), ảnh thật, và <code>error</code>.</p>
+<figure class="diagram">
+<svg viewBox="0 0 670 210" width="670" role="img" aria-label="Coil kiểm tra cache bộ nhớ, cache đĩa, rồi mới tải mạng" font-family="sans-serif">
+<defs><marker id="f6-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8a93a6"/></marker></defs>
+<rect x="10" y="70" width="120" height="46" rx="9" fill="#d6e4fb" stroke="#2f6fd6" stroke-width="2"/><text x="70.0" y="98.0" text-anchor="middle" font-size="13" fill="#1d2330">AsyncImage</text><rect x="180" y="70" width="130" height="46" rx="9" fill="#f8e6c4" stroke="#b7791f" stroke-width="2"/><text x="245.0" y="98.0" text-anchor="middle" font-size="13" fill="#1d2330">cache RAM?</text><rect x="360" y="70" width="130" height="46" rx="9" fill="#f8e6c4" stroke="#b7791f" stroke-width="2"/><text x="425.0" y="98.0" text-anchor="middle" font-size="13" fill="#1d2330">cache đĩa?</text><rect x="540" y="70" width="110" height="46" rx="9" fill="#eef0f4" stroke="#8a93a6" stroke-width="2"/><text x="595.0" y="98.0" text-anchor="middle" font-size="13" fill="#1d2330">tải mạng</text><line x1="130" y1="93" x2="178" y2="93" stroke="#8a93a6" stroke-width="2" marker-end="url(#f6-a)"/><line x1="310" y1="93" x2="358" y2="93" stroke="#8a93a6" stroke-width="2" marker-end="url(#f6-a)"/><line x1="490" y1="93" x2="538" y2="93" stroke="#8a93a6" stroke-width="2" marker-end="url(#f6-a)"/><text x="334" y="83" text-anchor="middle" font-size="12" fill="#8a93a6">không</text><text x="514" y="83" text-anchor="middle" font-size="12" fill="#8a93a6">không</text><rect x="180" y="10" width="310" height="34" rx="9" fill="#cfe9dc" stroke="#2e7d5b" stroke-width="2"/><text x="335.0" y="32.0" text-anchor="middle" font-size="13" fill="#1d2330">có → vẽ ảnh</text><line x1="245" y1="70" x2="245" y2="46" stroke="#8a93a6" stroke-width="2" marker-end="url(#f6-a)"/><line x1="425" y1="70" x2="425" y2="46" stroke="#8a93a6" stroke-width="2" marker-end="url(#f6-a)"/><rect x="10" y="160" width="150" height="40" rx="9" fill="#eef0f4" stroke="#8a93a6" stroke-width="2"/><text x="85.0" y="185.0" text-anchor="middle" font-size="13" fill="#1d2330">placeholder</text><rect x="360" y="160" width="130" height="40" rx="9" fill="#cfe9dc" stroke="#2e7d5b" stroke-width="2"/><text x="425.0" y="185.0" text-anchor="middle" font-size="13" fill="#1d2330">ảnh thật</text><rect x="540" y="160" width="110" height="40" rx="9" fill="#f6d5d0" stroke="#c0392b" stroke-width="2"/><text x="595.0" y="185.0" text-anchor="middle" font-size="13" fill="#1d2330">error</text><line x1="70" y1="116" x2="70" y2="158" stroke="#8a93a6" stroke-width="2" marker-end="url(#f6-a)" stroke-dasharray="5 4"/><text x="115" y="140" text-anchor="middle" font-size="12" fill="#8a93a6">trong lúc chờ</text><line x1="575" y1="116" x2="450" y2="158" stroke="#8a93a6" stroke-width="2" marker-end="url(#f6-a)"/><line x1="610" y1="116" x2="610" y2="158" stroke="#8a93a6" stroke-width="2" marker-end="url(#f6-a)"/><text x="505" y="135" text-anchor="middle" font-size="12" fill="#8a93a6">được</text><text x="642" y="140" text-anchor="middle" font-size="12" fill="#8a93a6">hỏng</text>
+</svg>
+<figcaption><b>Hình 6.</b> Ảnh đã tải thường không tốn mạng lần hai; bạn chỉ cần chọn hình cho lúc chờ và lúc lỗi.</figcaption>
+</figure>
+<p>Từ Coil 3, khả năng tải qua mạng nằm ở thư viện riêng (<code>coil-network-okhttp</code>). Chỉ thêm <code>coil-compose</code> thì URL <code>https</code> không tải được. <code>contentDescription</code> là văn bản cho trình đọc màn hình: để <code>null</code> nếu ảnh chỉ trang trí.</p>
+
+<h3>Gửi dữ liệu lên server</h3>
+<p>Demo chỉ đọc, nhưng gửi đi cũng theo đúng khuôn đó. Một hàm <code>@POST("posts") suspend fun create(@Body post: NewPost): PostDto</code> nhận object, converter biến nó thành JSON làm body, và response được đọc ngược lại như thường. Khác biệt quan trọng nằm ở việc thử lại. <code>GET</code> gọi hai lần cũng chỉ đọc hai lần. <code>POST</code> gọi hai lần có thể tạo hai bản ghi, kể cả khi lần đầu bạn thấy “timeout”: timeout chỉ nói rằng bạn không nhận được câu trả lời, không nói server chưa làm. Vì vậy nút gửi nên bị khóa trong lúc đang gửi, và đừng tự động thử lại lệnh ghi nếu server không có cách nhận ra bản trùng.</p>
+<p>Token đăng nhập thường đi trong header <code>Authorization</code>, gắn bằng interceptor giống <code>X-Client</code>. Đừng viết khóa bí mật cứng trong code: APK có thể bị mở ra đọc. Cũng đừng để token lọt vào log; <code>HttpLoggingInterceptor</code> có hàm <code>redactHeader("Authorization")</code> để che nó khi bạn bật mức <code>HEADERS</code> hay <code>BODY</code>.</p>
+
+<h3>Mạng không phải nơi giữ dữ liệu</h3>
+<p>Màn hình của bài gọi server mỗi lần được tạo và giữ kết quả trong ViewModel. Tắt app rồi mở lại lúc không có sóng, người dùng chỉ thấy lỗi, dù một phút trước họ đã đọc danh sách đó. Cách làm của app thật là lưu kết quả vào Room (<a href="04-room.html">bài 2.4</a>), để giao diện luôn đọc từ database, còn mạng chỉ có nhiệm vụ làm mới database. Kiểu này gọi là <b>offline-first</b>, và bạn sẽ dựng nó trong dự án Tin tức ở <a href="09-du-an-tin-tuc-1.html">bài 2.9</a>.</p>
+
+<h3>Test không cần internet</h3>
+<p>Test gọi server thật sẽ đỏ vì mạng chập chờn, và không thể bắt server trả lỗi 500 theo ý bạn. <b>MockWebServer</b> là một HTTP server thật chạy ngay trong test: bạn xếp sẵn response, trỏ <code>baseUrl</code> vào nó, rồi còn đọc lại được request mà app đã gửi. Toàn bộ Retrofit, OkHttp, converter chạy thật; chỉ đầu bên kia là giả.</p>
+
+<h2>2. Thực hành từng bước</h2>
+<p>Demo tải danh sách bài viết theo hình dạng API công khai <code>jsonplaceholder.typicode.com</code>, ảnh theo URL của <code>picsum.photos</code>. Mặc định một interceptor giả trả cả JSON lẫn ảnh, nên không cần mạng; có công tắc để thử server thật.</p>
+<ol class="steps">
+<li><b>Dependency và quyền.</b>
+<div class="code"><div class="file">app/build.gradle.kts</div><pre><code>
+plugins {
+    alias(libs.plugins.kotlin.serialization)
+}
+dependencies {
+    implementation(libs.kotlinx.serialization.json)
+    implementation(libs.retrofit)
+    implementation(libs.retrofit.kotlinx.serialization)
+    implementation(libs.okhttp)
+    implementation(libs.okhttp.logging)
+    implementation(libs.coil.compose)
+    implementation(libs.coil.network.okhttp)
+    testImplementation(libs.okhttp.mockwebserver)
+}
+</code></pre></div>
+<div class="code"><div class="file">AndroidManifest.xml</div><pre><code class="no-hl">
+&lt;uses-permission android:name="android.permission.INTERNET" /&gt;
+</code></pre></div></li>
+
+<li><b>DTO và model.</b>
+<div class="code" data-src="course/p2/network/PostsApi.kt#dto"><div class="file">PostsApi.kt</div><pre><code>
+import kotlinx.serialization.Serializable
+import retrofit2.http.GET
+import retrofit2.http.Path
+import retrofit2.http.Query
+
+/** DTO: đúng hình dạng JSON của server. */
+@Serializable
+data class PostDto(
+    val userId: Int,
+    val id: Int,
+    val title: String,
+    val body: String,
+)
+
+/** Model của app: đúng thứ giao diện cần. */
+data class Post(val id: Int, val title: String, val excerpt: String, val coverUrl: String)
+
+fun PostDto.toPost() = Post(
+    id = id,
+    title = title.replaceFirstChar { it.uppercase() },
+    excerpt = body.replace('\n', ' '),
+    coverUrl = "https://picsum.photos/seed/$id/200",
+)
+</code></pre></div></li>
+
+<li><b>Interface API.</b>
+<div class="code" data-src="course/p2/network/PostsApi.kt#api"><div class="file">PostsApi.kt</div><pre><code>
+interface PostsApi {
+    @GET("posts")
+    suspend fun posts(@Query("_limit") limit: Int = 8): List&lt;PostDto&gt;
+
+    @GET("posts/{id}")
+    suspend fun post(@Path("id") id: Int): PostDto
+}
+</code></pre></div></li>
+
+<li><b>OkHttp client.</b>
+<div class="code" data-src="course/p2/network/HttpSetup.kt#client"><div class="file">HttpSetup.kt</div><pre><code>
+import java.time.Duration
+import kotlinx.serialization.json.Json
+import okhttp3.Interceptor
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.logging.HttpLoggingInterceptor
+import retrofit2.Retrofit
+import retrofit2.converter.kotlinx.serialization.asConverterFactory
+
+/** Thêm header chung cho mọi request. */
+val clientHeaderInterceptor = Interceptor { chain -&gt;
+    val request = chain.request().newBuilder()
+        .header("X-Client", "khoa-hoc-android")
+        .build()
+    chain.proceed(request)
+}
+
+fun createHttpClient(
+    log: (String) -&gt; Unit,
+    last: Interceptor? = null, // chỗ cắm server giả
+): OkHttpClient = OkHttpClient.Builder()
+    .connectTimeout(Duration.ofSeconds(10))
+    .readTimeout(Duration.ofSeconds(10))
+    .callTimeout(Duration.ofSeconds(20)) // trần cho toàn bộ một lần gọi
+    .addInterceptor(clientHeaderInterceptor)
+    .addInterceptor(
+        HttpLoggingInterceptor { log(it) }.apply { level = HttpLoggingInterceptor.Level.BASIC },
+    )
+    .apply { if (last != null) addInterceptor(last) }
+    .build()
+</code></pre></div>
+<p><code>header()</code> thay giá trị cũ, <code>addHeader()</code> thêm một dòng nữa. Cả app nên dùng chung một <code>OkHttpClient</code> để dùng lại kết nối và thread; cần cấu hình hơi khác thì <code>client.newBuilder()</code>.</p></li>
+
+<li><b>Retrofit.</b>
+<div class="code" data-src="course/p2/network/HttpSetup.kt#retrofit"><div class="file">HttpSetup.kt</div><pre><code>
+private val json = Json { ignoreUnknownKeys = true } // server thêm field mới không làm app hỏng
+
+fun createPostsApi(client: OkHttpClient, baseUrl: String): PostsApi = Retrofit.Builder()
+    .baseUrl(baseUrl) // phải kết thúc bằng "/"
+    .client(client)
+    .addConverterFactory(json.asConverterFactory("application/json; charset=utf-8".toMediaType()))
+    .build()
+    .create(PostsApi::class.java)
+
+const val REAL_BASE_URL = "https://jsonplaceholder.typicode.com/"
+</code></pre></div>
+<p><code>asConverterFactory</code> đến từ <code>retrofit2.converter.kotlinx.serialization</code>. <code>baseUrl</code> thiếu dấu <code>/</code> cuối sẽ ném lỗi ngay.</p></li>
+
+<li><b>Kết quả có kiểu.</b>
+<div class="code" data-src="course/p2/network/NetworkResult.kt#result"><div class="file">NetworkResult.kt</div><pre><code>
+import java.io.IOException
+import java.io.InterruptedIOException
+import kotlinx.serialization.SerializationException
+import retrofit2.HttpException
+
+sealed interface NetworkResult&lt;out T&gt; {
+    data class Success&lt;T&gt;(val data: T) : NetworkResult&lt;T&gt;
+    data class Failure(val error: NetworkError) : NetworkResult&lt;Nothing&gt;
+}
+
+sealed interface NetworkError {
+    data class Http(val code: Int) : NetworkError // server trả lời, nhưng là 4xx/5xx
+    data object NoConnection : NetworkError
+    data object Timeout : NetworkError
+    data object BadData : NetworkError // JSON không khớp DTO
+}
+
+// Chỉ bắt những lỗi đoán trước được. Không bắt Exception chung: sẽ nuốt cả CancellationException.
+suspend fun &lt;T&gt; apiCall(block: suspend () -&gt; T): NetworkResult&lt;T&gt; = try {
+    NetworkResult.Success(block())
+} catch (e: HttpException) {
+    NetworkResult.Failure(NetworkError.Http(e.code()))
+} catch (e: InterruptedIOException) { // gồm SocketTimeoutException; phải đứng trước IOException
+    NetworkResult.Failure(NetworkError.Timeout)
+} catch (e: IOException) {
+    NetworkResult.Failure(NetworkError.NoConnection)
+} catch (e: SerializationException) {
+    NetworkResult.Failure(NetworkError.BadData)
+}
+</code></pre></div>
+<div class="code" data-src="course/p2/network/NetworkResult.kt#message"><div class="file">NetworkResult.kt</div><pre><code>
+fun NetworkError.message(): String = when (this) {
+    is NetworkError.Http -&gt; if (code &gt;= 500) "Máy chủ đang lỗi ($code). Thử lại sau." else "Yêu cầu bị từ chối ($code)."
+    NetworkError.NoConnection -&gt; "Không có kết nối mạng."
+    NetworkError.Timeout -&gt; "Máy chủ trả lời quá lâu."
+    NetworkError.BadData -&gt; "Dữ liệu nhận về không đọc được."
+}
+</code></pre></div>
+<div class="code" data-src="course/p2/network/NetworkResult.kt#repository"><div class="file">NetworkResult.kt</div><pre><code>
+class PostsRepository(private val api: PostsApi) {
+    suspend fun latest(): NetworkResult&lt;List&lt;Post&gt;&gt; =
+        apiCall { api.posts().map { it.toPost() } }
+}
+</code></pre></div>
+<p>Thứ tự <code>catch</code> quan trọng: <code>InterruptedIOException</code> là con của <code>IOException</code>, đặt sau thì không bao giờ tới lượt.</p></li>
+
+<li><b>ViewModel.</b> Ba trạng thái, không thiếu cái nào.
+<div class="code" data-src="course/p2/network/PostsViewModel.kt#viewmodel"><div class="file">PostsViewModel.kt</div><pre><code>
+sealed interface PostsUiState {
+    data object Loading : PostsUiState
+    data class Content(val posts: List&lt;Post&gt;) : PostsUiState
+    data class Error(val message: String) : PostsUiState
+}
+
+class PostsViewModel(private val repository: PostsRepository) : ViewModel() {
+    private val _uiState = MutableStateFlow&lt;PostsUiState&gt;(PostsUiState.Loading)
+    val uiState: StateFlow&lt;PostsUiState&gt; = _uiState.asStateFlow()
+    private var job: Job? = null
+
+    init {
+        load()
+    }
+
+    fun load() {
+        job?.cancel() // bấm liên tục: chỉ kết quả của lần cuối được hiện
+        job = viewModelScope.launch {
+            _uiState.value = PostsUiState.Loading
+            _uiState.value = when (val result = repository.latest()) {
+                is NetworkResult.Success -&gt; PostsUiState.Content(result.data)
+                is NetworkResult.Failure -&gt; PostsUiState.Error(result.error.message())
+            }
+        }
+    }
+}
+</code></pre></div></li>
+
+<li><b>Server giả bằng interceptor.</b>
+<div class="code" data-src="course/p2/network/FakeInterceptor.kt#fake"><div class="file">FakeInterceptor.kt</div><pre><code>
+/** Trả lời ngay trong app: không gọi chain.proceed() nên không có byte nào ra mạng. */
+class FakeInterceptor(
+    private val scenario: () -&gt; Scenario,
+    private val image: (seed: String) -&gt; ByteArray,
+) : Interceptor {
+    override fun intercept(chain: Interceptor.Chain): Response {
+        val request = chain.request()
+        val url = request.url
+
+        fun reply(code: Int, type: String, bytes: ByteArray) = Response.Builder()
+            .request(request)
+            .protocol(Protocol.HTTP_1_1)
+            .code(code)
+            .message(if (code == 200) "OK" else "Error")
+            .body(bytes.toResponseBody(type.toMediaType()))
+            .build()
+
+        if (url.host == "picsum.photos") {
+            val seed = url.pathSegments[1]
+            // "slow": giữ request cho tới khi bị hủy (tối đa 30 giây) để nhìn được placeholder.
+            if (seed == "slow") {
+                repeat(300) { if (!chain.call().isCanceled()) Thread.sleep(100) }
+                throw IOException("Ảnh quá chậm")
+            }
+            return if (seed == "missing") reply(404, "text/plain", ByteArray(0))
+            else reply(200, "image/png", image(seed))
+        }
+
+        return when (scenario()) {
+            Scenario.OK -&gt; reply(200, "application/json", FAKE_POSTS.encodeToByteArray())
+            Scenario.SERVER_ERROR -&gt; reply(500, "text/plain", "boom".encodeToByteArray())
+            Scenario.OFFLINE -&gt; throw IOException("Giả lập mất mạng")
+            Scenario.BAD_JSON -&gt; reply(200, "application/json", """[{"id":"một"}]""".encodeToByteArray())
+        }
+    }
+}
+</code></pre></div>
+<p>Nó đứng cuối chuỗi nên header và log vẫn chạy như thật. Đây là kỹ thuật cho demo và phát triển khi server chưa xong; đừng để nó lọt vào bản phát hành.</p></li>
+
+<li><b>ImageLoader của Coil.</b>
+<div class="code" data-src="course/p2/Lesson0206.kt#loader"><div class="file">Lesson0206.kt</div><pre><code>
+// Coil dùng chung OkHttpClient: cùng timeout, log, header và (ở đây) server giả.
+private fun imageLoader(context: Context, client: OkHttpClient) = ImageLoader.Builder(context)
+    .components { add(OkHttpNetworkFetcherFactory(callFactory = { client })) }
+    .diskCachePolicy(CachePolicy.DISABLED) // để công tắc mạng thật/giả không đọc ảnh cũ trên đĩa
+    .crossfade(true)
+    .build()
+</code></pre></div>
+<p>Thông thường bạn không cần tự tạo loader: <code>AsyncImage</code> dùng loader mặc định. Ta tạo riêng để ảnh đi qua server giả. Cache đĩa bị tắt chỉ vì công tắc thật/giả dùng chung URL; app thật nên giữ cache.</p></li>
+
+<li><b>Màn hình.</b>
+<div class="code" data-src="course/p2/Lesson0206.kt#screen"><div class="file">Lesson0206.kt</div><pre><code>
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun PostsScreen() {
+    var real by rememberSaveable { mutableStateOf(false) }
+
+    val context = LocalContext.current.applicationContext
+    val client = remember(real) { demoClient(real) }
+    val loader = remember(real) { imageLoader(context, client) }
+    // key khác nhau: mỗi nguồn dữ liệu có ViewModel riêng.
+    val viewModel = viewModel(key = "0206-$real") {
+        // Cùng URL cho cả hai chế độ: server giả trả lời trước khi request rời máy.
+        PostsViewModel(PostsRepository(createPostsApi(client, REAL_BASE_URL)))
+    }
+
+    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+
+    Scaffold(topBar = { TopAppBar(title = { Text("Bài viết") }) }) { padding -&gt;
+        Column(Modifier.padding(padding).fillMaxSize()) {
+            Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("Dùng mạng thật", Modifier.weight(1f))
+                Switch(checked = real, onCheckedChange = { real = it })
+            }
+            if (!real) {
+                FlowRow(Modifier.padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Scenario.entries.forEach { item -&gt;
+                        FilterChip(
+                            selected = item == FakeServer.scenario,
+                            onClick = { FakeServer.scenario = item; viewModel.load() },
+                            label = { Text(item.label) },
+                        )
+                    }
+                }
+            }
+            when (val state = uiState) {
+                PostsUiState.Loading -&gt; CircularProgressIndicator(Modifier.padding(32.dp).align(Alignment.CenterHorizontally))
+                is PostsUiState.Error -&gt; Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text(state.message, color = MaterialTheme.colorScheme.error)
+                    Button(onClick = viewModel::load) { Text("Thử lại") }
+                }
+                is PostsUiState.Content -&gt; LazyColumn {
+                    items(state.posts, key = { it.id }) { PostRow(it, loader) }
+                }
+            }
+        }
+    }
+}
+</code></pre></div>
+<div class="code" data-src="course/p2/Lesson0206.kt#row"><div class="file">Lesson0206.kt</div><pre><code>
+@Composable
+private fun PostRow(post: Post, loader: ImageLoader) {
+    ListItem(
+        leadingContent = {
+            AsyncImage(
+                model = post.coverUrl,
+                imageLoader = loader,
+                contentDescription = null, // ảnh trang trí: tiêu đề đã nói đủ
+                placeholder = ColorPainter(MaterialTheme.colorScheme.surfaceVariant),
+                error = ColorPainter(MaterialTheme.colorScheme.errorContainer),
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.size(64.dp).clip(RoundedCornerShape(8.dp)),
+            )
+        },
+        headlineContent = { Text(post.title) },
+        supportingContent = { Text(post.excerpt, maxLines = 2, overflow = TextOverflow.Ellipsis) },
+    )
+}
+</code></pre></div>
+<p>Kích thước ảnh cố định (<code>size(64.dp)</code>) giúp danh sách không nhảy khi ảnh tới, và Coil giải mã bitmap vừa đủ cho ô đó.</p></li>
+
+<li><b>Test với MockWebServer.</b>
+<div class="code" data-src="/app/src/test/java/com/example/myapplication/course/p2/PostsRepositoryTest.kt#setup"><div class="file">PostsRepositoryTest.kt — chuẩn bị</div><pre><code>
+import com.example.myapplication.course.p2.network.NetworkError
+import com.example.myapplication.course.p2.network.NetworkResult
+import com.example.myapplication.course.p2.network.PostsRepository
+import com.example.myapplication.course.p2.network.createHttpClient
+import com.example.myapplication.course.p2.network.createPostsApi
+import java.time.Duration
+import kotlinx.coroutines.runBlocking
+import mockwebserver3.MockResponse
+import mockwebserver3.MockWebServer
+import mockwebserver3.SocketEffect
+import okhttp3.OkHttpClient
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Before
+import org.junit.Test
+
+class PostsRepositoryTest {
+    private val server = MockWebServer() // HTTP server thật, chạy ngay trên máy bạn
+
+    @Before fun start() = server.start()
+    @After fun stop() = server.close()
+
+    private fun repository(client: OkHttpClient = createHttpClient(log = {})) =
+        PostsRepository(createPostsApi(client, server.url("/").toString()))
+
+    private fun response(code: Int = 200, body: String) =
+        MockResponse.Builder().code(code).body(body).build()
+</code></pre></div>
+<div class="code" data-src="/app/src/test/java/com/example/myapplication/course/p2/PostsRepositoryTest.kt#success"><div class="file">PostsRepositoryTest.kt — thành công</div><pre><code>
+@Test
+fun success_mapsDtoAndSendsExpectedRequest() = runBlocking {
+    server.enqueue(response(body = """[{"userId":1,"id":7,"title":"xin chào","body":"a\nb","extra":true}]"""))
+
+    val result = repository().latest() as NetworkResult.Success
+
+    assertEquals("Xin chào", result.data.single().title)
+    assertEquals("a b", result.data.single().excerpt)
+    val request = server.takeRequest()
+    assertEquals("/posts?_limit=8", request.target)
+    assertEquals("khoa-hoc-android", request.headers["X-Client"])
+}
+</code></pre></div>
+<div class="code" data-src="/app/src/test/java/com/example/myapplication/course/p2/PostsRepositoryTest.kt#errors"><div class="file">PostsRepositoryTest.kt — lỗi</div><pre><code>
+@Test
+fun http500_isHttpError() = runBlocking {
+    server.enqueue(response(code = 500, body = "boom"))
+
+    assertEquals(failure(NetworkError.Http(500)), repository().latest())
+}
+
+@Test
+fun wrongJson_isBadData() = runBlocking {
+    server.enqueue(response(body = """[{"id":"một"}]"""))
+
+    assertEquals(failure(NetworkError.BadData), repository().latest())
+}
+
+@Test
+fun droppedConnection_isNoConnection() = runBlocking {
+    server.enqueue(MockResponse.Builder().onRequestStart(SocketEffect.CloseSocket()).build())
+    val client = createHttpClient(log = {}).newBuilder().retryOnConnectionFailure(false).build()
+
+    assertEquals(failure(NetworkError.NoConnection), repository(client).latest())
+}
+
+@Test
+fun slowServer_isTimeout() = runBlocking {
+    server.enqueue(MockResponse.Builder().onResponseStart(SocketEffect.Stall).build())
+    val client = createHttpClient(log = {}).newBuilder().readTimeout(Duration.ofMillis(200)).build()
+
+    assertEquals(failure(NetworkError.Timeout), repository(client).latest())
+}
+
+private fun failure(error: NetworkError) = NetworkResult.Failure(error)
+</code></pre></div>
+<div class="code terminal"><div class="file">Terminal</div><pre><code>
+./gradlew :app:testDebugUnitTest --tests "com.example.myapplication.course.p2.PostsRepositoryTest"
+</code></pre></div>
+<p>Ta dùng <code>runBlocking</code> chứ không <code>runTest</code> vì đây là I/O thật: <code>runTest</code> chạy với đồng hồ ảo, còn timeout của OkHttp đếm giờ thật.</p></li>
+</ol>
+
+<h2>3. Chạy thử</h2>
+<div class="code terminal"><div class="file">Terminal</div><pre><code>
+./gradlew installDebug
+adb shell am start -n com.example.myapplication/.MainActivity --es demo 0206-posts
+</code></pre></div>
+<div class="phones">
+<figure class="phone-wrap"><div class="phone"><img src="../assets/img/0206-posts.png" alt="Danh sách năm bài viết có ảnh vuông, phía trên là các chip chọn kịch bản"></div><figcaption><b>Hình 7.</b> Dữ liệu và ảnh đều do server giả trả về.</figcaption></figure>
+<figure class="phone-wrap"><div class="phone"><video src="../assets/video/0206-posts.mp4" controls muted loop playsinline></video></div><figcaption><b>Hình 8.</b> Đổi kịch bản: lỗi 500, mất mạng, JSON hỏng, rồi quay lại thành công.</figcaption></figure>
+<figure class="phone-wrap"><div class="phone"><img src="../assets/img/0206-images.png" alt="Ba ô ảnh: đang tải, tải xong và lỗi"></div><figcaption><b>Hình 9.</b> Ba trạng thái của <code>AsyncImage</code> cạnh nhau.</figcaption></figure>
+</div>
+<p><b>Thí nghiệm 1:</b> bấm “JSON hỏng”. Status là 200 nhưng app vẫn báo lỗi: thành công ở tầng HTTP không có nghĩa là dữ liệu dùng được. Xem log bằng <code>adb logcat -s Lesson0206</code> để thấy từng request.</p>
+<p><b>Thí nghiệm 2:</b> bật “Dùng mạng thật” (cần emulator có internet). Tiêu đề trở thành chữ Latin giả của jsonplaceholder, ảnh là ảnh chụp từ picsum. Code gọi API không đổi một dòng. Muốn gặp đường lỗi thật: đóng hẳn app, bật chế độ máy bay, mở lại demo rồi mới bật công tắc (nếu đã bật công tắc trước đó, ViewModel vẫn giữ danh sách cũ). Thử xong nhớ tắt chế độ máy bay.</p>
+<p><b>Thí nghiệm 3:</b> trong <code>HttpSetup.kt</code>, đổi <code>ignoreUnknownKeys</code> thành <code>false</code> và chạy test <code>success_mapsDtoAndSendsExpectedRequest</code>. JSON trong test có trường <code>extra</code> nên test đỏ. Trả lại như cũ.</p>
+
+<h2>4. Lỗi thường gặp</h2>
+<details class="error"><summary>SecurityException: Permission denied (missing INTERNET permission?)</summary><p>Quên khai báo <code>INTERNET</code> trong manifest. Đây là quyền thường, không cần hỏi người dùng lúc chạy. Nếu thêm rồi vẫn lỗi, gỡ app và cài lại.</p></details>
+<details class="error"><summary>CLEARTEXT communication to … not permitted by network security policy</summary><p>Gọi <code>http://</code>. Dùng <code>https://</code>. Khi phát triển với server trên máy mình, cho phép riêng host đó bằng network security config trong bản debug, đừng bật cleartext cho cả app.</p></details>
+<details class="error"><summary>IllegalArgumentException: baseUrl must end in /</summary><p>Viết <code>"https://a.b/api/"</code>. Ngược lại, path trong <code>@GET</code> không nên bắt đầu bằng <code>/</code>: dấu đó khiến path tính từ gốc host và bỏ mất phần <code>api/</code>.</p></details>
+<details class="error"><summary>Encountered an unknown key / MissingFieldException</summary><p>Thông báo thật dạng <code>Field 'title' is required for type with serial name '…PostDto', but it was missing at path: $</code>. Bật <code>ignoreUnknownKeys</code>; trường có thể vắng thì nullable kèm mặc định. Trường đổi tên thì <code>@SerialName</code>.</p></details>
+<details class="error"><summary>Unable to create converter for class … (crash ở lần gọi đầu)</summary><p>Thường do quên <code>addConverterFactory</code>, quên <code>@Serializable</code>, hoặc quên plugin <code>kotlin-serialization</code> (khi đó annotation có mà không ai sinh code). Đọc dòng <code>Caused by</code> để biết cái nào.</p></details>
+<details class="error"><summary>Ảnh không hiện, không có lỗi nào</summary><p>Thiếu <code>coil-network-okhttp</code>, hoặc <code>AsyncImage</code> không có kích thước, hoặc không đặt <code>error</code> nên thất bại nhìn như trống. Thêm <code>error = …</code> và xem <code>onError</code> để đọc nguyên nhân.</p></details>
+<details class="error"><summary>Bật bản release thì app lỗi khi đọc JSON hoặc gọi API</summary><p>R8 có thể đổi hoặc bỏ class được dùng qua reflection. Các thư viện trong bài mang theo keep rule của chúng, nhưng luôn chạy thử bản release trước khi phát hành (<a href="../p3/08-security-r8.html">bài 3.8</a>).</p></details>
+
+<h2>5. Bài tập</h2>
+<div class="exercise"><div class="lv">Dễ</div><p>Thêm header <code>Accept-Language: vi</code> cho mọi request và test nó. <b>Kiểm tra:</b> test với MockWebServer đọc được header đó; bỏ interceptor thì đỏ.</p>
+<details><summary>Gợi ý</summary><p>Sửa <code>clientHeaderInterceptor</code>; dùng <code>server.takeRequest().headers</code>.</p></details>
+<details><summary>Lời giải</summary><div class="code"><pre><code>
+// trong clientHeaderInterceptor
+.header("Accept-Language", "vi")
+
+// trong test, sau khi gọi repository().latest()
+assertEquals("vi", server.takeRequest().headers["Accept-Language"])
+</code></pre></div></details></div>
+
+<div class="exercise"><div class="lv">Trung bình</div><p>Gọi <code>posts/{id}</code> khi người dùng bấm một bài, và hiện nội dung đầy đủ trong một <code>AlertDialog</code>, có trạng thái đang tải và lỗi. <b>Kiểm tra:</b> thêm vào server giả một nhánh cho <code>posts/3</code>; bấm bài 3 thấy hộp thoại, kịch bản “Mất mạng” thấy thông báo lỗi.</p>
+<details><summary>Gợi ý</summary><p>Server giả hiện trả cả danh sách cho mọi path API. Xem <code>url.pathSegments.size</code> để phân biệt.</p></details>
+<details><summary>Lời giải</summary><div class="code"><pre><code>
+// PostsRepository
+suspend fun detail(id: Int): NetworkResult&lt;Post&gt; = apiCall { api.post(id).toPost() }
+
+// FakeInterceptor, nhánh Scenario.OK
+if (url.pathSegments.size == 2) {
+    val id = url.pathSegments[1]
+    reply(200, "application/json",
+        """{"userId":1,"id":$id,"title":"bài $id","body":"Nội dung đầy đủ"}""".encodeToByteArray())
+} else {
+    reply(200, "application/json", FAKE_POSTS.encodeToByteArray())
+}
+</code></pre></div>
+<p>Trong ViewModel giữ thêm một <code>StateFlow&lt;DetailState?&gt;</code>, với <code>DetailState</code> là sealed interface ba nhánh Loading, Content(post), Error(message); <code>null</code> là không mở hộp thoại. Gán Loading, gọi <code>detail(id)</code>, rồi gán Content hoặc Error theo kết quả. <code>ListItem</code> nhận <code>Modifier.clickable</code>.</p></details></div>
+
+<div class="exercise"><div class="lv">Khó</div><p>Viết hàm <code>retryNetwork</code> tự thử lại tối đa ba lần, chờ 500 ms rồi 1000 ms, <i>chỉ</i> khi lỗi là mất mạng, timeout hoặc 5xx. 4xx không thử lại. Khác <code>retryIO</code> ở bài 2.2: ở đây lỗi đến dưới dạng giá trị <code>NetworkResult.Failure</code>, không phải exception. <b>Kiểm tra:</b> test bằng <code>runTest</code> với một block giả đếm số lần gọi (không cần server): 500, 500, thành công → 3 lần; 404 → 1 lần.</p>
+<details><summary>Gợi ý</summary><p>Hàm nhận <code>suspend () -&gt; NetworkResult&lt;T&gt;</code>. <code>delay</code> trong <code>runTest</code> được bỏ qua bằng đồng hồ ảo. Chỉ thử lại các request không làm thay đổi dữ liệu (<code>GET</code>): thử lại một <code>POST</code> có thể tạo hai đơn hàng.</p></details>
+<details><summary>Lời giải</summary><div class="code"><pre><code>
+suspend fun &lt;T&gt; retryNetwork(
+    times: Int = 3,
+    block: suspend () -&gt; NetworkResult&lt;T&gt;,
+): NetworkResult&lt;T&gt; {
+    var wait = 500L
+    repeat(times - 1) {
+        val result = block()
+        val retry = result is NetworkResult.Failure && when (val e = result.error) {
+            is NetworkError.Http -&gt; e.code &gt;= 500
+            NetworkError.NoConnection, NetworkError.Timeout -&gt; true
+            NetworkError.BadData -&gt; false
+        }
+        if (!retry) return result
+        delay(wait)
+        wait *= 2
+    }
+    return block()
+}
+</code></pre></div></details></div>
+
+<h2>6. Tự kiểm tra</h2>
+<ul class="checklist">
+<li><label><input type="checkbox"> Tôi phân biệt được lỗi 4xx, 5xx và lỗi không tới được server.</label></li>
+<li><label><input type="checkbox"> Tôi khai báo được một endpoint có path và query.</label></li>
+<li><label><input type="checkbox"> Tôi giải thích được vì sao tách DTO khỏi model.</label></li>
+<li><label><input type="checkbox"> Tôi viết được interceptor và chọn timeout có lý do.</label></li>
+<li><label><input type="checkbox"> Tôi không để <code>catch</code> nuốt <code>CancellationException</code>.</label></li>
+<li><label><input type="checkbox"> Tôi hiển thị được ảnh có placeholder và error.</label></li>
+<li><label><input type="checkbox"> Tôi test được tầng mạng bằng MockWebServer.</label></li>
+</ul>
+
+<div class="pager" id="pager"></div>
+</main>
+<script src="../assets/course.js"></script>
+</body>
+</html>

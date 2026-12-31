@@ -1,0 +1,491 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bài 0.2 · Cấu trúc project &amp; Gradle — Khóa học Android</title>
+<link rel="stylesheet" href="../assets/style.css">
+<style>
+  /* SVG đổi màu theo nền sáng/tối */
+  figure.diagram svg text { fill: var(--text); }
+  figure.diagram .mono { font-family: var(--mono); white-space: pre; }
+  figure.diagram .g { fill: var(--accent-soft); stroke: var(--accent); stroke-width: 2; }
+  figure.diagram .b { fill: var(--info-soft); stroke: var(--info); stroke-width: 2; }
+  figure.diagram .w { fill: var(--warn-soft); stroke: var(--warn); stroke-width: 2; }
+  figure.diagram .bad { fill: var(--bad-soft); stroke: var(--bad); stroke-width: 2; }
+  figure.diagram .s { fill: var(--surface); stroke: var(--muted); stroke-width: 1.5; }
+  figure.diagram .ln { stroke: var(--muted); stroke-width: 2; }
+  figure.diagram .head { fill: var(--muted); }
+</style>
+</head>
+<body data-root="../" data-lesson="0002">
+<nav class="sidebar" id="sidebar"></nav>
+<main>
+  <div class="breadcrumb">Phần 0 · Chuẩn bị › Bài 2</div>
+  <h1>Cấu trúc project &amp; Gradle</h1>
+  <p class="lead">Biết file nào làm gì, Gradle chạy theo trình tự nào, và code Kotlin của bạn biến thành app cài được ra sao.</p>
+  <div class="meta"><span class="tag">Chuẩn bị</span><span class="tag">⏱ 90 phút</span></div>
+
+  <div class="goals">
+    <h3>🎯 Sau bài này bạn sẽ</h3>
+    <ul>
+      <li>Tìm đúng file khi cần sửa code, ảnh, chữ, quyền hay thư viện.</li>
+      <li>Đọc hiểu các file Gradle thật của dự án: version catalog, plugin, KSP và cú pháp AGP 9.</li>
+      <li>Giải thích được source set, Manifest được trộn (merge) thế nào, và vì sao R8 cần keep rules.</li>
+      <li>Phân biệt <code>minSdk</code>, <code>targetSdk</code>, <code>compileSdk</code> và các build variant.</li>
+      <li>Hiểu configuration cache, build cache và dùng thành thạo các lệnh Gradle thường gặp.</li>
+    </ul>
+  </div>
+
+  <h2>1. Khái niệm</h2>
+
+  <h3>Vấn đề: build một app không chỉ là biên dịch</h3>
+  <p>Ở bài 0.1 bạn bấm Run và app hiện lên. Đằng sau đó là hàng chục công việc: tải thư viện đúng phiên bản, biên dịch Kotlin, sinh code, gộp các file khai báo từ thư viện, nén tài nguyên, đóng gói, ký. Nếu làm bằng tay, mỗi người trong nhóm sẽ làm một kiểu, và "trên máy tôi chạy được" trở thành câu cửa miệng. <b>Gradle</b> giải quyết điều đó: toàn bộ cách build được <i>viết ra thành file</i>, nằm cùng mã nguồn, ai lấy về cũng làm y hệt.</p>
+  <p>Hình dung project giống một <b>tòa nhà</b>. <b>Module</b> (khối mã được build riêng, có file cấu hình riêng) là từng tầng. Dự án này chỉ có một tầng tên <code>:app</code>. Gradle là đội thi công, còn các file <code>*.gradle.kts</code> là bản vẽ, viết bằng Kotlin (đuôi <code>.kts</code> nghĩa là Kotlin script). Phép so sánh dừng ở đây: khác với bản vẽ tĩnh, file <code>.kts</code> là <i>chương trình thật</i>, được chạy mỗi lần Gradle cần hiểu cách build.</p>
+
+  <figure class="diagram">
+    <svg viewBox="0 0 640 450" width="640" role="img" aria-label="Cây thư mục của dự án">
+      <g class="mono" font-size="13">
+        <text x="20" y="25">demo1/</text>
+        <text x="40" y="50">settings.gradle.kts</text>
+        <text x="40" y="74">build.gradle.kts</text>
+        <text x="40" y="98">gradle.properties</text>
+        <text x="40" y="122">gradlew, gradlew.bat</text>
+        <text x="40" y="146">gradle/</text>
+        <text x="62" y="170">libs.versions.toml</text>
+        <text x="62" y="194">wrapper/</text>
+        <text x="40" y="218">app/</text>
+        <text x="62" y="242">build.gradle.kts</text>
+        <text x="62" y="266">src/main/</text>
+        <text x="84" y="290">AndroidManifest.xml</text>
+        <text x="84" y="314">java/com/example/myapplication/</text>
+        <text x="84" y="338">res/</text>
+        <text x="84" y="362">keepRules/</text>
+        <text x="62" y="386">src/test/</text>
+        <text x="62" y="410">src/androidTest/</text>
+        <text x="62" y="434">build/</text>
+      </g>
+      <g font-size="13">
+        <text x="360" y="50">Có những module nào, tải thư viện ở đâu</text>
+        <text x="360" y="74">Khai báo plugin cho toàn dự án</text>
+        <text x="360" y="98">Cài đặt cho Gradle</text>
+        <text x="360" y="122">Gradle Wrapper: chạy đúng phiên bản Gradle</text>
+        <text x="360" y="170">Version catalog: danh mục thư viện</text>
+        <text x="360" y="242">Cấu hình build của app</text>
+        <text x="360" y="290">"Chứng minh thư" của app</text>
+        <text x="360" y="314">Code Kotlin</text>
+        <text x="360" y="338">Tài nguyên: chữ, màu, icon, theme</text>
+        <text x="360" y="362">Luật giữ code cho R8</text>
+        <text x="360" y="386">Test chạy trên máy tính (JVM)</text>
+        <text x="360" y="410">Test chạy trên thiết bị</text>
+        <text x="360" y="434">Kết quả build, xóa được, đừng sửa tay</text>
+      </g>
+    </svg>
+    <figcaption><b>Hình 1.</b> Bản đồ dự án. Thư mục tên <code>java/</code> nhưng chứa file Kotlin (tên giữ lại từ thời Java).</figcaption>
+  </figure>
+
+  <h3>Cơ chế: ba giai đoạn của một lần build</h3>
+  <p>Khi gõ <code>./gradlew assembleDebug</code>, Gradle đi qua ba giai đoạn:</p>
+  <ol>
+    <li><b>Initialization</b> (khởi tạo): đọc <code>settings.gradle.kts</code> để biết dự án gồm module nào và lấy plugin từ đâu.</li>
+    <li><b>Configuration</b> (cấu hình): chạy các file <code>build.gradle.kts</code>. Chưa biên dịch gì cả; bước này chỉ <i>dựng ra danh sách task</i> và quan hệ phụ thuộc giữa chúng.</li>
+    <li><b>Execution</b> (thực thi): chạy đúng những task cần cho lệnh bạn gõ, theo thứ tự phụ thuộc.</li>
+  </ol>
+  <p>Một <b>task</b> là một đầu việc nhỏ, ví dụ <code>compileDebugKotlin</code>. Mỗi task khai đầu vào và đầu ra. Nhờ đó Gradle tối ưu được hai chỗ. Nếu đầu vào không đổi so với lần trước, task được đánh dấu <code>UP-TO-DATE</code> và bỏ qua. Nếu đầu ra cho đúng đầu vào đó đã từng được lưu trong <b>build cache</b>, task lấy lại từ cache (<code>FROM-CACHE</code>), kể cả sau khi bạn <code>clean</code>. Còn <b>configuration cache</b> lưu luôn kết quả giai đoạn cấu hình, để lần sau khỏi phải chạy lại các file <code>.kts</code>.</p>
+  <figure class="diagram">
+    <svg viewBox="0 0 660 230" width="660" role="img" aria-label="Ba giai đoạn build và hai loại cache">
+      <defs><marker id="g1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path class="head" d="M0,0 L10,5 L0,10 z"/></marker></defs>
+      <rect class="b" x="10" y="40" width="180" height="62" rx="8"/><text x="100" y="66" text-anchor="middle" font-weight="700">Initialization</text><text x="100" y="88" text-anchor="middle" font-size="12">settings.gradle.kts</text>
+      <rect class="b" x="240" y="40" width="180" height="62" rx="8"/><text x="330" y="66" text-anchor="middle" font-weight="700">Configuration</text><text x="330" y="88" text-anchor="middle" font-size="12">chạy *.gradle.kts, dựng task</text>
+      <rect class="g" x="470" y="40" width="180" height="62" rx="8"/><text x="560" y="66" text-anchor="middle" font-weight="700">Execution</text><text x="560" y="88" text-anchor="middle" font-size="12">chạy task cần thiết</text>
+      <line class="ln" x1="190" y1="71" x2="238" y2="71" marker-end="url(#g1)"/><line class="ln" x1="420" y1="71" x2="468" y2="71" marker-end="url(#g1)"/>
+      <rect class="w" x="200" y="150" width="240" height="56" rx="8"/><text x="320" y="174" text-anchor="middle" font-weight="700">Configuration cache</text><text x="320" y="194" text-anchor="middle" font-size="12">nhớ danh sách task đã dựng</text>
+      <rect class="w" x="470" y="150" width="180" height="56" rx="8"/><text x="560" y="174" text-anchor="middle" font-weight="700">Build cache</text><text x="560" y="194" text-anchor="middle" font-size="12">nhớ đầu ra của task</text>
+      <line class="ln" x1="320" y1="150" x2="325" y2="104" marker-end="url(#g1)"/><line class="ln" x1="560" y1="150" x2="560" y2="104" marker-end="url(#g1)"/>
+    </svg>
+    <figcaption><b>Hình 2.</b> Mỗi loại cache cắt bớt một giai đoạn khác nhau.</figcaption>
+  </figure>
+
+  <h3>Ranh giới: khi nào đừng đụng vào Gradle</h3>
+  <p>Đa số công việc hằng ngày chỉ cần sửa hai chỗ: thêm dòng vào <code>libs.versions.toml</code> và <code>dependencies</code>, hoặc đổi vài giá trị trong <code>android { }</code>. Đừng chép lại toàn bộ file cấu hình từ một bài viết trên mạng: cú pháp AGP đổi theo phiên bản, đoạn mã cũ thường gây lỗi khó đọc. Nâng phiên bản công cụ (AGP, Kotlin, Gradle) là một việc riêng, làm một mình một commit, vì chúng ràng buộc nhau.</p>
+
+  <h2>2. Thực hành từng bước</h2>
+  <p>Mở lần lượt từng file trong Android Studio. Mẹo: ở panel Project, đổi kiểu xem từ <b>Android</b> sang <b>Project</b> để thấy đúng cấu trúc trên ổ đĩa.</p>
+  <ol class="steps">
+    <li><b><code>settings.gradle.kts</code>: danh sách tầng và nơi mua vật liệu.</b>
+      <div class="code"><div class="file">settings.gradle.kts (rút gọn)</div><pre><code>
+pluginManagement {
+    repositories {
+        google()
+        mavenCentral()
+        gradlePluginPortal()
+    }
+}
+plugins {
+    id("org.gradle.toolchains.foojay-resolver-convention") version "1.0.0"
+}
+dependencyResolutionManagement {
+    repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
+    repositories {
+        google()        // thư viện Android, AndroidX
+        mavenCentral()  // thư viện Java/Kotlin nói chung
+    }
+}
+rootProject.name = "My Application"
+include(":app")
+      </code></pre></div>
+      <p>Có hai khối kho riêng: <code>pluginManagement</code> nói nơi tải <i>plugin của build</i>, <code>dependencyResolutionManagement</code> nói nơi tải <i>thư viện của app</i>. <code>FAIL_ON_PROJECT_REPOS</code> cấm module tự khai báo kho riêng, để mọi thư viện đến từ nguồn kiểm soát được. Plugin <code>foojay</code> giúp Gradle tự tải JDK đúng bản khi máy thiếu. <code>include(":app")</code> là lý do tên lệnh có dạng <code>:app:assembleDebug</code>: dấu <code>:</code> là đường dẫn tới module.</p>
+    </li>
+    <li><b><code>build.gradle.kts</code> ở gốc: khai plugin một lần.</b>
+      <div class="code"><div class="file">build.gradle.kts</div><pre><code>
+plugins {
+    alias(libs.plugins.android.application) apply false
+    alias(libs.plugins.kotlin.compose) apply false
+    alias(libs.plugins.kotlin.serialization) apply false
+    alias(libs.plugins.ksp) apply false
+    alias(libs.plugins.hilt) apply false
+}
+      </code></pre></div>
+      <p><b>Plugin</b> là "tay nghề" dạy thêm cho Gradle: thêm task mới và thêm khối cấu hình mới (khối <code>android { }</code> chỉ tồn tại vì có plugin Android). <code>apply false</code> nghĩa là "chốt phiên bản ở đây nhưng chưa dùng"; module nào cần thì tự bật. Với AGP 9, hỗ trợ Kotlin đã tích hợp sẵn (built-in Kotlin) nên không còn plugin <code>org.jetbrains.kotlin.android</code> như trong các bài hướng dẫn cũ. Ba plugin còn lại: <code>compose</code> (trình biên dịch Compose, đi cùng phiên bản Kotlin), <code>serialization</code> (chuyển object thành JSON), <code>ksp</code> và <code>hilt</code> (sinh code, xem ngay dưới).</p>
+    </li>
+    <li><b>Version catalog <code>gradle/libs.versions.toml</code>.</b> Giống <b>thực đơn</b> của quán: giá (phiên bản) ghi một chỗ, mọi nơi gọi theo tên.
+      <p>Vấn đề nó giải quyết: nếu mỗi module tự viết <code>"androidx.navigation:navigation-compose:2.10.2"</code>, nâng phiên bản phải sửa nhiều chỗ, dễ sót, và hai module có thể lệch nhau. File <b>TOML</b> (định dạng cấu hình gồm các mục <code>[tên]</code> và cặp <code>khóa = giá trị</code>) có ba mục chính:</p>
+      <div class="code"><div class="file">gradle/libs.versions.toml (trích)</div><pre><code class="no-hl">
+[versions]
+agp = "9.5.3"
+kotlin = "2.5.0"
+composeBom = "2026.02.01"
+navigationCompose = "2.10.2"
+
+[libraries]
+androidx-compose-bom = { group = "androidx.compose", name = "compose-bom", version.ref = "composeBom" }
+androidx-compose-material3 = { group = "androidx.compose.material3", name = "material3" }
+androidx-navigation-compose = { group = "androidx.navigation", name = "navigation-compose", version.ref = "navigationCompose" }
+
+[plugins]
+android-application = { id = "com.android.application", version.ref = "agp" }
+kotlin-compose = { id = "org.jetbrains.kotlin.plugin.compose", version.ref = "kotlin" }
+      </code></pre></div>
+      <figure class="diagram">
+        <svg viewBox="0 0 640 130" width="640" role="img" aria-label="Cách tên trong version catalog ánh xạ sang accessor Kotlin">
+          <defs><marker id="b1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path class="head" d="M0,0 L10,5 L0,10 z"/></marker></defs>
+          <rect class="w" x="10" y="35" width="270" height="50" rx="8"/><text x="145" y="65" text-anchor="middle" class="mono" font-size="12.5">androidx-navigation-compose</text>
+          <rect class="g" x="360" y="35" width="270" height="50" rx="8"/><text x="495" y="65" text-anchor="middle" class="mono" font-size="12.5">libs.androidx.navigation.compose</text>
+          <line class="ln" x1="280" y1="60" x2="358" y2="60" marker-end="url(#b1)"/>
+          <text x="145" y="110" text-anchor="middle" font-size="12">tên trong file .toml (dấu -)</text>
+          <text x="495" y="110" text-anchor="middle" font-size="12">gọi trong build.gradle.kts (dấu .)</text>
+        </svg>
+        <figcaption><b>Hình 3.</b> Dấu gạch ngang trong catalog biến thành dấu chấm trong code Kotlin.</figcaption>
+      </figure>
+      <p>Thư viện <code>material3</code> không ghi version: <b>Compose BOM</b> (Bill of Materials, "bảng kê" các phiên bản tương thích nhau) quyết định giúp. Bạn khai BOM một lần bằng <code>platform(...)</code>, các thư viện Compose khác để trống phiên bản. Muốn biết thực tế đang lấy bản nào, hãy hỏi Gradle:</p>
+      <div class="code terminal"><div class="file">Terminal</div><pre><code>
+./gradlew :app:dependencyInsight --configuration debugRuntimeClasspath \
+  --dependency androidx.compose.material3:material3
+      </code></pre></div>
+      <p>Kết quả thật trên dự án (rút gọn):</p>
+      <div class="code terminal"><div class="file">Terminal</div><pre><code>
+androidx.compose.material3:material3:1.4.0
+   Selection reasons:
+      - By constraint
+      - By conflict resolution: between versions 1.4.0 and 1.3.1
+...
+androidx.compose.material3:material3:1.4.0
+\--- androidx.compose:compose-bom:2026.02.01
+     \--- debugRuntimeClasspath
+      </code></pre></div>
+      <p>Đọc từ dưới lên: BOM yêu cầu 1.4.0; một thư viện khác đòi 1.3.1; Gradle chọn bản <i>cao hơn</i>. Đây là quy tắc mặc định, và là lý do thêm một thư viện có thể âm thầm nâng phiên bản thư viện khác.</p>
+    </li>
+    <li><b><code>app/build.gradle.kts</code>: trái tim cấu hình, theo cú pháp AGP 9.</b>
+      <div class="code"><div class="file">app/build.gradle.kts (trích)</div><pre><code>
+plugins {
+    alias(libs.plugins.android.application)
+    alias(libs.plugins.kotlin.compose)
+    alias(libs.plugins.kotlin.serialization)
+    alias(libs.plugins.ksp)
+    alias(libs.plugins.hilt)
+}
+
+android {
+    namespace = "com.example.myapplication"
+    compileSdk {
+        version = release(37) {
+            minorApiLevel = 2
+        }
+    }
+
+    defaultConfig {
+        applicationId = "com.example.myapplication"
+        minSdk = 35
+        targetSdk = 37
+        versionCode = 1
+        versionName = "1.0"
+    }
+
+    buildTypes {
+        release {
+            optimization {
+                enable = true
+                packageScope = setOf("androidx.**", "kotlin.**", "kotlinx.**")
+            }
+        }
+    }
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_11
+        targetCompatibility = JavaVersion.VERSION_11
+    }
+    buildFeatures {
+        compose = true
+    }
+}
+
+dependencies {
+    implementation(platform(libs.androidx.compose.bom))
+    implementation(libs.androidx.compose.material3)
+    implementation(libs.androidx.navigation.compose)
+    implementation(libs.hilt.android)
+    ksp(libs.hilt.compiler)
+    testImplementation(libs.junit)
+    debugImplementation(libs.androidx.compose.ui.tooling)
+}
+      </code></pre></div>
+      <ul>
+        <li><code>compileSdk { version = release(37) { minorApiLevel = 2 } }</code>: cú pháp khối của AGP 9, nghĩa là biên dịch với API 37.2. Trên mạng bạn sẽ thấy <code>compileSdk = 34</code> một dòng; đó là cách viết cũ.</li>
+        <li><code>namespace</code>: package của class <code>R</code> (bảng mã số của tài nguyên) do build sinh ra. <code>applicationId</code>: "số CCCD" của app trên thiết bị và trên Google Play; đổi nó là thành app khác.</li>
+        <li><code>versionCode</code>: số nguyên, mỗi lần phát hành phải tăng. <code>versionName</code>: chuỗi cho người dùng đọc.</li>
+        <li><code>optimization { }</code>: bật <b>R8</b> cho bản release (chi tiết ở dưới).</li>
+        <li><code>implementation</code> dùng cho mọi bản build; <code>testImplementation</code> chỉ cho unit test; <code>debugImplementation</code> chỉ cho bản debug; <code>ksp</code> là thư viện chạy <i>lúc build</i> để sinh code, không nằm trong app.</li>
+      </ul>
+    </li>
+    <li><b>KSP: code được sinh ra thay bạn.</b>
+      <p><b>KSP</b> (Kotlin Symbol Processing) là công cụ đọc code Kotlin của bạn, tìm các <b>annotation</b> (nhãn gắn bằng <code>@</code>), rồi viết thêm file mã nguồn trước khi biên dịch. Vấn đề nó giải quyết: những đoạn lặp đi lặp lại, dễ sai, như code nối các đối tượng với nhau (Hilt, bài 2.7) hay câu lệnh cơ sở dữ liệu (Room, bài 2.4). Ở dự án này, sau một lần build bạn có thể mở thư mục sinh ra và thấy:</p>
+      <div class="code terminal"><div class="file">app/build/generated/ksp/debug/java/ (một phần)</div><pre><code>
+com/example/myapplication/Hilt_MainActivity.java
+com/example/myapplication/MainActivity_GeneratedInjector.java
+com/example/myapplication/CourseApplication_GeneratedInjector.java
+      </code></pre></div>
+      <p>Các file này là <i>đầu ra</i> của build. Đừng sửa tay: build sau ghi đè. Khi Hilt hay Room báo lỗi, thông báo thường đến từ bước <code>kspDebugKotlin</code>, và nguyên nhân nằm ở code có annotation của bạn.</p>
+    </li>
+    <li><b>Ba con số SDK, chỗ người mới hay lẫn nhất.</b>
+      <figure class="diagram">
+        <svg viewBox="0 0 640 180" width="640" role="img" aria-label="Trục API level với minSdk 35, targetSdk 37 và compileSdk 37.2">
+          <line class="ln" x1="30" y1="90" x2="610" y2="90" stroke-width="3"/>
+          <circle class="bad" cx="110" cy="90" r="9"/><text x="110" y="118" text-anchor="middle">API 34</text><text x="110" y="62" text-anchor="middle" font-size="12">không cài được</text>
+          <circle class="g" cx="260" cy="90" r="11"/><text x="260" y="118" text-anchor="middle">API 35</text><text x="260" y="62" text-anchor="middle" font-weight="700">minSdk</text><text x="260" y="140" text-anchor="middle" font-size="12">thấp nhất cài được</text>
+          <circle class="s" cx="390" cy="90" r="9"/><text x="390" y="118" text-anchor="middle">API 36</text>
+          <circle class="b" cx="520" cy="90" r="11"/><text x="520" y="118" text-anchor="middle">API 37</text><text x="520" y="40" text-anchor="middle" font-weight="700">targetSdk 37</text><text x="520" y="62" text-anchor="middle" font-weight="700">compileSdk 37.2</text><text x="520" y="140" text-anchor="middle" font-size="12">đã kiểm thử / dùng để biên dịch</text>
+        </svg>
+        <figcaption><b>Hình 4.</b> Giá trị thật của dự án.</figcaption>
+      </figure>
+      <table>
+        <tr><th>Thuộc tính</th><th>Trả lời câu hỏi</th><th>Ảnh hưởng</th></tr>
+        <tr><td><code>minSdk</code></td><td>Máy cũ nhất nào được cài?</td><td>Càng thấp càng nhiều người dùng, nhưng phải xử lý việc thiếu API mới.</td></tr>
+        <tr><td><code>targetSdk</code></td><td>Tôi đã kiểm thử theo hành vi Android nào?</td><td>Android áp dụng quy tắc mới (quyền, chạy nền…) theo số này.</td></tr>
+        <tr><td><code>compileSdk</code></td><td>Lúc viết code tôi được gọi API tới đâu?</td><td>Chỉ tác động lúc build.</td></tr>
+      </table>
+      <p>Ví dụ: bạn gọi một hàm chỉ có từ API 36, trong khi <code>minSdk = 35</code>. Trình biên dịch chấp nhận (vì <code>compileSdk</code> biết hàm đó), nhưng trên máy API 35 app sẽ crash. Phải bọc bằng <code>if (Build.VERSION.SDK_INT &gt;= 36)</code>; công cụ <b>Lint</b> (soi lỗi tĩnh) cảnh báo chỗ này.</p>
+      <div class="callout warn"><span class="title">⚠️ Chú ý</span>App thực tế thường đặt <code>minSdk</code> thấp hơn nhiều để phủ nhiều máy. Dự án này để 35 vì máy của khóa học chỉ chạy được máy ảo API 35 (image API 37 bị crash, xem bài 0.1). Máy ảo 35 vẫn chạy được app dù <code>targetSdk = 37</code>.</div>
+    </li>
+    <li><b>Source set: nhiều "lớp" mã chồng lên nhau.</b>
+      <p><b>Source set</b> là một thư mục con của <code>src/</code> gồm code, tài nguyên, Manifest cho một mục đích. <code>main</code> có mặt trong mọi bản build. <code>debug</code> và <code>release</code> (tự tạo khi cần) chỉ có trong biến thể tương ứng. <code>test</code> chạy trên JVM của máy tính, <code>androidTest</code> chạy trên thiết bị. Khi build, Gradle gộp <code>main</code> với source set của biến thể đang build.</p>
+      <figure class="diagram">
+        <svg viewBox="0 0 640 210" width="640" role="img" aria-label="Source set main được gộp với source set của biến thể">
+          <defs><marker id="s1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path class="head" d="M0,0 L10,5 L0,10 z"/></marker></defs>
+          <rect class="g" x="20" y="20" width="170" height="50" rx="8"/><text x="105" y="50" text-anchor="middle" class="mono">src/main</text>
+          <rect class="b" x="20" y="90" width="170" height="50" rx="8"/><text x="105" y="120" text-anchor="middle" class="mono">src/debug</text>
+          <rect class="w" x="20" y="150" width="170" height="50" rx="8"/><text x="105" y="180" text-anchor="middle" class="mono">src/release</text>
+          <rect class="s" x="400" y="40" width="220" height="56" rx="8"/><text x="510" y="64" text-anchor="middle" font-weight="700">APK debug</text><text x="510" y="86" text-anchor="middle" font-size="12">main + debug</text>
+          <rect class="s" x="400" y="130" width="220" height="56" rx="8"/><text x="510" y="154" text-anchor="middle" font-weight="700">APK release</text><text x="510" y="176" text-anchor="middle" font-size="12">main + release</text>
+          <line class="ln" x1="190" y1="45" x2="398" y2="62" marker-end="url(#s1)"/><line class="ln" x1="190" y1="115" x2="398" y2="80" marker-end="url(#s1)"/>
+          <line class="ln" x1="190" y1="55" x2="398" y2="146" marker-end="url(#s1)"/><line class="ln" x1="190" y1="175" x2="398" y2="164" marker-end="url(#s1)"/>
+        </svg>
+        <figcaption><b>Hình 5.</b> <code>main</code> là phần chung; source set của biến thể thêm hoặc ghi đè lên nó.</figcaption>
+      </figure>
+      <p>Nhờ vậy bạn có thể đặt công cụ chỉ dành cho phát triển vào <code>src/debug</code> mà chắc chắn nó không lọt vào bản phát hành.</p>
+    </li>
+    <li><b><code>AndroidManifest.xml</code>: tờ khai với hệ điều hành.</b>
+      <p>Hệ điều hành đọc Manifest <i>trước khi</i> chạy dòng code nào của bạn, để biết app có những màn hình gì, cần quyền gì, mở cái nào đầu tiên. Không khai ở đây thì với Android, thứ đó không tồn tại.</p>
+      <div class="code"><div class="file">app/src/main/AndroidManifest.xml (rút gọn)</div><pre><code class="no-hl">
+&lt;application
+    android:name=".CourseApplication"
+    android:icon="@mipmap/ic_launcher"
+    android:label="@string/app_name"
+    android:theme="@style/Theme.MyApplication"&gt;
+    &lt;activity
+        android:name=".MainActivity"
+        android:exported="true"&gt;
+        &lt;intent-filter&gt;
+            &lt;action android:name="android.intent.action.MAIN" /&gt;
+            &lt;category android:name="android.intent.category.LAUNCHER" /&gt;
+        &lt;/intent-filter&gt;
+    &lt;/activity&gt;
+&lt;/application&gt;
+      </code></pre></div>
+      <p><b>Activity</b> là một "cửa sổ" của app (bài 1.3). Cặp <code>MAIN</code> + <code>LAUNCHER</code> nghĩa là "đây là cửa chính, hãy đặt icon ngoài màn hình". <code>exported="true"</code> cho phép bên ngoài (launcher) mở Activity này. <code>android:name</code> trên <code>application</code> chỉ class được tạo đầu tiên, khi tiến trình app khởi động.</p>
+      <p><b>Manifest merging:</b> thư viện cũng có Manifest riêng, và build trộn tất cả lại. Dự án này tự khai báo hai quyền (<code>INTERNET</code> và <code>POST_NOTIFICATIONS</code>), nhưng Manifest sau khi trộn còn có thêm:</p>
+      <div class="code terminal"><div class="file">app/build/intermediates/merged_manifests/debug/… (trích)</div><pre><code>
+&lt;uses-permission android:name="android.permission.WAKE_LOCK" /&gt;
+&lt;uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" /&gt;
+&lt;uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" /&gt;
+&lt;uses-permission android:name="android.permission.FOREGROUND_SERVICE" /&gt;
+      </code></pre></div>
+      <p>Muốn biết quyền từ đâu ra, mở file báo cáo trộn <code>app/build/outputs/logs/manifest-merger-debug-report.txt</code>. Trên dự án này, cả bốn quyền trên đến từ <code>androidx.work:work-runtime</code>. Báo cáo cũng cho thấy <code>INTERNET</code> được khai báo ở hai nơi (Manifest của app và OkHttp) rồi gộp thành một dòng. Trong Studio, tab <b>Merged Manifest</b> ở dưới file Manifest cho cùng thông tin. Hãy kiểm tra trước khi phát hành: người dùng thấy các quyền này.</p>
+    </li>
+    <li><b><code>res/</code>: tài nguyên tách khỏi code.</b> <code>values/strings.xml</code> (chữ), <code>colors.xml</code>, <code>themes.xml</code>, <code>mipmap-*</code> (icon theo mật độ màn hình), <code>drawable/</code> (hình vẽ), <code>xml/</code> (cấu hình sao lưu).
+      <div class="code"><div class="file">res/values/strings.xml</div><pre><code class="no-hl">
+&lt;resources&gt;
+    &lt;string name="app_name"&gt;My Application&lt;/string&gt;
+&lt;/resources&gt;
+      </code></pre></div>
+      <p>Tách ra như vậy để Android tự chọn bản phù hợp: thêm <code>values-vi/strings.xml</code> là app có tiếng Việt mà không sửa dòng code nào. Code tham chiếu tài nguyên qua class sinh ra <code>R</code>, ví dụ <code>R.string.app_name</code>, nên gõ sai tên sẽ lỗi ngay lúc biên dịch.</p>
+    </li>
+    <li><b><code>gradle.properties</code>: tăng tốc build.</b>
+      <div class="code"><div class="file">gradle.properties (trích)</div><pre><code class="no-hl">
+org.gradle.jvmargs=-Xmx2048m -XX:+UseParallelGC -Dfile.encoding=UTF-8
+org.gradle.parallel=true
+org.gradle.configuration-cache=true
+org.gradle.caching=true
+      </code></pre></div>
+      <p>Lần lượt: cho Gradle daemon tối đa 2 GB RAM; chạy song song các phần độc lập; bật configuration cache; bật build cache. Cái giá của configuration cache: script build không được đọc trạng thái "bí mật" của máy lúc chạy task; muốn đọc file hay biến môi trường phải đi qua <code>providers</code> để Gradle biết khi nào cần chạy lại cấu hình (bạn sẽ thấy ở bài 0.4).</p>
+    </li>
+  </ol>
+
+  <h3>Từ file Kotlin đến app: build pipeline</h3>
+  <figure class="diagram">
+    <svg viewBox="0 0 660 300" width="660" role="img" aria-label="Quy trình build: Kotlin sang class, dex, đóng gói APK, ký và cài">
+      <defs><marker id="c1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path class="head" d="M0,0 L10,5 L0,10 z"/></marker></defs>
+      <rect class="g" x="10" y="20" width="130" height="56" rx="8"/><text x="75" y="44" text-anchor="middle" font-weight="700">*.kt</text><text x="75" y="64" text-anchor="middle" font-size="12">+ code do KSP sinh</text>
+      <rect class="b" x="185" y="20" width="130" height="56" rx="8"/><text x="250" y="44" text-anchor="middle" font-weight="700">kotlinc</text><text x="250" y="64" text-anchor="middle" font-size="12">+ Compose plugin</text>
+      <rect class="s" x="360" y="20" width="110" height="56" rx="8"/><text x="415" y="44" text-anchor="middle" font-weight="700">.class</text><text x="415" y="64" text-anchor="middle" font-size="12">bytecode JVM</text>
+      <rect class="b" x="515" y="20" width="135" height="56" rx="8"/><text x="582" y="44" text-anchor="middle" font-weight="700">D8 / R8</text><text x="582" y="64" text-anchor="middle" font-size="12">→ .dex</text>
+      <line class="ln" x1="140" y1="48" x2="183" y2="48" marker-end="url(#c1)"/><line class="ln" x1="315" y1="48" x2="358" y2="48" marker-end="url(#c1)"/><line class="ln" x1="470" y1="48" x2="513" y2="48" marker-end="url(#c1)"/>
+      <rect class="w" x="10" y="130" width="130" height="56" rx="8"/><text x="75" y="154" text-anchor="middle" font-weight="700">res + Manifest</text><text x="75" y="174" text-anchor="middle" font-size="12">+ của thư viện</text>
+      <rect class="b" x="185" y="130" width="130" height="56" rx="8"/><text x="250" y="154" text-anchor="middle" font-weight="700">AAPT2</text><text x="250" y="174" text-anchor="middle" font-size="12">nén tài nguyên, sinh R</text>
+      <line class="ln" x1="140" y1="158" x2="183" y2="158" marker-end="url(#c1)"/>
+      <line class="ln" x1="250" y1="130" x2="250" y2="78" marker-end="url(#c1)"/>
+      <rect class="g" x="430" y="130" width="160" height="56" rx="8"/><text x="510" y="154" text-anchor="middle" font-weight="700">Đóng gói + ký</text><text x="510" y="174" text-anchor="middle" font-size="12">app-debug.apk</text>
+      <line class="ln" x1="315" y1="158" x2="428" y2="158" marker-end="url(#c1)"/>
+      <line class="ln" x1="575" y1="76" x2="535" y2="128" marker-end="url(#c1)"/>
+      <rect class="s" x="430" y="230" width="160" height="56" rx="8"/><text x="510" y="254" text-anchor="middle" font-weight="700">Thiết bị (ART)</text><text x="510" y="274" text-anchor="middle" font-size="12">chạy file dex</text>
+      <line class="ln" x1="510" y1="186" x2="510" y2="228" marker-end="url(#c1)"/><text x="520" y="212" font-size="12">adb install</text>
+    </svg>
+    <figcaption><b>Hình 6.</b> <b>DEX</b> là định dạng bytecode riêng của Android; <b>ART</b> là bộ máy chạy nó trên thiết bị.</figcaption>
+  </figure>
+
+  <h3>R8 và keep rules</h3>
+  <p>App mang theo cả thư viện, mà bạn chỉ dùng một phần nhỏ. <b>R8</b> là công cụ thu gọn: bỏ code không ai gọi, rút ngắn tên class và hàm, tối ưu lệnh, và bỏ tài nguyên không dùng. Đây là chuyện của bản release. Trên dự án này, APK debug nặng khoảng 75 MB, còn APK release đã qua R8 chưa tới 10 MB (con số sẽ đổi khi dự án lớn lên).</p>
+  <p>R8 suy luận "ai gọi ai" bằng cách đọc code. Nó không thấy được những lời gọi bằng <b>reflection</b> (tìm class hay hàm theo tên lúc đang chạy) hay lời gọi từ JavaScript trong WebView. Khi đó nó có thể xóa hoặc đổi tên đúng thứ bạn cần, và bản release crash trong khi bản debug chạy tốt. <b>Keep rules</b> là các dòng nói với R8 "đừng đụng vào cái này". Với DSL <code>optimization { }</code> của AGP 9, chúng nằm trong <code>app/src/main/keepRules/</code> và file phải có đuôi <code>.keep</code> (dự án có sẵn <code>rules.keep</code>). Trong các bài viết cũ, bạn thấy <code>proguard-rules.pro</code>; đó là cách của DSL cũ. <code>packageScope</code> là tính năng còn thử nghiệm, giới hạn phạm vi tối ưu: ở đây chỉ <code>androidx</code>, <code>kotlin</code> và <code>kotlinx</code>; code của bạn chưa bị tối ưu. Bài 3.8 đi sâu hơn.</p>
+
+  <h3>Build variant</h3>
+  <p><b>Build variant</b> là một "phiên bản đóng gói" của cùng một mã nguồn. Mặc định có hai <b>build type</b>:</p>
+  <div class="compare">
+    <div class="good-side"><div class="label">🛠 debug: dùng khi phát triển</div><p>Gắn debugger được, ký sẵn bằng khóa debug, không chạy R8 tối ưu nên build nhanh.</p></div>
+    <div class="good-side"><div class="label">🚀 release: bản giao cho người dùng</div><p>R8 tối ưu theo cấu hình, không debug được. Phải ký bằng khóa của bạn; dự án chưa cấu hình ký nên chỉ ra <code>app-release-unsigned.apk</code>.</p></div>
+  </div>
+  <p>Thêm <b>product flavor</b> (biến thể sản phẩm, ví dụ bản dev và bản prod) thì mỗi flavor nhân với mỗi build type thành một variant. Bài tập Khó cuối bài cho bạn tự làm.</p>
+
+  <h2>3. Chạy thử</h2>
+  <p>Đứng ở thư mục gốc dự án:</p>
+  <div class="code terminal"><div class="file">Terminal</div><pre><code>
+export JAVA_HOME=$(/usr/libexec/java_home -v 17)
+./gradlew assembleDebug       # tạo APK
+ls app/build/outputs/apk/debug/
+./gradlew installDebug        # build + cài lên máy ảo đang chạy
+  </code></pre></div>
+  <p><b>Thử nghiệm cache:</b> chạy <code>./gradlew assembleDebug</code> hai lần liên tiếp. Lần thứ hai trên máy khóa học kết thúc như sau:</p>
+  <div class="code terminal"><div class="file">Terminal</div><pre><code>
+BUILD SUCCESSFUL in 3s
+41 actionable tasks: 41 up-to-date
+Configuration cache entry reused.
+  </code></pre></div>
+  <p>Tất cả 41 task đều <code>up-to-date</code> (không chạy lại) và giai đoạn cấu hình được dùng lại. Bây giờ chạy <code>./gradlew clean</code> rồi <code>assembleDebug</code>: thư mục <code>build/</code> đã bị xóa nhưng nhiều task hiện <code>FROM-CACHE</code> (như <code>:app:javaPreCompileDebug FROM-CACHE</code>) nhờ build cache. Thời gian và số task trên máy bạn sẽ khác.</p>
+  <table>
+    <tr><th>Lệnh</th><th>Làm gì</th></tr>
+    <tr><td><code>./gradlew tasks</code></td><td>Liệt kê các task có sẵn</td></tr>
+    <tr><td><code>./gradlew assembleDebug</code></td><td>Build APK debug</td></tr>
+    <tr><td><code>./gradlew installDebug</code></td><td>Build và cài lên thiết bị</td></tr>
+    <tr><td><code>./gradlew test</code></td><td>Chạy unit test trên JVM</td></tr>
+    <tr><td><code>./gradlew connectedAndroidTest</code></td><td>Chạy test trên thiết bị</td></tr>
+    <tr><td><code>./gradlew lint</code></td><td>Soi lỗi tiềm ẩn trong code và tài nguyên</td></tr>
+    <tr><td><code>./gradlew clean</code></td><td>Xóa thư mục <code>build/</code></td></tr>
+    <tr><td><code>./gradlew :app:dependencies --configuration debugRuntimeClasspath</code></td><td>Xem cả cây thư viện</td></tr>
+  </table>
+  <div class="callout tip"><span class="title">✅ Mẹo</span>Luôn dùng <code>./gradlew</code> (Wrapper), đừng dùng Gradle cài riêng trên máy. Wrapper tải đúng Gradle 9.6.0 mà dự án cần, ai build cũng ra kết quả như nhau.</div>
+
+  <h2>4. Lỗi thường gặp</h2>
+  <details class="error"><summary><code>Unresolved reference 'composee'</code> trong file <code>build.gradle.kts</code></summary><p>Tên gọi không khớp catalog. Gradle chỉ rõ dòng và cột:</p>
+    <div class="code terminal"><pre><code>
+* What went wrong:
+Script compilation error:
+
+  Line 55:     implementation(libs.androidx.navigation.composee)
+                                                       ^ Unresolved reference 'composee'.
+    </code></pre></div>
+    <p>So tên trong <code>[libraries]</code>, nhớ đổi dấu <code>-</code> thành <code>.</code>, rồi Sync lại.</p></details>
+  <details class="error"><summary><code>Could not find androidx.navigation:navigation-compose:2.99.0</code></summary><p>Version không tồn tại (hoặc thiếu kho <code>google()</code>/<code>mavenCentral()</code>, hoặc mất mạng). Thông báo còn liệt kê các địa chỉ đã tìm:</p>
+    <div class="code terminal"><pre><code>
+> Could not find androidx.navigation:navigation-compose:2.99.0.
+  Searched in the following locations:
+    - https://dl.google.com/dl/android/maven2/androidx/navigation/navigation-compose/2.99.0/navigation-compose-2.99.0.pom
+    - https://repo.maven.apache.org/maven2/androidx/navigation/navigation-compose/2.99.0/navigation-compose-2.99.0.pom
+    </code></pre></div>
+    <p>Sửa số phiên bản trong <code>[versions]</code>. Kiểm tra bản mới nhất ở trang ghi chú phát hành của thư viện.</p></details>
+  <details class="error"><summary>Chép cấu hình cũ trên mạng thì báo lỗi (<code>compileSdk 34</code>, <code>isMinifyEnabled</code>, plugin <code>kotlin.android</code>)</summary><p>Nhiều bài viết dùng cú pháp AGP cũ hoặc Groovy (file <code>build.gradle</code> không có đuôi <code>.kts</code>). Dự án này dùng AGP 9 và Kotlin DSL: theo đúng cách viết trong file hiện có.</p></details>
+  <details class="error"><summary>Bản debug chạy tốt, bản release crash với <code>ClassNotFoundException</code> hoặc <code>NoSuchMethodException</code></summary><p>Thường do R8 xóa hoặc đổi tên thứ được gọi bằng reflection. Thêm keep rule đúng class vào <code>app/src/main/keepRules/*.keep</code>. File <code>mapping.txt</code> trong <code>app/build/outputs/mapping/release/</code> giúp dịch ngược tên đã rút gọn trong stack trace.</p></details>
+  <details class="error"><summary><code>Permission denied: ./gradlew</code></summary><p>File mất quyền chạy (hay gặp khi giải nén hoặc chép qua Windows): <code>chmod +x gradlew</code>.</p></details>
+  <details class="error"><summary>Build "kỳ lạ" sau khi đổi nhiều thứ</summary><p>Thử <code>./gradlew clean assembleDebug --no-build-cache --no-configuration-cache</code> để loại trừ cache. Nếu vẫn lỗi thì đọc dòng lỗi <i>đầu tiên</i> có chữ <code>e:</code> hoặc đoạn <code>What went wrong</code>; đó mới là gốc, các dòng sau thường chỉ là hệ quả.</p></details>
+
+  <h2>5. Bài tập</h2>
+  <p>Làm xong mỗi bài hãy hoàn tác thay đổi, để các bài sau vẫn khớp với hướng dẫn.</p>
+  <div class="exercise"><div class="lv">Dễ</div><p>Đổi tên app hiển thị dưới icon thành "Học Android".</p>
+    <details><summary>Gợi ý / lời giải</summary><div class="code"><div class="file">res/values/strings.xml</div><pre><code class="no-hl">
+&lt;string name="app_name"&gt;Học Android&lt;/string&gt;
+    </code></pre></div><p>Chạy <code>./gradlew installDebug</code>, rồi ra màn hình chính xem. Đạt khi tên dưới icon đổi.</p></details>
+  </div>
+  <div class="exercise"><div class="lv">Trung bình</div><p>Cho bản debug có <code>applicationId</code> riêng để cài song song với bản chính, và thêm hằng số <code>BuildConfig.API_URL</code> khác nhau giữa debug và release.</p>
+    <details><summary>Gợi ý / lời giải</summary><div class="code"><div class="file">app/build.gradle.kts (bên trong android { })</div><pre><code>
+buildTypes {
+    debug {
+        applicationIdSuffix = ".debug"
+        buildConfigField("String", "API_URL", "\"https://dev.example.com\"")
+    }
+    release {
+        buildConfigField("String", "API_URL", "\"https://example.com\"")
+        // giữ nguyên khối optimization { ... } đang có
+    }
+}
+buildFeatures {
+    compose = true
+    buildConfig = true
+}
+    </code></pre></div><p>Kiểm tra: mở file <code>BuildConfig.java</code> trong <code>app/build/generated/</code> sẽ thấy <code>API_URL</code>. Vì đổi <code>applicationId</code>, lệnh mở app thành <code>adb shell am start -n com.example.myapplication.debug/com.example.myapplication.MainActivity</code>: phần trước dấu <code>/</code> là applicationId, phần sau là tên class đầy đủ.</p></details>
+  </div>
+  <div class="exercise"><div class="lv">Khó</div><p>Tạo hai product flavor <code>dev</code> và <code>prod</code>. Có bao nhiêu build variant? Cài bản dev debug bằng lệnh nào? Giá trị <code>APPLICATION_ID</code> của nó là gì nếu vẫn giữ lời giải bài Trung bình?</p>
+    <details><summary>Gợi ý / lời giải</summary><div class="code"><div class="file">app/build.gradle.kts (bên trong android { })</div><pre><code>
+flavorDimensions += "env"
+productFlavors {
+    create("dev") {
+        dimension = "env"
+        applicationIdSuffix = ".dev"
+    }
+    create("prod") {
+        dimension = "env"
+    }
+}
+    </code></pre></div><p>2 flavor × 2 build type = 4 variant: devDebug, devRelease, prodDebug, prodRelease. Cài bằng <code>./gradlew installDevDebug</code>. Hậu tố ghép theo thứ tự flavor rồi build type: <code>com.example.myapplication.dev.debug</code>. Kiểm tra: <code>./gradlew tasks --all</code> có <code>app:installDevDebug</code> và <code>app:installProdDebug</code>.</p></details>
+  </div>
+
+  <h2>6. Tự kiểm tra</h2>
+  <ul class="checklist">
+    <li><label><input type="checkbox"> Tôi biết sửa chữ, quyền, thư viện thì mở file nào.</label></li>
+    <li><label><input type="checkbox"> Tôi thêm được thư viện qua version catalog và kiểm tra được phiên bản thực tế.</label></li>
+    <li><label><input type="checkbox"> Tôi giải thích được UP-TO-DATE, FROM-CACHE và configuration cache khác nhau ra sao.</label></li>
+    <li><label><input type="checkbox"> Tôi phân biệt được minSdk, targetSdk, compileSdk.</label></li>
+    <li><label><input type="checkbox"> Tôi vẽ lại được đường đi Kotlin → .class → DEX → APK.</label></li>
+    <li><label><input type="checkbox"> Tôi giải thích được debug khác release chỗ nào và khi nào cần keep rule.</label></li>
+  </ul>
+
+  <div class="pager" id="pager"></div>
+</main>
+<script src="../assets/course.js"></script>
+</body>
+</html>

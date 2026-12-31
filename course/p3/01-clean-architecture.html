@@ -1,0 +1,810 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bài 3.1 · Clean Architecture &amp; multi-module — Khóa học Android</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body data-root="../" data-lesson="0301">
+<nav class="sidebar" id="sidebar"></nav>
+<main>
+<div class="breadcrumb">Phần 3 · Nâng cao › Bài 1</div>
+<h1>Clean Architecture &amp; multi-module</h1>
+<p class="lead">Vì sao chia tầng, chia tới đâu là đủ, và làm sao chứng minh một lần refactor không làm hỏng gì.</p>
+<div class="meta"><span class="tag level-3">Nâng cao</span><span class="tag">⏱ 150 phút</span></div>
+
+<div class="goals"><h3>🎯 Sau bài này bạn sẽ</h3><ul>
+<li>Giải thích được kiến trúc mua cho bạn điều gì (thay đổi, test, làm việc nhóm) và phải trả giá gì.</li>
+<li>Phân biệt được hướng dẫn kiến trúc chính thức của Android với Clean Architecture của Uncle Bob.</li>
+<li>Refactor một màn hình “ViewModel gọi Retrofit” thành repository và use case, có unit test.</li>
+<li>Quyết định được khi nào một use case hay một model mới là đáng, khi nào là thừa.</li>
+<li>Đọc được một đồ thị module: feature, core, <code>api</code> và <code>implementation</code>, convention plugin.</li>
+</ul></div>
+
+<h2>1. Khái niệm</h2>
+
+<h3>Kiến trúc để làm gì</h3>
+<p>Ở <a href="../p2/09-du-an-tin-tuc-1.html">dự án Tin tức</a> bạn đã chia code thành UI, ViewModel, Repository và nguồn dữ liệu, theo kiểu “làm theo mẫu”. Bài này đi tiếp một bước: hiểu <i>vì sao</i> chia như vậy, để khi gặp một app khác bạn tự quyết được chia tới đâu. <b>Kiến trúc</b> ở đây chỉ có nghĩa là hai thứ: mỗi đoạn code có trách nhiệm gì, và đoạn nào được phép biết đoạn nào.</p>
+<p>Câu trả lời không nằm ở chuyện app chạy. Một app viết dồn hết vào composable vẫn chạy. Kiến trúc trả lời ba câu hỏi xuất hiện muộn hơn.</p>
+<p><b>Thay đổi.</b> Server đổi tên trường <code>list_price</code> thành <code>price</code>. Sản phẩm yêu cầu xem được khi mất mạng, nghĩa là thêm database. Phòng kinh doanh nâng mức giảm tối đa từ 50% lên 60%. Câu hỏi là mỗi thay đổi đó buộc bạn mở bao nhiêu file, và có file nào bạn mở mà quên không. Nếu công thức giảm giá nằm ở ba ViewModel, sớm muộn sẽ có một màn hình báo giá khác hai màn còn lại.</p>
+<p><b>Test.</b> Muốn kiểm tra “giảm 70% thì chỉ được tính 50%”, bạn có phải dựng emulator, có mạng, và canh cho server trả đúng một cuốn sách giảm 70% không? Luật nằm trong một class Kotlin thuần thì test chạy trên máy tính trong vài mili giây, và bạn tự chọn dữ liệu đầu vào.</p>
+<p><b>Nhiều người.</b> Khi năm người cùng sửa một app, ranh giới rõ cho phép người làm giao diện và người làm dữ liệu thỏa thuận một interface rồi làm song song, ít đụng cùng một file, và người review biết ngay một dòng code đặt nhầm chỗ.</p>
+<p>Cái giá cũng thật: nhiều file hơn, nhiều hàm chỉ chuyển tiếp, người mới phải đi qua vài lớp mới tìm được chỗ cần sửa. Một app hai màn hình do một người viết trong một tuần không cần đủ mọi lớp. Kiến trúc tốt là kiến trúc vừa với mức thay đổi mà bạn thực sự sẽ gặp.</p>
+
+<h3>Hướng dẫn chính thức của Android</h3>
+<p>Google công bố <a href="https://developer.android.com/topic/architecture">Guide to app architecture</a>. Nó đề xuất hai tầng bắt buộc và một tầng tùy chọn:</p>
+<ul>
+<li><b>UI layer</b> (tầng giao diện): composable vẽ state, ViewModel giữ state của màn hình và nhận sự kiện (bài 2.1).</li>
+<li><b>Data layer</b> (tầng dữ liệu): các <b>repository</b> và nguồn dữ liệu (Retrofit, Room, DataStore). Hướng dẫn nói phần lớn logic nghiệp vụ của app nằm ở đây, và khuyến nghị mạnh việc tạo repository ngay cả khi nó chỉ có một nguồn dữ liệu.</li>
+<li><b>Domain layer</b> (tầng miền nghiệp vụ), <i>tùy chọn</i>: các <b>use case</b>, đặt giữa hai tầng trên, chứa logic phức tạp hoặc logic được nhiều ViewModel dùng chung.</li>
+</ul>
+<figure class="diagram"><svg viewBox="0 0 720 310" width="720" role="img" aria-label="Ba tầng UI, domain tùy chọn, data; mũi tên phụ thuộc đi từ trên xuống"><defs><marker id="f1-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8a93a6"/></marker></defs><g font-family="sans-serif">
+<rect x="200" y="15" width="320" height="62" rx="9" fill="#cfe9dc" stroke="#2e7d5b" stroke-width="2"/>
+<text x="360.0" y="41.0" text-anchor="middle" font-size="13" fill="#1d2330" font-weight="700">UI layer</text>
+<text x="360.0" y="61.0" text-anchor="middle" font-size="13" fill="#1d2330">composable + ViewModel</text>
+<rect x="200" y="125" width="320" height="62" rx="9" fill="#f8e6c4" stroke="#b7791f" stroke-width="2"/>
+<text x="360.0" y="151.0" text-anchor="middle" font-size="13" fill="#1d2330" font-weight="700">Domain layer (tùy chọn)</text>
+<text x="360.0" y="171.0" text-anchor="middle" font-size="13" fill="#1d2330">use case</text>
+<rect x="200" y="235" width="320" height="62" rx="9" fill="#d6e4fb" stroke="#2f6fd6" stroke-width="2"/>
+<text x="360.0" y="261.0" text-anchor="middle" font-size="13" fill="#1d2330" font-weight="700">Data layer</text>
+<text x="360.0" y="281.0" text-anchor="middle" font-size="13" fill="#1d2330">repository + nguồn dữ liệu</text>
+<line x1="360" y1="77" x2="360" y2="122" stroke="#8a93a6" stroke-width="2" marker-end="url(#f1-a)"/>
+<line x1="360" y1="187" x2="360" y2="232" stroke="#8a93a6" stroke-width="2" marker-end="url(#f1-a)"/>
+<text x="372" y="104" text-anchor="start" font-size="12" fill="currentColor">phụ thuộc vào</text>
+<text x="372" y="214" text-anchor="start" font-size="12" fill="currentColor">phụ thuộc vào</text>
+<path d="M200,46 C90,80 90,230 197,266" fill="none" stroke="#8a93a6" stroke-width="2" stroke-dasharray="6 4" marker-end="url(#f1-a)"/>
+<text x="108" y="150" text-anchor="end" font-size="12" fill="currentColor">được phép</text>
+<text x="108" y="170" text-anchor="end" font-size="12" fill="currentColor">bỏ qua domain</text>
+<text x="540" y="50" text-anchor="start" font-size="12" fill="#8a93a6">biết Compose</text>
+<text x="540" y="160" text-anchor="start" font-size="12" fill="#8a93a6">Kotlin thuần</text>
+<text x="540" y="270" text-anchor="start" font-size="12" fill="#8a93a6">biết Retrofit, Room</text>
+</g></svg><figcaption><b>Hình 1.</b> Theo hướng dẫn chính thức, mũi tên phụ thuộc đi xuống: UI biết domain và data, data không biết ai ở trên mình. Domain là tầng được phép vắng mặt.</figcaption></figure>
+<p>Lý do cho chiều mũi tên: thứ hay đổi (giao diện) nên phụ thuộc vào thứ ít đổi (dữ liệu), chứ không ngược lại. Bạn vẽ lại cả màn hình mà repository không phải sửa một dòng. “Phụ thuộc” trong code rất cụ thể: file A có <code>import</code> thứ gì của file B thì A phụ thuộc B. Đó là cách kiểm tra nhanh nhất: mở file repository, nếu thấy <code>import androidx.compose</code> là ranh giới đã thủng.</p>
+<p>Trong dự án Tin tức, tầng data nằm ở package <code>data</code>, UI ở package <code>ui</code>, còn package <code>domain</code> chỉ chứa model <code>Article</code>. Tầng không phải là thư mục, nhưng đặt thư mục theo tầng làm vi phạm lộ ra ngay ở phần import.</p>
+
+<h3>Repository, single source of truth và UDF</h3>
+<p><b>Repository</b> (kho dữ liệu) là cửa duy nhất để phần còn lại của app lấy và sửa một loại dữ liệu. Nó che đi chuyện dữ liệu đến từ mạng, từ đĩa hay từ RAM, và quyết định khi nào dùng nguồn nào.</p>
+<p><b>Single source of truth</b> (SSOT, nguồn sự thật duy nhất): mỗi loại dữ liệu có đúng một chủ được quyền ghi; chủ đó phát dữ liệu ra dưới dạng bất biến, ai muốn đổi thì gọi hàm của chủ. Trong app offline-first ở bài 2.10, chủ là database: kết quả mạng được ghi vào Room rồi giao diện đọc từ Room. Trong demo bài này, chủ là một <code>StateFlow</code> trong repository. Khi hai màn hình mỗi nơi giữ một bản “danh sách yêu thích” riêng, chúng sẽ lệch nhau, và không đoạn code nào biết bản nào đúng.</p>
+<p><b>UDF</b> bạn đã học ở bài 2.1 cho một màn hình: state đi xuống, sự kiện đi lên. Ở quy mô cả app nó vẫn vậy, chỉ kéo dài thêm: dữ liệu chảy từ repository lên tới pixel, sự kiện chảy từ ngón tay xuống tới repository, rồi kết quả lại theo đường chảy lên. Không ai “báo ngang” cho màn hình khác.</p>
+<figure class="diagram"><svg viewBox="0 0 720 320" width="720" role="img" aria-label="Dữ liệu chảy từ repository qua use case và ViewModel tới UI, sự kiện đi ngược lên tới repository"><defs><marker id="f2-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8a93a6"/></marker></defs><g font-family="sans-serif">
+<rect x="20" y="110" width="150" height="70" rx="9" fill="#eef0f4" stroke="#8a93a6" stroke-width="2"/>
+<text x="95.0" y="140.0" text-anchor="middle" font-size="13" fill="#1d2330" font-weight="700">Server</text>
+<text x="95.0" y="160.0" text-anchor="middle" font-size="13" fill="#1d2330">BookApi</text>
+<rect x="230" y="95" width="190" height="100" rx="9" fill="#d6e4fb" stroke="#2f6fd6" stroke-width="2"/>
+<text x="325.0" y="130.0" text-anchor="middle" font-size="13" fill="#1d2330" font-weight="700">BookRepository</text>
+<text x="325.0" y="150.0" text-anchor="middle" font-size="13" fill="#1d2330">cache: StateFlow</text>
+<text x="325.0" y="170.0" text-anchor="middle" font-size="13" fill="#1d2330">nơi ghi duy nhất</text>
+<rect x="480" y="30" width="160" height="60" rx="9" fill="#f8e6c4" stroke="#b7791f" stroke-width="2"/>
+<text x="560.0" y="55.0" text-anchor="middle" font-size="13" fill="#1d2330" font-weight="700">GetShelfUseCase</text>
+<text x="560.0" y="75.0" text-anchor="middle" font-size="13" fill="#1d2330">luật kệ sách</text>
+<rect x="480" y="140" width="160" height="60" rx="9" fill="#cfe9dc" stroke="#2e7d5b" stroke-width="2"/>
+<text x="560.0" y="165.0" text-anchor="middle" font-size="13" fill="#1d2330" font-weight="700">ViewModel</text>
+<text x="560.0" y="185.0" text-anchor="middle" font-size="13" fill="#1d2330">UiState</text>
+<rect x="480" y="250" width="160" height="50" rx="9" fill="#cfe9dc" stroke="#2e7d5b" stroke-width="2"/>
+<text x="560.0" y="280.0" text-anchor="middle" font-size="13" fill="#1d2330">UI</text>
+<rect x="230" y="240" width="190" height="60" rx="9" fill="#d6e4fb" stroke="#2f6fd6" stroke-width="2"/>
+<text x="325.0" y="265.0" text-anchor="middle" font-size="13" fill="#1d2330" font-weight="700">FavoritesRepository</text>
+<text x="325.0" y="285.0" text-anchor="middle" font-size="13" fill="#1d2330">Set&lt;id&gt;</text>
+<line x1="170" y1="145" x2="227" y2="145" stroke="#8a93a6" stroke-width="2" marker-end="url(#f2-a)"/>
+<line x1="420" y1="120" x2="477" y2="70" stroke="#8a93a6" stroke-width="2" marker-end="url(#f2-a)"/>
+<line x1="420" y1="255" x2="495" y2="93" stroke="#8a93a6" stroke-width="2" marker-end="url(#f2-a)"/>
+<line x1="540" y1="90" x2="540" y2="137" stroke="#8a93a6" stroke-width="2" marker-end="url(#f2-a)"/>
+<line x1="540" y1="200" x2="540" y2="247" stroke="#8a93a6" stroke-width="2" marker-end="url(#f2-a)"/>
+<line x1="605" y1="247" x2="605" y2="203" stroke="#8a93a6" stroke-width="2" stroke-dasharray="6 4" marker-end="url(#f2-a)"/>
+<line x1="480" y1="185" x2="423" y2="255" stroke="#8a93a6" stroke-width="2" stroke-dasharray="6 4" marker-end="url(#f2-a)"/>
+<text x="530" y="228" text-anchor="end" font-size="12" fill="currentColor">UiState ↓</text>
+<text x="615" y="228" text-anchor="start" font-size="12" fill="currentColor">sự kiện ↑</text>
+<text x="424" y="276" text-anchor="start" font-size="12" fill="currentColor">toggle(id)</text>
+</g></svg><figcaption><b>Hình 2.</b> Nét liền là dữ liệu đi ra, nét đứt là sự kiện đi vào. Mỗi loại dữ liệu chỉ có một chủ được ghi (single source of truth); mọi nơi khác chỉ đọc.</figcaption></figure>
+
+<h3>Clean Architecture của Uncle Bob khác ở đâu</h3>
+<p>Bạn sẽ gặp rất nhiều project Android ghi “Clean Architecture”. Tên này đến từ Robert C. Martin (Uncle Bob), thường vẽ thành các vòng tròn đồng tâm: trong cùng là <b>entity</b> (luật nghiệp vụ cốt lõi), rồi <b>use case</b>, rồi các adapter (controller, presenter, gateway), ngoài cùng là framework và thiết bị. Luật trung tâm tên là <b>dependency rule</b> (quy tắc phụ thuộc): mã nguồn chỉ được phụ thuộc <i>hướng vào trong</i>. Vòng trong không được biết tên của bất cứ thứ gì ở vòng ngoài.</p>
+<p>Điều này nghe mâu thuẫn: use case cần lấy sách, mà lấy sách là việc của database và mạng ở vòng ngoài. Cách gỡ là <b>dependency inversion</b> (đảo ngược phụ thuộc): vòng trong khai báo interface “tôi cần một thứ biết trả về sách” (<code>BookRepository</code>), vòng ngoài viết class cài đặt nó. Lúc chạy, use case gọi ra ngoài; lúc biên dịch, mũi tên <code>import</code> lại chỉ vào trong.</p>
+<figure class="diagram"><svg viewBox="0 0 720 305" width="720" role="img" aria-label="So sánh hướng phụ thuộc: bên Android domain phụ thuộc data, bên Clean Architecture data phụ thuộc domain"><defs><marker id="f3-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8a93a6"/></marker></defs><g font-family="sans-serif">
+<text x="175" y="20" text-anchor="middle" font-size="14" fill="currentColor" font-weight="700">Hướng dẫn Android</text>
+<text x="545" y="20" text-anchor="middle" font-size="14" fill="currentColor" font-weight="700">Clean Architecture</text>
+<rect x="90" y="40" width="170" height="46" rx="9" fill="#cfe9dc" stroke="#2e7d5b" stroke-width="2"/>
+<text x="175.0" y="68.0" text-anchor="middle" font-size="13" fill="#1d2330">UI</text>
+<rect x="90" y="120" width="170" height="46" rx="9" fill="#f8e6c4" stroke="#b7791f" stroke-width="2"/>
+<text x="175.0" y="148.0" text-anchor="middle" font-size="13" fill="#1d2330">Domain (use case)</text>
+<rect x="90" y="200" width="170" height="60" rx="9" fill="#d6e4fb" stroke="#2f6fd6" stroke-width="2"/>
+<text x="175.0" y="225.0" text-anchor="middle" font-size="13" fill="#1d2330" font-weight="700">Data</text>
+<text x="175.0" y="245.0" text-anchor="middle" font-size="13" fill="#1d2330">interface + impl</text>
+<line x1="175" y1="86" x2="175" y2="117" stroke="#8a93a6" stroke-width="2" marker-end="url(#f3-a)"/>
+<line x1="175" y1="166" x2="175" y2="197" stroke="#8a93a6" stroke-width="2" marker-end="url(#f3-a)"/>
+<rect x="460" y="40" width="170" height="46" rx="9" fill="#cfe9dc" stroke="#2e7d5b" stroke-width="2"/>
+<text x="545.0" y="68.0" text-anchor="middle" font-size="13" fill="#1d2330">Presentation</text>
+<rect x="460" y="120" width="170" height="60" rx="9" fill="#f8e6c4" stroke="#b7791f" stroke-width="2"/>
+<text x="545.0" y="145.0" text-anchor="middle" font-size="13" fill="#1d2330" font-weight="700">Domain</text>
+<text x="545.0" y="165.0" text-anchor="middle" font-size="13" fill="#1d2330">entity + interface</text>
+<rect x="460" y="215" width="170" height="46" rx="9" fill="#d6e4fb" stroke="#2f6fd6" stroke-width="2"/>
+<text x="545.0" y="243.0" text-anchor="middle" font-size="13" fill="#1d2330">Data (impl)</text>
+<line x1="545" y1="86" x2="545" y2="117" stroke="#8a93a6" stroke-width="2" marker-end="url(#f3-a)"/>
+<line x1="545" y1="215" x2="545" y2="183" stroke="#8a93a6" stroke-width="2" marker-end="url(#f3-a)"/>
+<text x="555" y="203" text-anchor="start" font-size="12" fill="currentColor">implements</text>
+<text x="175" y="290" text-anchor="middle" font-size="12" fill="currentColor">Domain nhìn xuống data</text>
+<text x="545" y="290" text-anchor="middle" font-size="12" fill="currentColor">Domain không nhìn đi đâu cả</text>
+<line x1="360" y1="10" x2="360" y2="295" stroke="#8a93a6" stroke-width="1" stroke-dasharray="4 4"/>
+</g></svg><figcaption><b>Hình 3.</b> Khác biệt cốt lõi là chiều của một mũi tên. Clean Architecture đảo nó bằng cách đặt interface repository ở domain và phần cài đặt ở data.</figcaption></figure>
+<p>Hai cách dùng chung chữ “domain layer” nhưng nghĩa khác nhau, và chính tài liệu Android cảnh báo điều đó trong <a href="https://developer.android.com/topic/architecture/domain-layer">trang Domain layer</a>.</p>
+<table>
+<tr><th></th><th>Hướng dẫn Android</th><th>Clean Architecture</th></tr>
+<tr><td>Domain layer</td><td>Tùy chọn, thêm khi cần</td><td>Trung tâm, luôn có</td></tr>
+<tr><td>Chiều phụ thuộc</td><td>Domain phụ thuộc data</td><td>Data phụ thuộc domain</td></tr>
+<tr><td>Interface repository</td><td>Thường ở tầng data</td><td>Ở domain</td></tr>
+<tr><td>Logic nghiệp vụ</td><td>Phần lớn ở data layer, phần phức tạp hoặc dùng chung ở use case</td><td>Ở entity và use case, data chỉ lo lưu trữ</td></tr>
+<tr><td>UI gọi thẳng repository</td><td>Được</td><td>Thường bị cấm, phải qua use case</td></tr>
+<tr><td>Model</td><td>Tách khi phức tạp</td><td>Thường mỗi vòng một model</td></tr>
+</table>
+<p>Không bên nào “đúng”. Clean Architecture đáng giá khi phần luật nghiệp vụ lớn, sống lâu hơn công nghệ lưu trữ, hoặc cần dùng chung giữa nhiều nền tảng (bài 4.6 về Kotlin Multiplatform). Phần lớn app Android là “lấy dữ liệu, hiển thị, gửi lại”, và với chúng hướng dẫn chính thức ít tốn hơn. Cái cần tránh là nửa vời: có đủ thư mục <code>domain</code>, <code>usecase</code>, <code>mapper</code> nhưng domain vẫn <code>import retrofit2</code>. Bạn trả đủ giá mà không nhận được gì.</p>
+<p>Demo của bài theo hướng dẫn chính thức. Bài tập Khó yêu cầu bạn đảo mũi tên sang kiểu Clean để tự cảm nhận phần chênh lệch.</p>
+
+<h3>Use case: khi nào đáng, khi nào thừa</h3>
+<p><b>Use case</b> là một class làm đúng <i>một</i> việc nghiệp vụ, đặt tên bằng động từ (<code>GetShelfUseCase</code>, <code>LogOutUserUseCase</code>). Quy ước Kotlin là khai báo <code>operator fun invoke()</code> để gọi object như gọi hàm: <code>getShelf()</code>. Nó không giữ state thay đổi được (state thuộc về data hoặc UI), và phải <b>main-safe</b>: gọi từ main thread không làm đơ app. Nếu bên trong có tính toán nặng, chính use case chuyển sang <code>Dispatchers.Default</code>.</p>
+<p>Use case đáng viết khi có ít nhất một trong ba điều: <b>(1)</b> cùng một logic được từ hai ViewModel trở lên dùng; <b>(2)</b> logic phải ghép nhiều repository; <b>(3)</b> logic đủ rối để ViewModel khó đọc, và tách ra thì test gọn hơn. Demo bài này có cả (1) và (2): kệ sách và màn gợi ý dùng chung luật, luật đó ghép sách với danh sách yêu thích.</p>
+<p>Use case là thừa khi nó chỉ chuyển lời:</p>
+<div class="compare">
+<div class="bad-side"><div class="label">❌ Thừa</div><div class="code"><pre><code>
+class ToggleFavoriteUseCase @Inject constructor(
+    private val repo: FavoritesRepository,
+) {
+    operator fun invoke(id: String) = repo.toggle(id)
+}
+</code></pre></div><p>Thêm một file, một tham số constructor, một bước khi đọc code; không thêm một luật nào.</p></div>
+<div class="good-side"><div class="label">✅ Đủ dùng</div><div class="code"><pre><code>
+// trong ViewModel
+fun onToggleFavorite(id: String) =
+    favoritesRepository.toggle(id)
+</code></pre></div><p>Ngày nào việc này có luật (tối đa 20 cuốn, ghi analytics) thì tách use case, mất năm phút.</p></div>
+</div>
+<p>Một số đội quy định “mọi thứ đi qua use case” để giao diện không thể lách luật. Tài liệu chính thức nêu cả hai mặt: ràng buộc đó ngăn việc bỏ qua logic, nhưng buộc viết nhiều use case chỉ gọi một hàm; lời khuyên là chỉ thêm khi cần. Hãy chọn một quy tắc cho cả đội và ghi lại.</p>
+
+<h3>Mapping: mỗi lớp một model, và cái giá của nó</h3>
+<p>Cùng một cuốn sách có thể mang nhiều hình dạng:</p>
+<ul>
+<li><b>DTO</b> (Data Transfer Object): chép đúng JSON của server, kể cả tên kiểu <code>list_price</code> (bài 2.6, 2.9).</li>
+<li><b>Entity</b>: chép đúng một bảng Room, có <code>@PrimaryKey</code>, có thể có cột mà server không biết như <code>cachedAt</code> (bài 2.4). Đừng nhầm với “entity” của Clean Architecture, vốn là object luật nghiệp vụ.</li>
+<li><b>Model data / domain</b>: kiểu Kotlin sạch mà app dùng, không annotation của thư viện nào.</li>
+<li><b>UiState</b>: đúng những gì màn hình cần vẽ.</li>
+</ul>
+<figure class="diagram"><svg viewBox="0 0 720 200" width="720" role="img" aria-label="Một cuốn sách đi qua bốn hình dạng: DTO, model data, model domain, chuỗi hiển thị"><defs><marker id="f4-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8a93a6"/></marker></defs><g font-family="sans-serif">
+<rect x="10" y="60" width="130" height="70" rx="9" fill="#eef0f4" stroke="#8a93a6" stroke-width="2"/>
+<text x="75.0" y="90.0" text-anchor="middle" font-size="13" fill="#1d2330" font-weight="700">BookDto</text>
+<text x="75.0" y="110.0" text-anchor="middle" font-size="13" fill="#1d2330">hình JSON</text>
+<rect x="200" y="60" width="130" height="70" rx="9" fill="#d6e4fb" stroke="#2f6fd6" stroke-width="2"/>
+<text x="265.0" y="90.0" text-anchor="middle" font-size="13" fill="#1d2330" font-weight="700">Book</text>
+<text x="265.0" y="110.0" text-anchor="middle" font-size="13" fill="#1d2330">model data</text>
+<rect x="390" y="60" width="130" height="70" rx="9" fill="#f8e6c4" stroke="#b7791f" stroke-width="2"/>
+<text x="455.0" y="90.0" text-anchor="middle" font-size="13" fill="#1d2330" font-weight="700">ShelfBook</text>
+<text x="455.0" y="110.0" text-anchor="middle" font-size="13" fill="#1d2330">sau luật</text>
+<rect x="580" y="60" width="130" height="70" rx="9" fill="#cfe9dc" stroke="#2e7d5b" stroke-width="2"/>
+<text x="645.0" y="90.0" text-anchor="middle" font-size="13" fill="#1d2330" font-weight="700">Chữ trên màn</text>
+<text x="645.0" y="110.0" text-anchor="middle" font-size="13" fill="#1d2330">“105.000 đ”</text>
+<line x1="140" y1="95" x2="197" y2="95" stroke="#8a93a6" stroke-width="2" marker-end="url(#f4-a)"/>
+<line x1="330" y1="95" x2="387" y2="95" stroke="#8a93a6" stroke-width="2" marker-end="url(#f4-a)"/>
+<line x1="520" y1="95" x2="577" y2="95" stroke="#8a93a6" stroke-width="2" marker-end="url(#f4-a)"/>
+<text x="170" y="45" text-anchor="middle" font-size="12" fill="currentColor">toBook()</text>
+<text x="360" y="45" text-anchor="middle" font-size="12" fill="currentColor">use case</text>
+<text x="550" y="45" text-anchor="middle" font-size="12" fill="currentColor">formatPrice()</text>
+<text x="75" y="160" text-anchor="middle" font-size="12" fill="currentColor">server đổi tên trường</text>
+<text x="265" y="160" text-anchor="middle" font-size="12" fill="currentColor">thêm cache, database</text>
+<text x="455" y="160" text-anchor="middle" font-size="12" fill="currentColor">đổi luật giảm giá</text>
+<text x="645" y="160" text-anchor="middle" font-size="12" fill="currentColor">đổi ngôn ngữ</text>
+<text x="360" y="190" text-anchor="middle" font-size="13" fill="#8a93a6">Dòng dưới: loại thay đổi mà mỗi ranh giới chặn lại</text>
+</g></svg><figcaption><b>Hình 4.</b> Mỗi lần đổi kiểu là một bức tường ngăn một loại thay đổi lan đi. Bức tường nào không ngăn gì thì bỏ.</figcaption></figure>
+<p>Giá phải trả là code lặp: bốn class có sáu, bảy trường giống nhau, cộng các hàm mapper. Thêm một trường “nhà xuất bản” nghĩa là sửa DTO, model, mapper, rồi mới tới giao diện, và mapper dễ quên nhất nếu trường mới có giá trị mặc định: code vẫn biên dịch, dữ liệu lặng lẽ mất. Cấp phát thêm object mỗi lần map cũng có, nhưng với vài trăm phần tử thì không đáng bận tâm so với công vẽ; chỉ nên đo khi danh sách rất lớn và được map lại liên tục.</p>
+<p>Khuyến nghị chính thức là tạo model riêng cho từng lớp <i>trong app phức tạp, khi có lý do</i>: nguồn dữ liệu trả nhiều hơn app cần, hoặc kiểu của thư viện sắp lan lên giao diện. Quy tắc thực dụng: luôn tách DTO (bạn không kiểm soát server); tách Entity khi có database; chỉ tạo model riêng cho UI khi màn hình cần dữ liệu khác hẳn, ví dụ ghép hai nguồn hoặc thêm cờ đang chọn. ViewModel đưa thẳng model data vào UiState là hoàn toàn hợp lệ.</p>
+
+<h3>Chia module: cưỡng chế quy tắc phụ thuộc</h3>
+<p>Cả khóa học đến giờ nằm trong một module Gradle là <code>:app</code>. Trong một module, mọi file import được mọi file, nên quy tắc phụ thuộc chỉ sống nhờ sự tự giác. <b>Modularization</b> (chia module) tách project thành nhiều module Gradle, mỗi module khai báo rõ mình cần ai. Phần này chỉ ở mức khái niệm: project demo không tách module thật.</p>
+<p>Cách chia phổ biến trong <a href="https://developer.android.com/topic/modularization/patterns">tài liệu modularization</a>:</p>
+<ul>
+<li><b>:app</b>: điểm vào, ghép các feature lại và khai báo navigation.</li>
+<li><b>:feature:*</b>: một tính năng gồm một hoặc vài màn hình liên quan, có UI và ViewModel.</li>
+<li><b>:core:*</b>: thứ nhiều feature dùng chung, ví dụ data, theme và component, model, tiện ích test.</li>
+</ul>
+<figure class="diagram"><svg viewBox="0 0 720 335" width="720" role="img" aria-label="Đồ thị module: app phụ thuộc các feature, feature phụ thuộc core, không có mũi tên ngang giữa các feature"><defs><marker id="f5-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8a93a6"/></marker></defs><g font-family="sans-serif">
+<rect x="280" y="15" width="160" height="46" rx="9" fill="#cfe9dc" stroke="#2e7d5b" stroke-width="2"/>
+<text x="360.0" y="43.0" text-anchor="middle" font-size="13" fill="#1d2330">:app</text>
+<rect x="60" y="115" width="160" height="46" rx="9" fill="#f8e6c4" stroke="#b7791f" stroke-width="2"/>
+<text x="140.0" y="143.0" text-anchor="middle" font-size="13" fill="#1d2330">:feature:shelf</text>
+<rect x="280" y="115" width="160" height="46" rx="9" fill="#f8e6c4" stroke="#b7791f" stroke-width="2"/>
+<text x="360.0" y="143.0" text-anchor="middle" font-size="13" fill="#1d2330">:feature:picks</text>
+<rect x="500" y="115" width="160" height="46" rx="9" fill="#f8e6c4" stroke="#b7791f" stroke-width="2"/>
+<text x="580.0" y="143.0" text-anchor="middle" font-size="13" fill="#1d2330">:feature:checkout</text>
+<rect x="60" y="230" width="160" height="46" rx="9" fill="#d6e4fb" stroke="#2f6fd6" stroke-width="2"/>
+<text x="140.0" y="258.0" text-anchor="middle" font-size="13" fill="#1d2330">:core:data</text>
+<rect x="280" y="230" width="160" height="46" rx="9" fill="#d6e4fb" stroke="#2f6fd6" stroke-width="2"/>
+<text x="360.0" y="258.0" text-anchor="middle" font-size="13" fill="#1d2330">:core:ui</text>
+<rect x="500" y="230" width="160" height="46" rx="9" fill="#d6e4fb" stroke="#2f6fd6" stroke-width="2"/>
+<text x="580.0" y="258.0" text-anchor="middle" font-size="13" fill="#1d2330">:core:model</text>
+<line x1="320" y1="61" x2="160" y2="112" stroke="#8a93a6" stroke-width="2" marker-end="url(#f5-a)"/>
+<line x1="360" y1="61" x2="360" y2="112" stroke="#8a93a6" stroke-width="2" marker-end="url(#f5-a)"/>
+<line x1="400" y1="61" x2="560" y2="112" stroke="#8a93a6" stroke-width="2" marker-end="url(#f5-a)"/>
+<line x1="120" y1="161" x2="120" y2="227" stroke="#8a93a6" stroke-width="2" marker-end="url(#f5-a)"/>
+<line x1="170" y1="161" x2="310" y2="227" stroke="#8a93a6" stroke-width="2" marker-end="url(#f5-a)"/>
+<line x1="330" y1="161" x2="190" y2="227" stroke="#8a93a6" stroke-width="2" marker-end="url(#f5-a)"/>
+<line x1="370" y1="161" x2="370" y2="227" stroke="#8a93a6" stroke-width="2" marker-end="url(#f5-a)"/>
+<line x1="560" y1="161" x2="400" y2="227" stroke="#8a93a6" stroke-width="2" marker-end="url(#f5-a)"/>
+<line x1="600" y1="161" x2="600" y2="227" stroke="#8a93a6" stroke-width="2" marker-end="url(#f5-a)"/>
+<path d="M140,276 C200,315 520,315 580,279" fill="none" stroke="#8a93a6" stroke-width="2" marker-end="url(#f5-a)"/>
+<text x="360" y="325" text-anchor="middle" font-size="13" fill="#8a93a6">feature không phụ thuộc feature; core không phụ thuộc feature</text>
+</g></svg><figcaption><b>Hình 5.</b> Đồ thị module là một dạng quy tắc phụ thuộc mà Gradle cưỡng chế: import sai tầng thì không biên dịch được.</figcaption></figure>
+<p>Hai feature không phụ thuộc nhau. Khi màn kệ sách muốn mở màn thanh toán, nó phát sự kiện ra ngoài bằng lambda, và <code>:app</code> (nơi có NavHost) điều hướng, truyền đi một <code>id</code> chứ không truyền cả object. Đây chính là state hoisting của bài 1.5 ở quy mô module.</p>
+<p>Lợi ích thứ hai là tốc độ build: Gradle chỉ biên dịch lại module bị đổi và những module phụ thuộc vào phần public đã đổi, và build được các module độc lập song song. Lợi ích này phụ thuộc vào việc đồ thị có “rộng” không; nếu mọi thứ đổ vào một <code>:core</code> khổng lồ thì sửa gì cũng build lại hết.</p>
+
+<h4>api và implementation</h4>
+<p>Khi khai báo phụ thuộc, bạn chọn một trong hai. <code>implementation(…)</code> nghĩa là “tôi dùng bên trong, người dùng tôi không cần biết”. <code>api(…)</code> (có ở module thư viện) nghĩa là “người phụ thuộc vào tôi cũng thấy luôn thứ này”.</p>
+<figure class="diagram"><svg viewBox="0 0 720 290" width="720" role="img" aria-label="Với implementation, feature không thấy core model; với api, feature thấy được qua core data"><defs><marker id="f6-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8a93a6"/></marker></defs><g font-family="sans-serif">
+<text x="180" y="22" text-anchor="middle" font-size="13" fill="currentColor" font-weight="700">implementation(project(":core:model"))</text>
+<text x="540" y="22" text-anchor="middle" font-size="13" fill="currentColor" font-weight="700">api(project(":core:model"))</text>
+<rect x="110" y="40" width="140" height="42" rx="9" fill="#f8e6c4" stroke="#b7791f" stroke-width="2"/>
+<text x="180.0" y="66.0" text-anchor="middle" font-size="13" fill="#1d2330">:feature</text>
+<rect x="110" y="120" width="140" height="42" rx="9" fill="#d6e4fb" stroke="#2f6fd6" stroke-width="2"/>
+<text x="180.0" y="146.0" text-anchor="middle" font-size="13" fill="#1d2330">:core:data</text>
+<rect x="110" y="200" width="140" height="42" rx="9" fill="#d6e4fb" stroke="#2f6fd6" stroke-width="2"/>
+<text x="180.0" y="226.0" text-anchor="middle" font-size="13" fill="#1d2330">:core:model</text>
+<line x1="180" y1="82" x2="180" y2="117" stroke="#8a93a6" stroke-width="2" marker-end="url(#f6-a)"/>
+<line x1="180" y1="162" x2="180" y2="197" stroke="#8a93a6" stroke-width="2" marker-end="url(#f6-a)"/>
+<rect x="470" y="40" width="140" height="42" rx="9" fill="#f8e6c4" stroke="#b7791f" stroke-width="2"/>
+<text x="540.0" y="66.0" text-anchor="middle" font-size="13" fill="#1d2330">:feature</text>
+<rect x="470" y="120" width="140" height="42" rx="9" fill="#d6e4fb" stroke="#2f6fd6" stroke-width="2"/>
+<text x="540.0" y="146.0" text-anchor="middle" font-size="13" fill="#1d2330">:core:data</text>
+<rect x="470" y="200" width="140" height="42" rx="9" fill="#d6e4fb" stroke="#2f6fd6" stroke-width="2"/>
+<text x="540.0" y="226.0" text-anchor="middle" font-size="13" fill="#1d2330">:core:model</text>
+<line x1="540" y1="82" x2="540" y2="117" stroke="#8a93a6" stroke-width="2" marker-end="url(#f6-a)"/>
+<line x1="540" y1="162" x2="540" y2="197" stroke="#8a93a6" stroke-width="2" marker-end="url(#f6-a)"/>
+<path d="M110,61 C60,90 60,190 107,215" fill="none" stroke="#c0392b" stroke-width="2" stroke-dasharray="6 4"/>
+<text x="58" y="145" text-anchor="middle" font-size="22" fill="currentColor">✗</text>
+<path d="M470,61 C420,90 420,190 467,215" fill="none" stroke="#8a93a6" stroke-width="2" stroke-dasharray="6 4" marker-end="url(#f6-a)"/>
+<text x="180" y="270" text-anchor="middle" font-size="12" fill="currentColor">feature không thấy được kiểu của model</text>
+<text x="540" y="270" text-anchor="middle" font-size="12" fill="currentColor">model “lộ ra” cho feature</text>
+<line x1="360" y1="10" x2="360" y2="285" stroke="#8a93a6" stroke-width="1" stroke-dasharray="4 4"/>
+</g></svg><figcaption><b>Hình 6.</b> Dùng <code>api</code> khi kiểu của module dưới xuất hiện trong chữ ký public của module giữa. Còn lại dùng <code>implementation</code>.</figcaption></figure>
+<p>Trong Hình 6, <code>:core:data</code> có hàm public <code>fun books(): Flow&lt;List&lt;Book&gt;&gt;</code> với <code>Book</code> khai báo ở <code>:core:model</code>. Feature gọi hàm đó thì phải thấy <code>Book</code>, nên chỗ này hợp lý dùng <code>api</code>. Ngược lại Retrofit chỉ dùng bên trong data: để <code>implementation</code> thì feature không thể lỡ tay import nó, và đổi phiên bản Retrofit không làm feature biên dịch lại.</p>
+<p>Một biến thể mạnh hơn là tách mỗi phần thành <code>:x:api</code> (interface và model) và <code>:x:impl</code> (cài đặt). Người dùng chỉ phụ thuộc <code>api</code>; <code>:app</code> phụ thuộc cả <code>impl</code> để Hilt tìm thấy các <code>@Binds</code>. Đây là dependency inversion thể hiện bằng module. Đổi lại số module nhân đôi, chỉ nên làm khi build thật sự chậm hoặc cần thay cài đặt theo build variant.</p>
+
+<h4>Convention plugin</h4>
+<p>Hai mươi module nghĩa là hai mươi file <code>build.gradle.kts</code> cùng chép <code>compileSdk</code>, <code>minSdk</code>, cấu hình Compose. <b>Convention plugin</b> (plugin quy ước) là plugin Gradle do chính đội bạn viết, thường đặt trong thư mục <code>build-logic/</code>, gom cấu hình chung lại. Mỗi module chỉ còn khai báo mình là loại gì. Đoạn dưới chỉ để hình dung (tên plugin là tên tự đặt):</p>
+<div class="code"><div class="file">feature/shelf/build.gradle.kts</div><pre><code>
+plugins {
+    alias(libs.plugins.bookshop.android.feature) // plugin của đội: Android library + Compose + Hilt
+}
+
+dependencies {
+    implementation(project(":core:data"))
+    implementation(project(":core:ui"))
+}
+</code></pre></div>
+<p>Khi nào chưa nên chia: app nhỏ, một người làm, build đang nhanh. Chia sớm thì bạn tốn công chỉnh Gradle và di chuyển class qua lại vì chưa biết ranh giới thật nằm ở đâu. Chia package theo feature trước; khi ranh giới đã ổn định thì việc tách module gần như chỉ là di chuyển thư mục.</p>
+
+<h2>2. Thực hành từng bước</h2>
+<p>Đề bài: màn “Kệ sách” của một cửa hàng. Luật: không hiện sách hết hàng; giảm giá tối đa 50%, giá làm tròn xuống hàng nghìn; sách yêu thích lên đầu, rồi đến điểm cao. Ta bắt đầu từ bản chạy được nhưng dồn hết vào ViewModel, rồi tách dần. Code nằm trong <code>course/p3/arch/</code>. “Server” là một OkHttp Interceptor trả JSON cục bộ như ở bài 2.9, nên không cần mạng.</p>
+<ol class="steps">
+<li><b>Đọc điểm xuất phát.</b> ViewModel này không sai cú pháp và chạy đúng. Hãy đếm xem nó biết bao nhiêu thứ: hình dạng JSON, ba luật nghiệp vụ, nơi giữ yêu thích, trạng thái tải.
+<div class="code" data-src="course/p3/arch/before/BeforeShelf.kt#before-vm"><div class="file">BeforeShelf.kt</div><pre><code>
+@HiltViewModel
+class BeforeShelfViewModel @Inject constructor(
+    private val api: BookApi, // ViewModel biết thẳng nguồn dữ liệu
+) : ViewModel() {
+    private var favorites = setOf("b3") // bản "yêu thích" của riêng màn này
+
+    private val _uiState = MutableStateFlow(ShelfUiState(isLoading = true))
+    val uiState: StateFlow&lt;ShelfUiState&gt; = _uiState.asStateFlow()
+
+    init {
+        load()
+    }
+
+    fun load() {
+        viewModelScope.launch {
+            _uiState.value = ShelfUiState(isLoading = true)
+            _uiState.value = try {
+                // DTO, luật lọc, luật giá, luật sắp xếp: tất cả dồn vào đây
+                val books = api.books()
+                    .filter { it.stock &gt; 0 }
+                    .map { dto -&gt;
+                        val discount = dto.discount_percent.coerceIn(0, 50)
+                        ShelfBook(
+                            id = dto.id,
+                            title = dto.title,
+                            author = dto.author,
+                            listPrice = dto.list_price,
+                            salePrice = dto.list_price * (100 - discount) / 100 / 1000 * 1000,
+                            rating = dto.rating,
+                            isFavorite = dto.id in favorites,
+                        )
+                    }
+                ShelfUiState(books = books.sortedForShelf())
+            } catch (e: IOException) {
+                ShelfUiState(errorMessage = "Không có kết nối mạng.")
+            }
+        }
+    }
+
+    fun onToggleFavorite(id: String) {
+        favorites = if (id in favorites) favorites - id else favorites + id
+        _uiState.update { state -&gt;
+            state.copy(
+                books = state.books
+                    .map { it.copy(isFavorite = it.id in favorites) }
+                    .sortedForShelf(), // nhớ sắp lại, quên là lỗi
+            )
+        }
+    }
+
+    private fun List&lt;ShelfBook&gt;.sortedForShelf() = sortedWith(
+        compareByDescending&lt;ShelfBook&gt; { it.isFavorite }.thenByDescending { it.rating }.thenBy { it.title },
+    )
+}
+</code></pre></div>
+<p>Ba vấn đề cụ thể. Muốn test luật giảm giá phải dựng cả ViewModel và giả <code>BookApi</code>. <code>favorites</code> là của riêng ViewModel này nên màn khác không thấy. Và luật sắp xếp phải được gọi lại ở hai chỗ, quên một chỗ là lỗi.</p></li>
+
+<li><b>Để DTO ở lại tầng data.</b> Tên trường <code>list_price</code>, <code>discount_percent</code> giữ nguyên như JSON.
+<div class="code" data-src="course/p3/arch/data/BookApi.kt#dto"><div class="file">BookApi.kt</div><pre><code>
+/** Đúng hình dạng JSON của server. Server đổi tên trường thì chỉ file này và mapper phải đổi. */
+@Serializable
+data class BookDto(
+    val id: String,
+    val title: String,
+    val author: String,
+    val list_price: Int,
+    val discount_percent: Int = 0,
+    val rating: Double,
+    val stock: Int,
+)
+
+interface BookApi {
+    @GET("books")
+    suspend fun books(): List&lt;BookDto&gt;
+}
+</code></pre></div>
+<p>Server giả và cách dựng <code>BookApi</code> cho Hilt. Chuỗi <code>FAKE_BOOKS_JSON</code> nằm trong cùng file.</p>
+<div class="code" data-src="course/p3/arch/data/BookApi.kt#api-module"><div class="file">BookApi.kt</div><pre><code>
+/** Server giả nằm trong OkHttp (như bài 2.9): demo chạy được khi emulator không có mạng. */
+class FakeBookServer : Interceptor {
+    override fun intercept(chain: Interceptor.Chain): Response {
+        Thread.sleep(300) // giả độ trễ mạng; interceptor chạy trên thread nền của OkHttp
+        return Response.Builder()
+            .request(chain.request())
+            .protocol(Protocol.HTTP_1_1)
+            .code(200)
+            .message("OK")
+            .body(FAKE_BOOKS_JSON.toResponseBody("application/json".toMediaType()))
+            .build()
+    }
+}
+
+private val FAKE_BOOKS_JSON = """
+[
+  {"id":"b1","title":"Kotlin căn bản","author":"Lan Anh","list_price":120000,"discount_percent":10,"rating":4.5,"stock":12},
+  {"id":"b2","title":"Compose thực chiến","author":"Minh Quân","list_price":210000,"discount_percent":70,"rating":4.8,"stock":3},
+  {"id":"b3","title":"Kiến trúc Android","author":"Thu Hà","list_price":185000,"rating":4.2,"stock":7},
+  {"id":"b4","title":"Java hoài niệm","author":"Văn Bình","list_price":90000,"discount_percent":30,"rating":3.9,"stock":0},
+  {"id":"b5","title":"Git không sợ","author":"Đức Huy","list_price":75000,"rating":4.6,"stock":20}
+]
+"""
+
+/**
+ * Cả bài 3.1 chỉ công bố đúng một binding mạng là [BookApi]. OkHttpClient, Retrofit, Json được dựng
+ * bên trong hàm, nên không đụng binding của bài khác trong đồ thị Hilt chung.
+ */
+@Module
+@InstallIn(SingletonComponent::class)
+object BookApiModule {
+    @Provides
+    @Singleton
+    fun bookApi(): BookApi = Retrofit.Builder()
+        .baseUrl("https://books.example.com/")
+        .client(OkHttpClient.Builder().addInterceptor(FakeBookServer()).build())
+        .addConverterFactory(Json { ignoreUnknownKeys = true }.asConverterFactory("application/json".toMediaType()))
+        .build()
+        .create(BookApi::class.java)
+}
+</code></pre></div></li>
+
+<li><b>Tạo model và mapper.</b> Từ đây trở lên không ai nhắc tới <code>BookDto</code> nữa.
+<div class="code" data-src="course/p3/arch/data/BookRepository.kt#model"><div class="file">BookRepository.kt</div><pre><code>
+/** Model của tầng data: phần còn lại của app chỉ biết kiểu này, không biết JSON trông ra sao. */
+data class Book(
+    val id: String,
+    val title: String,
+    val author: String,
+    val listPrice: Int,
+    val discountPercent: Int,
+    val rating: Double,
+    val stock: Int,
+)
+
+fun BookDto.toBook() = Book(
+    id = id,
+    title = title,
+    author = author,
+    listPrice = list_price,
+    discountPercent = discount_percent,
+    rating = rating,
+    stock = stock,
+)
+</code></pre></div></li>
+
+<li><b>Viết repository làm SSOT.</b> Chú ý chữ ký: <code>refresh()</code> không trả về sách. Nó chỉ cập nhật nguồn, còn dữ liệu đi ra bằng một đường duy nhất là <code>books</code>. Sau này đổi cache RAM thành Room thì chữ ký không đổi.
+<div class="code" data-src="course/p3/arch/data/BookRepository.kt#repository"><div class="file">BookRepository.kt</div><pre><code>
+interface BookRepository {
+    /** Danh sách sách hiện có. Ai thu thập cũng thấy cùng một dữ liệu. */
+    val books: Flow&lt;List&lt;Book&gt;&gt;
+
+    /** Tải bản mới từ server. Kết quả đi ra qua [books], không trả về trực tiếp. */
+    suspend fun refresh()
+}
+
+@Singleton
+class DefaultBookRepository @Inject constructor(
+    private val api: BookApi,
+) : BookRepository {
+    // Single source of truth của danh sách sách. Chỉ repository được ghi vào đây.
+    private val cache = MutableStateFlow&lt;List&lt;Book&gt;&gt;(emptyList())
+    override val books: Flow&lt;List&lt;Book&gt;&gt; = cache
+
+    override suspend fun refresh() {
+        cache.value = api.books().map { it.toBook() } // Retrofit suspend đã main-safe
+    }
+}
+</code></pre></div>
+<p>Vì <code>BookRepository</code> là interface, Hilt cần một <code>@Binds</code> nối nó với <code>DefaultBookRepository</code> (bài 2.7). Interface ở đây có mục đích rõ: test thay bằng fake.</p>
+<div class="code" data-src="course/p3/arch/data/BookRepository.kt#binds"><div class="file">BookRepository.kt</div><pre><code>
+@Module
+@InstallIn(SingletonComponent::class)
+interface BookDataModule {
+    @Binds
+    fun bookRepository(impl: DefaultBookRepository): BookRepository
+}
+</code></pre></div>
+<div class="code" data-src="course/p3/arch/data/FavoritesRepository.kt#favorites"><div class="file">FavoritesRepository.kt</div><pre><code>
+/**
+ * Nơi duy nhất giữ "cuốn nào được yêu thích". Giữ trong RAM cho gọn; app thật ghi vào DataStore
+ * (bài 2.5) và không nơi nào khác phải đổi.
+ */
+@Singleton
+class FavoritesRepository @Inject constructor() {
+    private val ids = MutableStateFlow(setOf("b3"))
+    val favoriteIds: StateFlow&lt;Set&lt;String&gt;&gt; = ids.asStateFlow()
+
+    fun toggle(id: String) {
+        ids.update { if (id in it) it - id else it + id }
+    }
+}
+</code></pre></div>
+<p><code>FavoritesRepository</code> không có interface: nó chỉ dùng RAM, test dùng luôn bản thật được. Đừng tạo interface theo thói quen; tạo khi có ít nhất hai cài đặt, kể cả cài đặt cho test.</p></li>
+
+<li><b>Gom luật vào use case.</b> <code>combine</code> (bài 2.3) phát giá trị mới mỗi khi sách <i>hoặc</i> danh sách yêu thích đổi, nên đoạn “nhớ sắp lại” ở bản cũ biến mất hẳn: sắp xếp là một phần của phép biến đổi, không thể quên.
+<div class="code" data-src="course/p3/arch/domain/GetShelfUseCase.kt#model"><div class="file">GetShelfUseCase.kt</div><pre><code>
+/** Một cuốn sách "đã qua luật kinh doanh": giá cuối cùng đã tính, đã biết có được yêu thích không. */
+data class ShelfBook(
+    val id: String,
+    val title: String,
+    val author: String,
+    val listPrice: Int,
+    val salePrice: Int,
+    val rating: Double,
+    val isFavorite: Boolean,
+)
+</code></pre></div>
+<div class="code" data-src="course/p3/arch/domain/GetShelfUseCase.kt#usecase"><div class="file">GetShelfUseCase.kt</div><pre><code>
+/**
+ * Luật của kệ sách, ở một chỗ duy nhất:
+ *  1. Sách hết hàng không hiện.
+ *  2. Giảm giá tối đa 50%, giá bán làm tròn xuống hàng nghìn.
+ *  3. Sách yêu thích lên đầu, rồi đến điểm cao, rồi theo tên.
+ */
+class GetShelfUseCase @Inject constructor(
+    private val bookRepository: BookRepository,
+    private val favoritesRepository: FavoritesRepository,
+) {
+    operator fun invoke(): Flow&lt;List&lt;ShelfBook&gt;&gt; =
+        combine(bookRepository.books, favoritesRepository.favoriteIds) { books, favorites -&gt;
+            books
+                .filter { it.stock &gt; 0 }
+                .map { it.toShelfBook(isFavorite = it.id in favorites) }
+                .sortedWith(SHELF_ORDER)
+        }
+
+    private fun Book.toShelfBook(isFavorite: Boolean): ShelfBook {
+        val discount = discountPercent.coerceIn(0, MAX_DISCOUNT)
+        return ShelfBook(
+            id = id,
+            title = title,
+            author = author,
+            listPrice = listPrice,
+            salePrice = listPrice * (100 - discount) / 100 / 1000 * 1000,
+            rating = rating,
+            isFavorite = isFavorite,
+        )
+    }
+
+    private companion object {
+        const val MAX_DISCOUNT = 50
+        val SHELF_ORDER = compareByDescending&lt;ShelfBook&gt; { it.isFavorite }
+            .thenByDescending { it.rating }
+            .thenBy { it.title }
+    }
+}
+</code></pre></div>
+<p>Luật giá trả về số <code>Int</code>, không trả chuỗi “105.000 đ”. Cách viết số là việc của UI và đổi theo ngôn ngữ máy.</p></li>
+
+<li><b>ViewModel còn lại việc gì.</b> Ghép kệ sách với trạng thái tải thành một <code>UiState</code>, và chuyển sự kiện xuống đúng chỗ.
+<div class="code" data-src="course/p3/arch/ui/ShelfViewModel.kt#uistate"><div class="file">ShelfViewModel.kt</div><pre><code>
+data class ShelfUiState(
+    val books: List&lt;ShelfBook&gt; = emptyList(),
+    val isLoading: Boolean = false,
+    val errorMessage: String? = null,
+)
+
+private data class LoadState(val isLoading: Boolean, val errorMessage: String? = null)
+</code></pre></div>
+<div class="code" data-src="course/p3/arch/ui/ShelfViewModel.kt#viewmodel"><div class="file">ShelfViewModel.kt</div><pre><code>
+@HiltViewModel
+class ShelfViewModel @Inject constructor(
+    getShelf: GetShelfUseCase,
+    private val bookRepository: BookRepository,
+    private val favoritesRepository: FavoritesRepository,
+) : ViewModel() {
+    private val load = MutableStateFlow(LoadState(isLoading = true))
+
+    val uiState: StateFlow&lt;ShelfUiState&gt; =
+        combine(getShelf(), load) { books, load -&gt;
+            ShelfUiState(books, load.isLoading, load.errorMessage)
+        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ShelfUiState(isLoading = true))
+
+    init {
+        refresh()
+    }
+
+    fun refresh() {
+        viewModelScope.launch {
+            load.value = LoadState(isLoading = true)
+            load.value = try {
+                bookRepository.refresh()
+                LoadState(isLoading = false)
+            } catch (e: IOException) {
+                LoadState(isLoading = false, errorMessage = "Không có kết nối mạng.")
+            } catch (e: HttpException) {
+                LoadState(isLoading = false, errorMessage = "Máy chủ báo lỗi ${e.code()}.")
+            }
+        }
+    }
+
+    // Việc chỉ là chuyển lời cho repository thì gọi thẳng, không cần ToggleFavoriteUseCase.
+    fun onToggleFavorite(id: String) = favoritesRepository.toggle(id)
+}
+</code></pre></div>
+<p>Ba điểm đáng chú ý. <code>stateIn</code> với <code>WhileSubscribed(5_000)</code> biến Flow thành <code>StateFlow</code> và chỉ chạy khi có người nghe, giữ thêm 5 giây để xoay máy không khởi động lại (đây là cách tài liệu chính thức khuyến nghị cho dữ liệu dạng luồng). ViewModel đọc qua use case nhưng <code>refresh</code> và <code>toggle</code> gọi thẳng repository, vì hai việc đó không có luật. Chỉ bắt <code>IOException</code> và <code>HttpException</code>: bắt <code>Exception</code> chung sẽ nuốt cả <code>CancellationException</code> và cả bug của bạn.</p>
+<div class="code" data-src="course/p3/arch/ui/ShelfRoutes.kt#route"><div class="file">ShelfRoutes.kt</div><pre><code>
+@Composable
+fun ShelfRoute(viewModel: ShelfViewModel = hiltViewModel()) {
+    val state by viewModel.uiState.collectAsStateWithLifecycle()
+    BookListScaffold(
+        title = "Kệ sách (đã refactor)",
+        chain = "UI → ViewModel → UseCase → Repository → API",
+        books = state.books,
+        isLoading = state.isLoading,
+        errorMessage = state.errorMessage,
+        onRetry = viewModel::refresh,
+        onToggleFavorite = viewModel::onToggleFavorite,
+    )
+}
+</code></pre></div>
+<p><code>BookListScaffold</code> (file <code>ui/BookComponents.kt</code>) là một <code>LazyColumn</code> thuần giao diện như ở bài 1.7: nhận danh sách và các lambda, không biết ViewModel nào đang dùng nó. Vì vậy cả ba demo dùng chung được.</p></li>
+
+<li><b>Thêm màn thứ hai.</b> “Gợi ý hôm nay” là hai cuốn đầu kệ mà bạn chưa thích. Toàn bộ phần logic:
+<div class="code" data-src="course/p3/arch/ui/PicksViewModel.kt#picks"><div class="file">PicksViewModel.kt</div><pre><code>
+/** Màn thứ hai dùng lại đúng use case đó: không một luật nào phải chép lại. */
+@HiltViewModel
+class PicksViewModel @Inject constructor(
+    getShelf: GetShelfUseCase,
+    bookRepository: BookRepository,
+    private val favoritesRepository: FavoritesRepository,
+) : ViewModel() {
+    val picks: StateFlow&lt;List&lt;ShelfBook&gt;&gt; = getShelf()
+        .map { shelf -&gt; shelf.filterNot { it.isFavorite }.take(2) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    init {
+        viewModelScope.launch {
+            try {
+                bookRepository.refresh()
+            } catch (e: IOException) {
+                // Màn gợi ý chỉ là phần phụ: mất mạng thì hiện dữ liệu đang có.
+            }
+        }
+    }
+
+    fun onToggleFavorite(id: String) = favoritesRepository.toggle(id)
+}
+</code></pre></div>
+<p>Ở bản cũ, bạn sẽ phải chép công thức giảm giá và luật hết hàng sang đây. Giờ đổi mức trần 50% thành 60% là sửa một hằng số, cả hai màn đổi theo.</p></li>
+
+<li><b>Test use case.</b> Use case nhận interface, nên fake viết tay là đủ. Không Hilt, không Android, không <code>MainDispatcherRule</code> (không có <code>viewModelScope</code> nào ở đây).
+<div class="code" data-src="/app/src/test/java/com/example/myapplication/course/p3/ShelfTestDoubles.kt#fake"><div class="file">ShelfTestDoubles.kt</div><pre><code>
+/** Fake viết tay: chưa đầy 15 dòng, không cần mock, không cần server. */
+class FakeBookRepository(private val server: List&lt;Book&gt; = emptyList()) : BookRepository {
+    private val cache = MutableStateFlow&lt;List&lt;Book&gt;&gt;(emptyList())
+    override val books: Flow&lt;List&lt;Book&gt;&gt; = cache
+    var offline = false
+
+    override suspend fun refresh() {
+        if (offline) throw IOException("mất mạng")
+        cache.value = server
+    }
+}
+
+fun book(id: String, price: Int = 100_000, discount: Int = 0, rating: Double = 4.0, stock: Int = 1) =
+    Book(id, "Sách $id", "Tác giả", price, discount, rating, stock)
+</code></pre></div>
+<div class="code" data-src="/app/src/test/java/com/example/myapplication/course/p3/GetShelfUseCaseTest.kt#rules-test"><div class="file">GetShelfUseCaseTest.kt</div><pre><code>
+@Test
+fun `an sach het hang`() = runTest {
+    val shelf = shelfOf(book("a", stock = 0), book("b", stock = 2))
+
+    assertEquals(listOf("b"), shelf().first().map { it.id })
+}
+
+@Test
+fun `giam gia toi da 50 phan tram va lam tron xuong nghin`() = runTest {
+    val shelf = shelfOf(
+        book("a", price = 210_000, discount = 70),
+        book("b", price = 99_500, discount = 10),
+    )
+
+    val prices = shelf().first().associate { it.id to it.salePrice }
+
+    assertEquals(105_000, prices["a"]) // 70% bị chặn còn 50%
+    assertEquals(89_000, prices["b"]) // 89.550 -&gt; 89.000
+}
+</code></pre></div>
+<div class="code" data-src="/app/src/test/java/com/example/myapplication/course/p3/GetShelfUseCaseTest.kt#order-test"><div class="file">GetShelfUseCaseTest.kt</div><pre><code>
+@Test
+fun `yeu thich len dau, con lai theo diem - va cap nhat khi doi yeu thich`() = runTest {
+    val repository = FakeBookRepository(listOf(book("a", rating = 4.9), book("b", rating = 4.1)))
+    val favorites = FavoritesRepository() // mặc định đang thích "b3", không có ở đây
+    repository.refresh()
+    val shelf = GetShelfUseCase(repository, favorites)
+    assertEquals(listOf("a", "b"), shelf().first().map { it.id })
+    assertFalse(shelf().first().any { it.isFavorite })
+
+    favorites.toggle("b")
+
+    assertEquals(listOf("b", "a"), shelf().first().map { it.id })
+}
+</code></pre></div>
+<p>Con số 89.000 trong test đáng nhìn kỹ: <code>99_500 * 90 / 100 = 89_550</code>, rồi <code>/ 1000 * 1000</code> bằng phép chia nguyên cắt phần lẻ. Test ghi lại quyết định “làm tròn xuống” thành thứ máy kiểm tra được.</p></li>
+
+<li><b>Test ViewModel</b> cho phần chỉ ViewModel có: trạng thái lỗi và thử lại. <code>MainDispatcherRule</code> dùng lại của bài 2.1.
+<div class="code" data-src="/app/src/test/java/com/example/myapplication/course/p3/ShelfViewModelTest.kt#vm-test"><div class="file">ShelfViewModelTest.kt</div><pre><code>
+@Test
+fun `mat mang thi bao loi, thu lai thi co sach`() = runTest {
+    repository.offline = true
+    val vm = viewModel()
+    // uiState dùng WhileSubscribed: phải có người thu thập thì giá trị mới chảy
+    backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.uiState.collect() }
+    advanceUntilIdle()
+    assertEquals("Không có kết nối mạng.", vm.uiState.value.errorMessage)
+
+    repository.offline = false
+    vm.refresh()
+    advanceUntilIdle()
+
+    assertFalse(vm.uiState.value.isLoading)
+    assertEquals(listOf("a"), vm.uiState.value.books.map { it.id })
+}
+</code></pre></div>
+<p><code>backgroundScope.launch { … collect() }</code> là bắt buộc: với <code>WhileSubscribed</code>, không ai thu thập thì <code>uiState.value</code> đứng yên ở giá trị khởi đầu.</p>
+<div class="code terminal"><div class="file">Terminal</div><pre><code>
+./gradlew :app:testDebugUnitTest --tests "com.example.myapplication.course.p3.*"
+</code></pre></div></li>
+</ol>
+
+<h2>3. Chạy thử</h2>
+<p>Cài app (<code>./gradlew installDebug</code>) rồi mở lần lượt ba demo của bài.</p>
+<div class="phones">
+<figure class="phone-wrap"><div class="phone"><img src="../assets/img/0301-before.png" alt="Kệ sách bản trước refactor, đường phụ thuộc UI → ViewModel → API"></div><figcaption><b>Hình 7.</b> Bản trước: chạy đúng.</figcaption></figure>
+<figure class="phone-wrap"><div class="phone"><img src="../assets/img/0301-after.png" alt="Kệ sách sau refactor, đường phụ thuộc đi qua use case và repository"></div><figcaption><b>Hình 8.</b> Sau refactor: cùng kết quả.</figcaption></figure>
+<figure class="phone-wrap"><div class="phone"><img src="../assets/img/0301-reuse.png" alt="Màn gợi ý hôm nay với hai cuốn sách"></div><figcaption><b>Hình 9.</b> Màn gợi ý dùng lại use case.</figcaption></figure>
+</div>
+<p>Điều cần nhìn: hai màn đầu giống hệt nhau về dữ liệu. Đó là định nghĩa của <b>refactor</b>: đổi cấu trúc, không đổi hành vi. “Kiến trúc Android” đứng đầu vì được yêu thích sẵn; “Compose thực chiến” giảm 70% trên server nhưng chỉ hiện 105.000 đ (trần 50%); “Java hoài niệm” hết hàng nên vắng mặt.</p>
+<video src="../assets/video/0301-after.mp4" controls muted loop playsinline></video>
+<p><b>Thí nghiệm 1: SSOT.</b> Trong demo “sau”, bấm tim ở “Git không sợ”. Sách nhảy lên nhóm yêu thích ngay. Bấm Back, mở demo gợi ý: cuốn đó không còn được gợi ý. Lặp lại với demo “trước” (tắt hẳn app rồi mở lại để về trạng thái đầu): bấm tim ở đó, màn gợi ý không hề biết, vì ViewModel cũ giữ bản yêu thích riêng.</p>
+<p><b>Thí nghiệm 2: đổi một luật.</b> Sửa <code>MAX_DISCOUNT</code> thành 60, chạy test: <code>giam gia toi da 50 phan tram…</code> đỏ, chỉ đúng chỗ quyết định đã thay đổi. Cập nhật test, cài lại: “Kệ sách (đã refactor)” và “Gợi ý” cùng hiện 84.000 đ, còn bản “trước” vẫn 105.000 đ vì nó có bản chép riêng của luật. Đó chính là kiểu lệch mà bài này muốn tránh. Nhớ trả lại 50.</p>
+
+<h2>4. Lỗi thường gặp</h2>
+<details class="error"><summary><code>[Dagger/MissingBinding] …BookRepository cannot be provided without an @Provides-annotated method</code></summary>
+<p>Bạn thêm interface nhưng quên <code>@Binds</code>, hoặc module chứa nó thiếu <code>@InstallIn</code>. Lỗi hiện lúc build, không phải lúc chạy. Đọc phần <code>is injected at</code> bên dưới thông báo để biết class nào đang đòi. Sửa: thêm module như sau.</p>
+<div class="code"><div class="file">BookRepository.kt</div><pre><code>
+@Module
+@InstallIn(SingletonComponent::class)
+interface BookDataModule {
+    @Binds
+    fun bookRepository(impl: DefaultBookRepository): BookRepository
+}
+</code></pre></div></details>
+<details class="error"><summary>Project đầy use case một dòng, đọc một tính năng phải mở bảy file</summary><p>Nguyên nhân: áp quy tắc “mọi lời gọi đều có use case” mà không hỏi use case đó giữ luật gì. Sửa: xóa các use case chỉ chuyển tiếp, cho ViewModel gọi repository; giữ lại những cái thỏa một trong ba điều kiện ở mục 1.</p></details>
+<details class="error"><summary>Dữ liệu trên màn hình cũ hoặc lẫn giữa các màn vì use case tự cache</summary><p>Use case không có vòng đời riêng; Hilt tạo bản mới cho mỗi nơi inject nếu bạn không đặt scope. Một biến <code>private var cache</code> trong use case vì thế mỗi ViewModel một bản. Sửa: chuyển state xuống repository <code>@Singleton</code>.</p></details>
+<details class="error"><summary>Server đổi tên một trường và cả giao diện báo lỗi biên dịch (hoặc tệ hơn, hiện rỗng)</summary><p>DTO đã lọt lên UI: composable đọc <code>dto.list_price</code>. Sửa: map ngay trong repository, giao diện chỉ thấy model. Cách tìm: trong package <code>ui</code> không được có <code>import …data.BookDto</code> hay <code>import retrofit2</code> (ngoại lệ hợp lý: ViewModel bắt <code>HttpException</code>; muốn sạch hơn thì repository đổi nó thành kiểu lỗi của app).</p></details>
+<details class="error"><summary>Test ViewModel: <code>expected:&lt;Không có kết nối mạng.&gt; but was:&lt;null&gt;</code></summary><p><code>uiState</code> tạo bằng <code>stateIn(…, WhileSubscribed, …)</code> chỉ chạy khi có người thu thập. Thêm <code>backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.uiState.collect() }</code> trước khi kiểm tra.</p></details>
+<details class="error"><summary>Sau khi tách module, Gradle báo phụ thuộc vòng (circular dependency)</summary><p><code>:core:data</code> cần một thứ của <code>:feature:shelf</code> trong khi feature đã phụ thuộc data. Đây là quy tắc phụ thuộc đang được cưỡng chế. Sửa: chuyển phần dùng chung xuống <code>:core:model</code>, hoặc để tầng dưới khai báo interface và tầng trên cài đặt.</p></details>
+
+<h2>5. Bài tập</h2>
+<div class="exercise"><div class="lv">Dễ</div><p>Thêm luật: sách còn dưới 5 cuốn hiện thêm chữ “Sắp hết”. Quyết định mỗi dòng code đặt ở tầng nào, và viết test cho luật.</p>
+<details><summary>Gợi ý</summary><p>Màn hình không nên biết con số 5.</p></details>
+<details><summary>Lời giải</summary><div class="code"><pre><code>
+// GetShelfUseCase.kt
+data class ShelfBook(/* … */ val isLowStock: Boolean = false)
+// trong toShelfBook:
+isLowStock = stock &lt; 5,
+
+// BookComponents.kt, trong BookRow
+if (book.isLowStock) Text("Sắp hết", color = MaterialTheme.colorScheme.error)
+
+// GetShelfUseCaseTest.kt
+@Test
+fun `duoi 5 cuon thi sap het`() = runTest {
+    val shelf = shelfOf(book("a", stock = 4), book("b", stock = 5))
+    val low = shelf().first().associate { it.id to it.isLowStock }
+    assertEquals(mapOf("a" to true, "b" to false), low)
+}
+</code></pre></div><p>Bản “trước” cũng dùng <code>ShelfBook</code>, nên giá trị mặc định <code>false</code> giữ nó biên dịch được, và cũng cho thấy nó không tự nhận luật mới. Kiểm tra: “Compose thực chiến” (còn 3) có chữ “Sắp hết”.</p></details></div>
+<div class="exercise"><div class="lv">Trung bình</div><p>Thêm công tắc “Chỉ xem yêu thích” trên màn kệ sách. Công tắc phải giữ nguyên khi xoay máy và sau process death (bài 2.1). Đặt logic lọc ở đâu, và vì sao không đặt trong <code>GetShelfUseCase</code>?</p>
+<details><summary>Gợi ý</summary><p>Đây là lựa chọn hiển thị của một màn hình. <code>SavedStateHandle.getStateFlow</code> cho bạn một Flow để <code>combine</code>.</p></details>
+<details><summary>Lời giải</summary><p>Đặt trong ViewModel: nó là state của riêng màn này, màn gợi ý không quan tâm. Đưa vào use case sẽ bắt mọi nơi dùng use case phải biết một công tắc không liên quan.</p><div class="code"><div class="file">ShelfViewModel.kt</div><pre><code>
+// constructor thêm: private val handle: SavedStateHandle
+private val onlyFavorites = handle.getStateFlow("onlyFavorites", false)
+
+val uiState = combine(getShelf(), load, onlyFavorites) { books, load, only -&gt;
+    ShelfUiState(
+        books = if (only) books.filter { it.isFavorite } else books,
+        isLoading = load.isLoading,
+        errorMessage = load.errorMessage,
+        onlyFavorites = only,
+    )
+}.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ShelfUiState(isLoading = true))
+
+fun onOnlyFavoritesChange(value: Boolean) {
+    handle["onlyFavorites"] = value
+}
+</code></pre></div><p>Thêm <code>val onlyFavorites: Boolean = false</code> vào <code>ShelfUiState</code> và một <code>Switch</code> trên màn. Kiểm tra bằng test: dựng ViewModel với <code>SavedStateHandle(mapOf("onlyFavorites" to true))</code>, kho giả có hai cuốn <code>"a"</code> và <code>"b3"</code>, chờ <code>advanceUntilIdle()</code>, danh sách phải chỉ còn <code>"b3"</code> (nhớ thu thập <code>uiState</code> như test ở bước 9).</p></details></div>
+<div class="exercise"><div class="lv">Khó</div><p>Chuyển demo sang kiểu Clean Architecture: package <code>domain</code> không được <code>import</code> gì từ <code>data</code>. Sau đó trả lời: bạn đã đổi bao nhiêu file, được gì, và thay đổi nào trong tương lai giờ rẻ hơn?</p>
+<details><summary>Gợi ý</summary><p>Model và interface phải chuyển chỗ; mapper và cài đặt ở lại. <code>FavoritesRepository</code> hiện là class cụ thể.</p></details>
+<details><summary>Lời giải</summary><div class="code"><pre><code>
+// domain/Book.kt        : chuyển data class Book sang đây
+// domain/BookRepository.kt
+interface BookRepository {
+    val books: Flow&lt;List&lt;Book&gt;&gt;
+    suspend fun refresh()
+}
+// domain/FavoritesRepository.kt
+interface FavoritesRepository {
+    val favoriteIds: Flow&lt;Set&lt;String&gt;&gt;
+    fun toggle(id: String)
+}
+// data/: DefaultBookRepository, InMemoryFavoritesRepository, BookDto.toBook()
+// thêm vào BookDataModule:
+@Binds @Singleton
+fun favorites(impl: InMemoryFavoritesRepository): FavoritesRepository
+</code></pre></div><p>Kiểm tra: <code>grep -r "arch.data" app/src/main/java/com/example/myapplication/course/p3/arch/domain</code> không in gì, và test cũ vẫn xanh sau khi sửa import. Nhớ scope <code>@Singleton</code> cho bản yêu thích, nếu không mỗi ViewModel một bản. Được: domain tách thành module Kotlin thuần được, dùng lại được cho nền tảng khác. Mất: thêm một interface và một cái tên cho mỗi repository. Với app cỡ này, lợi ích chưa rõ; đó cũng là một câu trả lời đúng.</p></details></div>
+
+<h2>6. Tự kiểm tra</h2>
+<ul class="checklist">
+<li><label><input type="checkbox"> Tôi nêu được ba thứ kiến trúc mua cho tôi và hai cái giá của nó.</label></li>
+<li><label><input type="checkbox"> Tôi vẽ được chiều phụ thuộc của hướng dẫn Android và của Clean Architecture, và chỉ ra chỗ khác.</label></li>
+<li><label><input type="checkbox"> Tôi giải thích được single source of truth bằng ví dụ danh sách yêu thích.</label></li>
+<li><label><input type="checkbox"> Tôi nói được ba điều kiện để một use case đáng viết.</label></li>
+<li><label><input type="checkbox"> Tôi test được use case bằng fake repository, không cần Android.</label></li>
+<li><label><input type="checkbox"> Tôi quyết được khi nào tách DTO, Entity, model UI.</label></li>
+<li><label><input type="checkbox"> Tôi phân biệt được <code>api</code> với <code>implementation</code> và biết convention plugin để làm gì.</label></li>
+</ul>
+
+<div class="pager" id="pager"></div>
+</main>
+<script src="../assets/course.js"></script>
+</body>
+</html>
